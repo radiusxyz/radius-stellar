@@ -1,0 +1,10 @@
+{
+  "name": "radius-stellar",
+  "private": true,
+  "scripts": {
+    "setup": "npm --prefix packages/hello_world ci && npm --prefix apps/web ci",
+    "build:client": "npm --prefix packages/hello_world run build",
+    "dev": "npm --prefix apps/web run dev",
+    "build:web": "npm --prefix apps/web run build"
+  }
+}

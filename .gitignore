@@ -1,0 +1,20 @@
+target/
+/.sccache/
+.DS_Store
+.soroban
+.stellar/
+out/
+test_snapshots
+z-dc-build-info/*
+**1pass.tmp**
+.idea
+.run/
+.zshrc
+
+# Local app dependencies, output and secrets
+node_modules/
+dist/
+.astro/
+.env
+.env.*
+!.env.example
