@@ -1,0 +1,49 @@
+{
+  "date": "2026-11-05",
+  "architecture": "1.1",
+  "scope": "P0 deployment foundations and P1 CollateralVault/Factory; real lending stack integration pending",
+  "validation": {
+    "rust_tests": 39,
+    "python_tests": 16,
+    "randomized_sequences": 1000,
+    "transitions_per_sequence": 12,
+    "make_build": "passed",
+    "cargo_fmt_all_five_crates": "passed",
+    "new_profile_validation": "passed; NOT DEPLOYMENT READY"
+  },
+  "network_deployment": false,
+  "pending_dependencies": [
+    "RepoRouter",
+    "MarketFactory",
+    "RepoMarket",
+    "LendingVault"
+  ],
+  "wasm_sha256": {
+    "radius_collateral_vault.wasm": "c65cc0d6cb48c7035a686a6b19cf3b2c4ab5ff18a019793d7dc4a0b9063766b7",
+    "radius_collateral_vault_factory.wasm": "c84bcad46034af2fa42bd8869da2e235ab39524aa636a42726abb5beb4cca90a"
+  },
+  "source_sha256": {
+    ".github/workflows/rust.yml": "eee106a6b965899cca243373a73ce5e821a7228bc3915a8b1d14109ea9dec196",
+    ".gitignore": "e87170213fecf0f1983b612161e73edb071b6f9a4b652ed3690437802ff9a212",
+    "Makefile": "25b945436a9359141edc8027d9eb543c7de4a0f55dac4b6f56fe91f856bddf40",
+    "README.md": "cdd2c8e8c744d8ace7b387685dc02a2845453f3306e148b01a1d16bc7b111339",
+    "collateral_vault/Cargo.lock": "37aefda8fa9bf75f21c95fff35f98d8fa609d11667b0a73d48676196a0a644d6",
+    "collateral_vault/Cargo.toml": "01e12facc865d8f563dd371ca1e00e1316197c3bcb59d90aba699d84adf60173",
+    "collateral_vault/Makefile": "fbf28480deb246a059e938964af3360d612291160a7930325ff16fb476e504a5",
+    "collateral_vault/src/lib.rs": "209fe78971ade27a279bbc07c65075672b67b054377de38eba4a71fe5bfde278",
+    "collateral_vault/src/test.rs": "9438f301bb392f0d99ef2d8b2ed8d6820909b27a4f4394513c1689ff9b946c49",
+    "collateral_vault_factory/Cargo.lock": "be0b04e52a2067d6c8b5a61db85ce12f3ae8f16e8d883091d915ab8e9ba596eb",
+    "collateral_vault_factory/Cargo.toml": "cdf67ad14b5d7f7b8fca7c1da3c5d68268ed63df3e602556d4ed5de2e6cdc985",
+    "collateral_vault_factory/Makefile": "371536ff0b051e8aa0026338893931880e2142a2927b84c6850f4ecd68024b69",
+    "collateral_vault_factory/src/lib.rs": "ba03bd953d05288d217703a9fc5353819fbefc948a6691bdb5771515ccd5da92",
+    "collateral_vault_factory/src/test.rs": "9d4194864e0b12955c3c4a58bde7e0483eab1764980dc24f26c232f473aba444",
+    "config/p0.v11.testnet.json": "caa89bfb8ab1452917d7c7faa068e65a732b97f88915b96237ed6eb55499dd61",
+    "docs/p0-testnet.md": "c67aec79e04850dfa42785c83fdf3db04de1aa23443a4664336f51f604efce0f",
+    "docs/p01-v11.md": "54337c0856aeb4da8c018b292eabeab4b65b1c08a0460352d7ffe6efc43be5b0",
+    "docs/vault-factory-kyc.md": "fe9ec46f7dcb0c3608aa5034f365d383a3e86f496776097ac87efff097726f63",
+    "scripts/p0_setup.py": "a5977e8d8f10f5f66520a38bfbb0620202db636a0c3698b6a5716540393e44dd",
+    "scripts/tests/test_p0_v11.py": "cffde65e7d834a77fe155fcefaa608fef0cdcf1ba92a5d8ae2895feb56794995"
+  },
+  "historical_only": true,
+  "cleanup_note": "구형 P0 및 예제 삭제 전 기록. 현재 프로토콜의 실행·배포 증빙이 아닙니다."
+}

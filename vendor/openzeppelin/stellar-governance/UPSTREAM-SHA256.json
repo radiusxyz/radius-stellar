@@ -1,0 +1,12 @@
+{
+  "src/governor/mod.rs": "b4c7673810c635be9664e7d0b4a877b2cf41d07d8c1d11ff41e44bd9d92d5cc0",
+  "src/governor/storage.rs": "09565ff4fd7635b17a774b740a5336dba7132909a4c49af2be6eaadff3b8027d",
+  "src/governor/test.rs": "e8b144a16aa02bb1456c9b91a21a904a801ff6acf5e010bceb60fbc1ee2b3acd",
+  "src/lib.rs": "3a29ebd4eb6d80091e9940cd5110d663ff24d0b008729c74613ea9f5a39d2018",
+  "src/timelock/mod.rs": "c9dd208067866d3e2a7260aff399fb84d63c48f4249494517ea126c1b5c7221e",
+  "src/timelock/storage.rs": "a491ab97c7296dfa98fd5040eedfc2682f7420e65d4ae4409d98e9f4d4f1585c",
+  "src/timelock/test.rs": "9df8fb505e61ea5828a695875905573627bdd7318e59ab18ad0e32297ef66230",
+  "src/votes/mod.rs": "ba2c4f2a63c184e8c5412db0273884a490842c07bbb7a6730b946f1c618210e4",
+  "src/votes/storage.rs": "9c07d19a495552d54a400bae1609f62cf2aa9581a72635cf9961555797a44378",
+  "src/votes/test.rs": "d58612838d1573e9efbf8ab3437f9664f24db279011a9f8433726e9815a83abb"
+}

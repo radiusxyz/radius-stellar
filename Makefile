@@ -1,26 +1,23 @@
-$MAKEFILES = $(shell find . -maxdepth 3 -type f -name Makefile)
-SUBDIRS   = $(filter-out ./,$(dir $($MAKEFILES)))
+.PHONY: default all build test fmt clean protocol-build protocol-test protocol-report
 
 default: build
 
 all: test
 
-build:
-	@for dir in $(SUBDIRS) ; do \
-		$(MAKE) -C $$dir build || exit 1; \
+build: protocol-build
+
+test: protocol-test
+
+fmt clean:
+	@for contract in collateral_vault collateral_vault_factory lending_vault participant_registry price_adapter repo_router repo_market market_factory maturity_controller repo_types integration_tests; do \
+		cargo $@ --manifest-path "$$contract/Cargo.toml" || exit $$?; \
 	done
 
-test: build
-	@for dir in $(SUBDIRS) ; do \
-		$(MAKE) -C $$dir test || exit 1; \
-	done
+protocol-build:
+	bash scripts/build_protocol.sh
 
-fmt:
-	@for dir in $(SUBDIRS) ; do \
-		$(MAKE) -C $$dir fmt || exit 1; \
-	done
+protocol-test:
+	python3 scripts/verify_protocol.py
 
-clean:
-	@for dir in $(SUBDIRS) ; do \
-		$(MAKE) -C $$dir clean || exit 1; \
-	done
+protocol-report:
+	python3 scripts/render_protocol_html.py

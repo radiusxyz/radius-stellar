@@ -1,0 +1,39 @@
+[package]
+name = "radius-integration-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+rust-version = "1.91.1"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = "=29.0.1"
+
+radius-repo-types = { path = "../repo_types" }
+
+[dev-dependencies]
+radius-participant-registry = { path = "../participant_registry" }
+radius-price-adapter = { path = "../price_adapter" }
+radius-repo-router = { path = "../repo_router" }
+radius-repo-market = { path = "../repo_market" }
+radius-market-factory = { path = "../market_factory" }
+radius-maturity-controller = { path = "../maturity_controller" }
+radius-collateral-vault = { path = "../collateral_vault" }
+radius-collateral-vault-factory = { path = "../collateral_vault_factory" }
+radius-lending-vault = { path = "../lending_vault" }
+
+soroban-sdk = { version = "=29.0.1", features = ["testutils"] }
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
+codegen-units = 1
+lto = true
+

@@ -1,0 +1,180 @@
+{
+  "network": "mainnet",
+  "network_passphrase": "Public Global Stellar Network ; September 2015",
+  "source": "https://stellar.wisdomtree.com/.well-known/stellar.toml",
+  "provided_snapshot_sha256": "773b534176e3a9b7bdc9671568226d15978192fed4914725d786534a8168c156",
+  "source_format_issue": "closing quote missing in last ACCOUNTS item; currency entries extracted individually without silently repairing the original",
+  "assets": [
+    {
+      "code": "USD",
+      "issuer": "GC2ATEL4K2O5BJO7Z76MYSV6TKHCROKV5GXEOU7NO2TUEOOMFDDIPWID",
+      "name": "WisdomTree Dollar Token",
+      "anchor_asset": "USD",
+      "display_decimals": 7,
+      "sac_address": "CA6JHDJIYZPBLR2REJOPNBVZGBZBXFJSJ366PGPYIHWKC7CZOPWSMQRR",
+      "redstone_sep40_listed": false
+    },
+    {
+      "code": "BTC",
+      "issuer": "GC33QUM35DONISNWLDPALVMIKGPT3MNDU3NJVNKR7K4NG3RWTKKBUQZA",
+      "name": "Bitcoin",
+      "anchor_asset": "BTC",
+      "display_decimals": 7,
+      "sac_address": "CDQKBG4ZEU66GA74A46OFPHRBMYLFZJVR7H35U777OE2Q2COURN6XGSM",
+      "redstone_sep40_listed": false
+    },
+    {
+      "code": "ETH",
+      "issuer": "GDJLBEEVGEPB42TCSEF4VYHSLQZJGZ6EUMXNOANI4G2XMTJCDBHF6P4Z",
+      "name": "Ether",
+      "anchor_asset": "ETH",
+      "display_decimals": 7,
+      "sac_address": "CCZPGEJGSZVF7X5IVNR3KCEFNBJBZSOMH2MV5TXBWE7UXQSTZWDHJC7Y",
+      "redstone_sep40_listed": false
+    },
+    {
+      "code": "GOLD",
+      "issuer": "GCK75CK3VX5L4ZLSD7HHNVA4L3LKGIAYWLCZO2IBNGOFTBV3HJBE2MPJ",
+      "name": "WisdomTree Gold Token",
+      "anchor_asset": "GOLD",
+      "display_decimals": 7,
+      "sac_address": "CDQULNXLNTST3ERDKI2UXFUL64WGVJA4INLSYZCQLBI5KHQ4PSLFJI5S",
+      "redstone_sep40_listed": false
+    },
+    {
+      "code": "WTTS",
+      "issuer": "GBBV5CF7UPA2PYRPA632URLB55BWML7X4H33ZRCDWMTULOXDGPHJR5VI",
+      "name": "WisdomTree 3-7 Year Treasury Digital Fund",
+      "anchor_asset": "WTTSX",
+      "display_decimals": 7,
+      "sac_address": "CBZ63YIHU3OOSP2JW3CHMXJ67T3Z3IU3NRSSJ4M53GFDIRR4YXKCEE36",
+      "redstone_sep40_listed": false
+    },
+    {
+      "code": "WTST",
+      "issuer": "GDEBI5X7J4IDXCSVV3KPFZIHQRCBVF3DAZMS5H7KYOBK45T6XYGDE77P",
+      "name": "WisdomTree 7-10 Year Treasury Digital Fund",
+      "anchor_asset": "WTSTX",
+      "display_decimals": 7,
+      "sac_address": "CACJVBOTJ22N224NILIACP6FM75XE5JXIV2PGWYIXJ5R3GW3YD5VVFVS",
+      "redstone_sep40_listed": false
+    },
+    {
+      "code": "FLTT",
+      "issuer": "GBTZKH3RNKW46XEZNCGZEBAGJISKDZKQXKSQ2N5G5SFX36TLWKKR6QJ6",
+      "name": "WisdomTree Floating Rate Treasury Digital Fund",
+      "anchor_asset": "FLTTX",
+      "display_decimals": 7,
+      "sac_address": "CCZ6ZWEO3KEA6PHTK56C6MEOHPVPBWZ7C3YUXR6SMBROPIEVXWICRY2L",
+      "redstone_sep40_listed": false
+    },
+    {
+      "code": "WTGX",
+      "issuer": "GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6",
+      "name": "WisdomTree Government Money Market Digital Fund",
+      "anchor_asset": "WTGXX",
+      "display_decimals": 7,
+      "sac_address": "CCDI4CNUSRI2UYQ2F44VVUB47WNYQL552SQLL5KT6JQHDTTOS4PAWQ5G",
+      "redstone_sep40_listed": false
+    },
+    {
+      "code": "WTLG",
+      "issuer": "GAK7PE7DD4ZRJQN3VBCQFBKFV53JGUM2SQATQAKLFK6MVONPGNYK34XH",
+      "name": "WisdomTree Long Term Treasury Digital Fund",
+      "anchor_asset": "WTLGX",
+      "display_decimals": 7,
+      "sac_address": "CAIDESHFY4QU4I7FNNROV2ADPFZCWMB3VDMLBT5DZYEKWGOLT4ODNS6I",
+      "redstone_sep40_listed": false
+    },
+    {
+      "code": "WTSI",
+      "issuer": "GAD22PDBRFEMXAKPFDP4JGDFWKKD6VPXWUWEAXBS6ZYJYFFQDUN7HAFG",
+      "name": "WisdomTree Short-Duration Income Digital Fund",
+      "anchor_asset": "WTSIX",
+      "display_decimals": 7,
+      "sac_address": "CBBIDGSNGX43W6AEN32UFSLRTSM64MLNCXAHFCJV6PQYR5E6LV4IHPSS",
+      "redstone_sep40_listed": false
+    },
+    {
+      "code": "WTSY",
+      "issuer": "GB3ZUC7FGDEEBXY3BDEJWMPNGBFA66YRI4QQT6PBO3ZT6F33S7RL36VF",
+      "name": "WisdomTree Short-Term Treasury Digital Fund",
+      "anchor_asset": "WTSYX",
+      "display_decimals": 7,
+      "sac_address": "CATVJYIVZMI3FFCFLNNBUSR7UGLIOCMJRZJ5YZU4LOVWKPTC4VSQ2IQG",
+      "redstone_sep40_listed": false
+    },
+    {
+      "code": "TIPS",
+      "issuer": "GAJ4KSYLVBJKQ4UBPKJJXPYWVIRZWVTIYRMHBXTHGCDS4XJXXYEUALVD",
+      "name": "WisdomTree TIPS Digital Fund",
+      "anchor_asset": "TIPSX",
+      "display_decimals": 7,
+      "sac_address": "CC5XKPSET6QVWPL7EFUA7KXO6XLWPWXJKAGJC24MXW7EYVXQLUBV4OM5",
+      "redstone_sep40_listed": false
+    },
+    {
+      "code": "EQTY",
+      "issuer": "GAKODZFS4MV36JGDTULJACWJKBJCO33CJTVTWSQFSUV7XLZJNXTDH6D6",
+      "name": "WisdomTree Siegel Global Equity Digital Fund",
+      "anchor_asset": "EQTYX",
+      "display_decimals": 7,
+      "sac_address": "CCP7YZJWB7C4MIHA7L23OVKUXUXQ3WVFEBOCIYPNIN4LSQPCA26IA6XW",
+      "redstone_sep40_listed": false
+    },
+    {
+      "code": "LNGV",
+      "issuer": "GAHOGWBAWNIKESGNNW7Y7JU5KL54HIEHJGY6Y5QLY6YR3J7WZIDHLC6D",
+      "name": "WisdomTree Siegel Longevity Digital Fund",
+      "anchor_asset": "LNGVX",
+      "display_decimals": 7,
+      "sac_address": "CAK3GBT7P6ADHBRK3LH3VODDY4HYLYYXAP6PEH436FYID2VJKPKND64L",
+      "redstone_sep40_listed": false
+    },
+    {
+      "code": "MODR",
+      "issuer": "GANULT25TFO6V6BFWSEG4VSCR4QXBNHV5T344R2AFZEPE6B324LVLOOJ",
+      "name": "WisdomTree Siegel Moderate Digital Fund",
+      "anchor_asset": "MODRX",
+      "display_decimals": 7,
+      "sac_address": "CCYPD6HRLXCXOT3ZSUJ4HYYBC7MLAYI7E3QEN4IC7H7FNB4PFDMQLHWL",
+      "redstone_sep40_listed": false
+    },
+    {
+      "code": "SPXU",
+      "issuer": "GDJBVX3QA5HJPBSAU5VIX2W6MC37NU4UFXPKEGK42SJCYN6AEQ4Z6COM",
+      "name": "WisdomTree 500 Digital Fund",
+      "anchor_asset": "SPXUX",
+      "display_decimals": 7,
+      "sac_address": "CBVCBEMVSVH73W7HZZHEMFYSYNF2ALRUFNSATHF2WXENW33BGF5FSTFR",
+      "redstone_sep40_listed": false
+    },
+    {
+      "code": "TECH",
+      "issuer": "GDSAW27GPR7EWKPTFDPGN2WWZYUHBFKVDBLOUUEKSNKHID4ZWUVOBF5R",
+      "name": "WisdomTree Technology & Innovation 100 Digital Fund",
+      "anchor_asset": "TECHX",
+      "display_decimals": 7,
+      "sac_address": "CDBYSQCKN644WWEJBPYDDTF2V5BDSJKC2EXVIEKLGHQSMKILY4IO2NCD",
+      "redstone_sep40_listed": false
+    },
+    {
+      "code": "CRDT",
+      "issuer": "GBWMQUGPPLSC62YPGD5CEHATOQRQMNLNAV2TMEXJ4ZYOTY4TJD6J2P45",
+      "name": "WisdomTree Private Credit and Alternative Income Digital Fund",
+      "anchor_asset": "CRDYX",
+      "display_decimals": 7,
+      "sac_address": "CBQDK4Y3B2RYUSXE6JYYTHB6AIW655FPGE4OW7A2BWDZXZ5RALQ3UK3P",
+      "redstone_sep40_listed": false
+    }
+  ],
+  "issuer_checks": {
+    "WTGX": {
+      "auth_required": true,
+      "auth_revocable": true,
+      "auth_immutable": false,
+      "auth_clawback_enabled": true
+    }
+  },
+  "checked_date": "2026-11-05"
+}

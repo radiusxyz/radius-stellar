@@ -1,0 +1,134 @@
+{
+  "schema": 1,
+  "network": "testnet",
+  "network_id": "cee0302d59844d32bdca915c8203dd44b33fbb7edc19051ea37abedf28ecd472",
+  "passphrase": "Test SDF Network ; September 2015",
+  "rpc_url": "https://soroban-testnet.stellar.org",
+  "horizon_url": "https://horizon-testnet.stellar.org",
+  "source": "https://developers.stellar.org/docs/data/oracles/oracle-providers",
+  "source_checked_date": "2026-11-05",
+  "providers": {
+    "redstone": {
+      "backend": "Sep40 or RedStone",
+      "contracts": [
+        {
+          "dataset": "multi_feed",
+          "address": "CBIHT4HVRIT5OMVLSXZ44J2ZAXYBDDGOSCN3LTN2DOC6SWHDS5IP6BK3",
+          "documentation_source": "https://developers.stellar.org/docs/data/oracles/oracle-providers"
+        }
+      ],
+      "status": "documented_not_probed",
+      "live_abi": null
+    },
+    "reflector": {
+      "backend": "Sep40",
+      "contracts": [
+        {
+          "dataset": "stellar_dex",
+          "address": "CAVLP5DH2GJPZMVO7IJY4CVOD5MWEFTJFVPD2YY2FQXOQHRGHK4D6HLP",
+          "documentation_source": "https://developers.stellar.org/docs/data/oracles/oracle-providers"
+        },
+        {
+          "dataset": "external",
+          "address": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63",
+          "documentation_source": "https://developers.stellar.org/docs/data/oracles/oracle-providers"
+        },
+        {
+          "dataset": "fiat",
+          "address": "CCSSOHTBL3LEWUCBBEB5NJFC2OKFRC74OWEIJIZLRJBGAAU4VMU5NV4W",
+          "documentation_source": "https://developers.stellar.org/docs/data/oracles/oracle-providers"
+        }
+      ],
+      "status": "documented_not_probed",
+      "live_abi": null
+    },
+    "band": {
+      "backend": "Band",
+      "contracts": [
+        {
+          "dataset": "standard_reference",
+          "address": "CBRV5ZEQSSCQ4FFO64OF46I3UASBVEJNE5C2MCFWVIXL4Z7DMD7PJJMF",
+          "documentation_source": "https://developers.stellar.org/docs/data/oracles/oracle-providers"
+        }
+      ],
+      "status": "documented_not_probed",
+      "live_abi": null
+    },
+    "dia": {
+      "backend": "Dia",
+      "contracts": [
+        {
+          "dataset": "oracle",
+          "address": "CAEDPEZDRCEJCF73ASC5JGNKCIJDV2QJQSW6DJ6B74MYALBNKCJ5IFP4",
+          "documentation_source": "https://developers.stellar.org/docs/data/oracles/oracle-providers"
+        }
+      ],
+      "status": "documented_not_probed",
+      "live_abi": null
+    },
+    "pyth": {
+      "backend": "Pyth",
+      "contracts": [
+        {
+          "dataset": "verifier",
+          "address": "CAYFT5JE3UQTKT4Q6ZOZK4FXVYVT6RE3MFC7STA4UB6WAEGBT65MRU52",
+          "documentation_source": "https://developers.stellar.org/docs/data/oracles/oracle-providers"
+        }
+      ],
+      "status": "documented_not_probed",
+      "live_abi": null
+    },
+    "chainlink": {
+      "backend": "Chainlink",
+      "contracts": [
+        {
+          "dataset": "data_feeds",
+          "address": "CBUF6IADAWPWIDWRTHJNINKXHG2UTIQ6TU2F2HRAXWAI7OT3KJPKK6O4",
+          "documentation_source": "https://developers.stellar.org/docs/data/oracles/oracle-providers"
+        }
+      ],
+      "status": "documented_not_probed",
+      "live_abi": null
+    }
+  },
+  "markets": {
+    "repo_wtgxx_usdm1": {
+      "factory": null,
+      "price_adapter": null,
+      "max_age_seconds": null,
+      "bindings": [
+        {
+          "role": "collateral",
+          "asset": "WTGXX",
+          "stellar_asset": null,
+          "provider": null,
+          "dataset": null,
+          "feed_key": null,
+          "support_confirmed": false,
+          "identity_status": "testnet_mock_required_do_not_reuse_mainnet_asset"
+        },
+        {
+          "role": "cash",
+          "asset": "USDM1",
+          "stellar_asset": null,
+          "provider": null,
+          "dataset": null,
+          "feed_key": null,
+          "support_confirmed": false
+        }
+      ],
+      "deployment_ready": false
+    }
+  },
+  "notes": [
+    "Provider listing does not prove WTGXX or USDM1 feed coverage.",
+    "No BTC/ETH/USDC price is substituted for WTGXX or USDM1.",
+    "Pyth requires signed updates obtained offchain through a subscription.",
+    "Chainlink Data Streams is a separate allowlisted pull product; Data Feeds integration is used here."
+  ],
+  "preferred_oracle": {
+    "provider": "redstone",
+    "dataset": "multi_feed",
+    "automatic_fallback": false
+  }
+}

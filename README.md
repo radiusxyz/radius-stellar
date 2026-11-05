@@ -1,10 +1,72 @@
 # radius-stellar
-Stellar integration PoC for Radius, including Soroban contracts, TypeScript bindings, and an Astro frontend.
 
+Radius Repo 인프라의 2.1 설계를 구현한 Stellar 스마트 컨트랙트 저장소입니다.
 
-## Run locally
+**[구현 구조·호출·권한·검증 HTML](docs/protocol-implementation.ko.html)** 을 브라우저에서 열면
+9개 컨트랙트 구조도와 개시·상환·부도·청산·재담보 흐름을 볼 수 있습니다.
+[설계 원문 v1.1](docs/repo-infra-on-stellar-technical-architecture.ko.html)과
+[실행 증빙 JSON](docs/protocol-validation.json)도 함께 제공합니다.
 
-Node.js >=22.23.4 is required by the frontend.
+현재 범위는 **9개 독립 WASM 구현과 로컬 통합 테스트**입니다.
+Testnet/Mainnet 배포, 실제 발행자 승인, 외부 감사 및 운영 SDK·키퍼는 아직 수행하지 않았습니다.
+
+## 구조
+
+| 경로 | 역할 |
+| --- | --- |
+| `collateral_vault_factory/` | 보유자·자산별 Vault 배포·주소 예측·출처 조회 |
+| `collateral_vault/` | 자유 담보·시장별 배정·동기화·압류 |
+| `repo_router/` | 원자적 개시·보충·최종 검사 |
+| `market_factory/` | 시장과 LendingVault 배포·깊이·만기·자산 출처 |
+| `repo_market/` | P1/P2·상환·보충 기간·부도 상태·청산 |
+| `lending_vault/` | 시장별 현금·SEP-56 Vault·SEP-41 청구권 지분 |
+| `maturity_controller/` | 통지 기간·청구권자·대리인 확인 및 부도 선언 |
+| `participant_registry/` | SAC 자격·신규 개시 pause·대리인 |
+| `price_adapter/` | Fixed/SEP-40 Oracle 모드·직하위 지분 평가 |
+| `repo_types/` | 공통 데이터·클라이언트 인터페이스·안전한 계산 |
+| `integration_tests/` | 실제 계약 구현·WASM 연결 및 9개 전체 WASM 테스트 |
+| `vendor/openzeppelin/` | OpenZeppelin 0.8.0 원본, MIT 라이선스, SDK 29 연결 조정 |
+
+과거 Rust 예제 `hello_world`, `sac_vault`, `mock_kyc`와 구형 P0 실행 도구는 제거했습니다.
+`apps/web` 및 화면에서 사용하는 `packages/hello_world` TypeScript 바인딩은 유지합니다. 이 화면은 새 Repo 프로토콜 UI가 아닙니다.
+
+## 빌드·검증·HTML 재생성
+
+```sh
+make protocol-build   # 9개 WASM → artifacts/
+make protocol-test    # 빌드 + Rust·오라클 설정 테스트 + 증빙 JSON·HTML 생성
+make protocol-report  # 마지막 증빙으로 HTML만 재생성
+```
+
+각 컨트랙트는 별도 Cargo 프로젝트이며 `rust-toolchain.toml`을 공유합니다.
+공통 빌드 스크립트가 `target/protocol`을 공유해 중복 컴파일을 줄입니다.
+`artifacts/`와 `out/`은 버전 관리에서 제외합니다. 소스·산출물 해시는 증빙 JSON에 기록합니다.
+통합 테스트의 `include_bytes!`에 WASM이 필요하므로 먼저 빌드하거나 `make protocol-test`를 사용하세요.
+
+가격 정책은 [PriceAdapter 설정](price_adapter/README.md)을 참고하세요. RedStone·Reflector·Band·DIA·Pyth·Chainlink와 Mainnet/Testnet 설정은 [제공자 가이드](docs/oracle-providers.md)에 있습니다. 실제 WTGXX/USDM1 피드는 아직 확인되지 않았습니다.
+
+각 컨트랙트의 README 및 [승인 규칙](docs/vault-authorization.md)을 참고하세요.
+
+## 개발 환경
+
+- Rust: `1.91.1`
+- `soroban-sdk`: `29.0.1`
+- Wasm target: `wasm32v1-none`
+- Stellar CLI: `30.0.1` (CI·개발 컨테이너 고정)
+- Node.js: `>=22.23.4`
+
+위 버전은 저장소의 설정입니다. 네트워크 배포 전에는 대상 네트워크와의 호환성을 확인하세요.
+
+## 사용 설명서와 스크립트
+
+[Notion 사용 설명서 — 전체 배포와 Vault 예치·대출·상환 흐름](https://app.notion.com/p/40f0727039a6812395fce0d9957973fb)
+
+[스크립트별 사용법](scripts/README.md)을 참고하세요. `make build`는 프로토콜 빌드,
+`make test`는 로컬 전체 검증을 실행합니다. `make fmt`는 현재 Rust 프로젝트의 형식을 정리합니다.
+실제 네트워크 전체 배포용 자동 스크립트는 아직 없습니다.
+구형 P0 도구와 그 전용 테스트는 제거했으며, 과거 검증 JSON은 이력 자료로만 보존합니다.
+
+## 프론트엔드
 
 ```sh
 npm run setup
@@ -12,23 +74,24 @@ npm run build:client
 npm run dev
 ```
 
-Open the URL printed by Astro. The page calls the configured Stellar Testnet
-contract and displays `Hello Devs!`. Internet access and a live contract are required.
-To build the static frontend, run `npm run build:web`.
+정적 빌드는 `npm run build:web`로 실행합니다.
+프론트엔드는 `packages/hello_world/src/index.ts`의 네트워크·컨트랙트 설정을
+사용합니다. 실행 중인 Testnet 컨트랙트와 네트워크 접근이 필요하며,
+프론트엔드 실행만으로 컨트랙트가 배포되지는 않습니다.
+컨트랙트를 새로 배포하거나 인터페이스를 바꾸면 바인딩과 주소도 갱신하세요.
 
-## Layout
+## 기능 개발
 
-- `apps/web/`: Astro frontend
-- `packages/hello_world/`: generated TypeScript client
-- `hello_world/`, `increment/`, and other example folders: Soroban Rust examples
-- `workspace/`: multi-contract Rust workspace example
+Rust 컨트랙트에서는 `soroban-sdk`를 사용하고, 프론트엔드·서버에서는
+`@stellar/stellar-sdk`와 생성된 바인딩으로 호출합니다.
+SDK는 실행 환경·인증·저장소·호출 도구를 제공하며 Radius의 업무 로직은 직접 구현합니다.
+`poc-tmmf-repo`의 동작과 테스트를 참고해 필요한 기능을 하나씩 추가합니다.
 
-Rust examples are built independently with `stellar contract build` in their
-respective directories. Frontend startup does not deploy contracts.
+나머지 예제와 AMM·대출 실습 스크립트는 제거했습니다.
+`/ecosystem.html`은 정리 전 설명을 포함한 과거 참고 문서이며,
+현재 구현 목록이나 확정된 마이그레이션 설계로 사용하지 마세요.
 
-## Upstream examples
+## 출처
 
-This repository includes examples copied from `stellar/soroban-examples`.
-See [the original guide](SOROBAN_EXAMPLES.md) and [LICENSE](LICENSE).
-Upstream copyright and license notices are preserved. These are educational
-examples, not audited production contracts.
+Hello World는 [stellar/soroban-examples](https://github.com/stellar/soroban-examples)의
+교육용 예제를 기반으로 합니다. 원본 저작권과 [LICENSE](LICENSE)를 유지합니다.

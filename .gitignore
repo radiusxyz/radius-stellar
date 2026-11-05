@@ -18,3 +18,9 @@ dist/
 .env
 .env.*
 !.env.example
+
+# Python tooling
+__pycache__/
+*.pyc
+
+/artifacts/

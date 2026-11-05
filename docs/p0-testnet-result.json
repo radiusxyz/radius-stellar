@@ -1,0 +1,203 @@
+{
+  "status": "verified_p0_testnet",
+  "config_sha256": "853ee54fd4303ee5e0e84b8fc97c2b7926e57e728ee183d9eb5d77294e3c8b8f",
+  "network_check": {
+    "friendbotUrl": "https://friendbot.stellar.org/",
+    "passphrase": "Test SDF Network ; September 2015",
+    "protocolVersion": 29
+  },
+  "cli_version": "stellar 30.0.1 (f2a7b74175c34585f3b30a1abf42a2d41cbcc390)\nstellar-xdr 30.0.0 (3c2aa43d2ab54d429ae44aa5143d805bf5dba7e2)\nxdr (4f524bbac80c781c06e4fb5fc93a2d0d331d6705)\n",
+  "roles": {
+    "collateral_issuer": {
+      "alias": "p0CollateralIssuer",
+      "address": "GB3XQYY6AUKTW2PBPHMIUWUTUOLHWI2LPZWQCAQDGEXTNIX26B7NM6EL"
+    },
+    "loan_issuer": {
+      "alias": "p0LoanIssuer",
+      "address": "GCJDBFYG5BK3HMPBJ2RBVGQCU3QKHJ2QYNGDNPW75NSNMODQTGC6KKVC"
+    },
+    "deployer": {
+      "alias": "p0Deployer",
+      "address": "GCOBN2HPUVF4G6QUMFUBC6HODGHSRONT55VO4ZCZRFIFF6UKLJFGVO43"
+    },
+    "operator_admin": {
+      "alias": "p0OperatorAdmin",
+      "address": "GAJE3OEOQ7UUJQ5NPI2KE6CJFF3PB4MJN5Q2T2YGHSX62NFRVGPB4TGX"
+    },
+    "borrower": {
+      "alias": "p0Borrower",
+      "address": "GDGWGYW6FK3OJ5LAHCD53FVUPWGZ4POIIIPWC5BZSXIMCFM2VTNJBXYO"
+    },
+    "lender": {
+      "alias": "p0Lender",
+      "address": "GBVLHV3JUK2GE5HTRDBRHY33AIK5O4JMAO2DSZU2QUIWRT7DP2L6GOVW"
+    },
+    "liquidator": {
+      "alias": "p0Liquidator",
+      "address": "GAK54YXB4MXZPKDL333BFOI3GZ6P5ON5K2RXJYRB7LEHGVJLXSAG3OU3"
+    }
+  },
+  "assets": {
+    "collateral": {
+      "code": "RVTEST",
+      "issuer": "GB3XQYY6AUKTW2PBPHMIUWUTUOLHWI2LPZWQCAQDGEXTNIX26B7NM6EL",
+      "sac": "CBCCOV2RVX7RT6L4UDQKAJVOZOK66N26A37QYHEVBTQDPBRL52UHIIQS",
+      "decimals": 7
+    },
+    "loan": {
+      "code": "RUSDTEST",
+      "issuer": "GCJDBFYG5BK3HMPBJ2RBVGQCU3QKHJ2QYNGDNPW75NSNMODQTGC6KKVC",
+      "sac": "CBRV7UZJHA64BXXF4KIK7FLMTPI4LF4RZJYU3BCWL4G4YNTGUFD7NT7P",
+      "decimals": 7
+    }
+  },
+  "vault": {
+    "address": "CADXGNWK4PVRTJGLZV5SEN4KIFFXKMPZWZTWB2WASYMLJ75RG53CM6SA",
+    "owner": "GDGWGYW6FK3OJ5LAHCD53FVUPWGZ4POIIIPWC5BZSXIMCFM2VTNJBXYO",
+    "asset": "CBCCOV2RVX7RT6L4UDQKAJVOZOK66N26A37QYHEVBTQDPBRL52UHIIQS",
+    "code_uploader": "GCOBN2HPUVF4G6QUMFUBC6HODGHSRONT55VO4ZCZRFIFF6UKLJFGVO43",
+    "instance_deployer": "GDGWGYW6FK3OJ5LAHCD53FVUPWGZ4POIIIPWC5BZSXIMCFM2VTNJBXYO"
+  },
+  "wasm_sha256": "10bba86e759406a6ae34539a6dc35ea0cc91a849d255cb7b3b01e00e3bf7cc2d",
+  "source_sha256": {
+    "sac_vault/src/auth.rs": "3a82c520bec94a4556e311c51f2bb32e08f5d8f883ddb56f4d368622e7907df4",
+    "sac_vault/src/collateral.rs": "2b9d1554de957d39933dcffebe107ba128180dca167d5d0476be8cd37393a258",
+    "sac_vault/src/deposit.rs": "773804fec41b471d1c98480162ed1766006a41c34d12b1a59efc6b74fb840950",
+    "sac_vault/src/errors.rs": "8e2210a990426e25f8a5091f56fda5d9b51fa5c722227fc9a2a8e60cec860d5f",
+    "sac_vault/src/events.rs": "d0b2c2a24729cfceee6562574c8157c6b44542cd6ee0c23d67f20e270bb315de",
+    "sac_vault/src/lib.rs": "fe3bc2f9ca1cc901213e2227dab2be33126fcd50f50892d2af4fac74b4ecd7bc",
+    "sac_vault/src/shares.rs": "2d136a4e903ba7170967ab857e0f1e2124ddca8112922cf05488ca79f8ea117c",
+    "sac_vault/src/storage.rs": "eb3e6f663cb07ac36e34089799eae2dc6825f54d1d23a6845145273a23b1bce2",
+    "sac_vault/src/test.rs": "8efda0f19f62a4b542f1795e1c163a92b0dbe0036a1e4af44f2cd57f06485dc6",
+    "sac_vault/src/withdraw.rs": "6b8a4540b97887b6323a0113093d7dc6d29131931cb0a620f719a10c0d813f7d"
+  },
+  "verification": {
+    "checked_at": "2026-11-03T09:26:11.399937+00:00",
+    "checks": {
+      "collateral_decimals": {
+        "actual": 7,
+        "expected": 7,
+        "passed": true
+      },
+      "collateral_admin": {
+        "actual": "GB3XQYY6AUKTW2PBPHMIUWUTUOLHWI2LPZWQCAQDGEXTNIX26B7NM6EL",
+        "expected": "GB3XQYY6AUKTW2PBPHMIUWUTUOLHWI2LPZWQCAQDGEXTNIX26B7NM6EL",
+        "passed": true
+      },
+      "collateral_sac_identity": {
+        "actual": "CBCCOV2RVX7RT6L4UDQKAJVOZOK66N26A37QYHEVBTQDPBRL52UHIIQS",
+        "expected": "CBCCOV2RVX7RT6L4UDQKAJVOZOK66N26A37QYHEVBTQDPBRL52UHIIQS",
+        "passed": true
+      },
+      "collateral_authorized_borrower": {
+        "actual": true,
+        "expected": true,
+        "passed": true
+      },
+      "collateral_initial_balance_borrower": {
+        "actual": 1000000000,
+        "expected": 1000000000,
+        "passed": true
+      },
+      "collateral_authorized_lender": {
+        "actual": true,
+        "expected": true,
+        "passed": true
+      },
+      "collateral_initial_balance_lender": {
+        "actual": 0,
+        "expected": 0,
+        "passed": true
+      },
+      "collateral_authorized_liquidator": {
+        "actual": true,
+        "expected": true,
+        "passed": true
+      },
+      "collateral_initial_balance_liquidator": {
+        "actual": 0,
+        "expected": 0,
+        "passed": true
+      },
+      "loan_decimals": {
+        "actual": 7,
+        "expected": 7,
+        "passed": true
+      },
+      "loan_admin": {
+        "actual": "GCJDBFYG5BK3HMPBJ2RBVGQCU3QKHJ2QYNGDNPW75NSNMODQTGC6KKVC",
+        "expected": "GCJDBFYG5BK3HMPBJ2RBVGQCU3QKHJ2QYNGDNPW75NSNMODQTGC6KKVC",
+        "passed": true
+      },
+      "loan_sac_identity": {
+        "actual": "CBRV7UZJHA64BXXF4KIK7FLMTPI4LF4RZJYU3BCWL4G4YNTGUFD7NT7P",
+        "expected": "CBRV7UZJHA64BXXF4KIK7FLMTPI4LF4RZJYU3BCWL4G4YNTGUFD7NT7P",
+        "passed": true
+      },
+      "loan_authorized_borrower": {
+        "actual": true,
+        "expected": true,
+        "passed": true
+      },
+      "loan_initial_balance_borrower": {
+        "actual": 0,
+        "expected": 0,
+        "passed": true
+      },
+      "loan_authorized_lender": {
+        "actual": true,
+        "expected": true,
+        "passed": true
+      },
+      "loan_initial_balance_lender": {
+        "actual": 10000000000,
+        "expected": 10000000000,
+        "passed": true
+      },
+      "loan_authorized_liquidator": {
+        "actual": true,
+        "expected": true,
+        "passed": true
+      },
+      "loan_initial_balance_liquidator": {
+        "actual": 10000000000,
+        "expected": 10000000000,
+        "passed": true
+      },
+      "vault_owner": {
+        "actual": "GDGWGYW6FK3OJ5LAHCD53FVUPWGZ4POIIIPWC5BZSXIMCFM2VTNJBXYO",
+        "expected": "GDGWGYW6FK3OJ5LAHCD53FVUPWGZ4POIIIPWC5BZSXIMCFM2VTNJBXYO",
+        "passed": true
+      },
+      "vault_asset": {
+        "actual": "CBCCOV2RVX7RT6L4UDQKAJVOZOK66N26A37QYHEVBTQDPBRL52UHIIQS",
+        "expected": "CBCCOV2RVX7RT6L4UDQKAJVOZOK66N26A37QYHEVBTQDPBRL52UHIIQS",
+        "passed": true
+      },
+      "vault_authorized": {
+        "actual": true,
+        "expected": true,
+        "passed": true
+      },
+      "vault_initial_assets": {
+        "actual": 0,
+        "expected": 0,
+        "passed": true
+      },
+      "vault_initial_supply": {
+        "actual": 0,
+        "expected": 0,
+        "passed": true
+      }
+    },
+    "passed": true,
+    "scope": "P0 mock Testnet initial setup only; not P1 or issuer integration"
+  },
+  "notes": [
+    "Mock-only Testnet scope; no existing EVM positions migrated.",
+    "First deployment attempt rejected with TxBadAuth; final deployment used separate code upload and owner-signed instantiation.",
+    "P1 lending and issuer/legal registration are outside this result."
+  ],
+  "historical_only": true,
+  "cleanup_note": "구형 P0 및 예제 삭제 전 기록. 현재 프로토콜의 실행·배포 증빙이 아닙니다."
+}
