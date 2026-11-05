@@ -1,4 +1,8 @@
 #![no_std]
+
+// 차입자의 예치 → 담보 잠금 → 시장 개시 → 최종 건전성 검사를 한 거래로 묶는 진입점이다.
+// 중간 단계가 실패하면 현금과 담보의 변경도 함께 롤백된다.
+
 use radius_repo_types::*;
 use soroban_sdk::{contract, contractimpl, contracttype, Address, Env};
 #[contracttype]
@@ -8,10 +12,12 @@ enum Key {
     Registry,
     VaultFactory,
 }
+// 저장 키에 대응하는 고정 컨트랙트 주소를 읽는다.
 fn addr(e: &Env, k: Key) -> Address {
     bump(e);
     e.storage().instance().get(&k).unwrap()
 }
+// 등록 시장의 출처와 담보, 신규 개시 중지 상태, 보유자 자격, 담보 볼트 존재 여부를 검사한다.
 fn config(e: &Env, market: &Address, holder: &Address) -> (MarketConfig, Address) {
     let f = addr(e, Key::Factory);
     let record = FactoryClient::new(e, &f)
@@ -39,6 +45,7 @@ fn config(e: &Env, market: &Address, holder: &Address) -> (MarketConfig, Address
 pub struct RepoRouter;
 #[contractimpl]
 impl RepoRouter {
+    // 호출할 MarketFactory·Registry·VaultFactory 주소를 고정한다.
     pub fn __constructor(e: Env, factory: Address, registry: Address, vault_factory: Address) {
         e.storage().instance().set(&Key::Factory, &factory);
         e.storage().instance().set(&Key::Registry, &registry);
@@ -47,6 +54,7 @@ impl RepoRouter {
             .set(&Key::VaultFactory, &vault_factory);
         bump(&e);
     }
+    // 보유자 승인을 받아 필요한 예치와 담보 잠금을 수행하고 대출을 연 뒤 최종 LTV를 검사한다.
     pub fn open(
         e: Env,
         holder: Address,
@@ -77,6 +85,8 @@ impl RepoRouter {
         m.open_position(&holder, &collateral, &principal);
         require(&e, m.check_position(&holder), Error::Undercollateralized);
     }
+    // 보유자 승인을 받아 기존 포지션의 담보를 늘리고 보충 상태를 재검사한다. 부도 후에는 거부한다.
+    // 신규 개시 pause는 이 경로를 막지 않지만 실제 토큰 전송에는 SAC 제한이 적용된다.
     pub fn top_up(e: Env, holder: Address, market: Address, deposit_amount: i128, amount: i128) {
         holder.require_auth();
         require(&e, deposit_amount >= 0 && amount > 0, Error::InvalidAmount);

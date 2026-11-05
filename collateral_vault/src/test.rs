@@ -1,3 +1,5 @@
+// 로컬 SDK 테스트: 각 사례는 별도 테스트 원장에서 조건을 구성하고 assert로 결과를 검사한다.
+// MockAuth는 호출 권한을 모의하므로 실제 지갑 서명이나 공개 네트워크 검증을 대신하지 않는다.
 extern crate std;
 use super::*;
 use soroban_sdk::{
@@ -180,6 +182,7 @@ impl Fixture {
     }
 }
 
+// 검증: 시장별 배정분이 분리되어 해제가 자기 시장에만 영향을 주는지 확인한다.
 #[test]
 fn allocations_are_isolated_and_release_only_affects_own_market() {
     let f = Fixture::new();
@@ -193,6 +196,7 @@ fn allocations_are_isolated_and_release_only_affects_own_market() {
     f.assert_invariants();
 }
 
+// 검증: 시장 권한으로 다른 시장의 담보나 자기 배정 한도 초과 수량을 압류할 수 없는지 확인한다.
 #[test]
 fn controller_cannot_take_other_market_or_exceed_allocation() {
     let f = Fixture::new();
@@ -212,6 +216,7 @@ fn controller_cannot_take_other_market_or_exceed_allocation() {
     f.assert_invariants();
 }
 
+// 검증: 회수 손실을 자유 잔액부터 차감한 뒤 비례 배분하며 재동기화가 추가 손실을 만들지 않는지 확인한다.
 #[test]
 fn clawback_free_first_then_pro_rata_and_sync_idempotent() {
     let f = Fixture::new();
@@ -226,6 +231,7 @@ fn clawback_free_first_then_pro_rata_and_sync_idempotent() {
     f.assert_invariants();
 }
 
+// 검증: 직접 기부와 전액 회수 후 자유 잔액·배정분·실제 잔고의 정합성을 확인한다.
 #[test]
 fn donations_and_full_clawback_preserve_exact_accounting() {
     let f = Fixture::new();
@@ -241,6 +247,7 @@ fn donations_and_full_clawback_preserve_exact_accounting() {
     MarketClient::new(&f.env, &f.m1).release(&f.vault, &f.m1);
 }
 
+// 검증: 손실 배분 반올림 동률을 시장 순서로 결정하고 잔여 최소 단위가 유실되지 않는지 확인한다.
 #[test]
 fn rounding_ties_use_market_order_and_do_not_create_dust() {
     let f = Fixture::new();
@@ -254,6 +261,7 @@ fn rounding_ties_use_market_order_and_do_not_create_dust() {
     f.assert_invariants();
 }
 
+// 검증: 11번째 활성 배정을 거부하고 해제된 슬롯은 새 시장에 재사용할 수 있는지 검사한다.
 #[test]
 fn eleven_active_allocations_fail_and_released_slot_is_reusable() {
     let f = Fixture::new();
@@ -275,6 +283,7 @@ fn eleven_active_allocations_fail_and_released_slot_is_reusable() {
     f.assert_invariants();
 }
 
+// 검증: 등록되지 않거나 지원하지 않는 시장·자산을 거부한다.
 #[test]
 fn unsupported_markets_and_assets_are_rejected() {
     let f = Fixture::new();
@@ -290,6 +299,7 @@ fn unsupported_markets_and_assets_are_rejected() {
     f.assert_invariants();
 }
 
+// 검증: 예치와 Router 호출에 필요한 정확한 승인 트리가 요구되는지 검사한다.
 #[test]
 fn exact_deposit_auth_and_router_call_tree_are_required() {
     let f = Fixture::new();
@@ -354,6 +364,7 @@ fn exact_deposit_auth_and_router_call_tree_are_required() {
     f.assert_invariants();
 }
 
+// 검증: Router의 마지막 검사 실패가 예치·담보 잠금·포지션을 되돌리는지 확인한다.
 #[test]
 fn router_final_failure_reverts_deposit_lock_and_position() {
     let f = Fixture::new();
@@ -369,6 +380,7 @@ fn router_final_failure_reverts_deposit_lock_and_position() {
     f.assert_invariants();
 }
 
+// 검증: 담보 전송 실패 시 현금 지급과 장부 변경도 되돌아가는지 확인한다.
 #[test]
 fn failed_collateral_transfer_reverts_cash_payment_and_accounting() {
     let f = Fixture::new();
@@ -390,6 +402,7 @@ fn failed_collateral_transfer_reverts_cash_payment_and_accounting() {
     f.assert_invariants();
 }
 
+// 검증: 동결 상태에서 장부 해제는 가능하고 승인 복구 후에만 실제 출금이 가능한지 확인한다.
 #[test]
 fn frozen_collateral_can_be_released_but_only_withdrawn_after_restore() {
     let f = Fixture::new();
@@ -406,6 +419,7 @@ fn frozen_collateral_can_be_released_but_only_withdrawn_after_restore() {
     f.assert_invariants();
 }
 
+// 검증: 출금 전 외부 손실을 동기화하고 잘못된 수량이나 잠긴 담보 인출을 거부한다.
 #[test]
 fn withdraw_syncs_external_loss_and_rejects_invalid_or_locked_amounts() {
     let f = Fixture::new();
@@ -421,6 +435,7 @@ fn withdraw_syncs_external_loss_and_rejects_invalid_or_locked_amounts() {
     f.assert_invariants();
 }
 
+// 검증: 별도 관리자 승인 없이 회계·인스턴스의 TTL을 연장할 수 있는지 확인한다.
 #[test]
 fn permissionless_keeper_extends_accounting_and_instance_ttl() {
     use soroban_sdk::testutils::storage::{Instance, Persistent};
@@ -442,6 +457,7 @@ fn permissionless_keeper_extends_accounting_and_instance_ttl() {
     assert_eq!(f.client().allocation(&f.m1), 100);
 }
 
+// 검증: 무작위 동작 시퀀스에서 동기화 후 실제 잔고·장부 합계·배정 불변식이 유지되는지 검사한다.
 #[test]
 fn randomized_sequences_preserve_i1_and_i2_after_each_sync() {
     // 1,000 reproducible independent sequences, 12 state transitions each.
@@ -509,6 +525,7 @@ impl ShareToken {
         }
     }
 }
+// 검증: 지분 토큰의 출처와 수령 정책을 검사하며 지분 자체를 SAC로 오인하지 않는지 확인한다.
 #[test]
 fn lending_shares_use_registered_provenance_and_recipient_policy_not_sac_auth() {
     let f = Fixture::new();
@@ -547,6 +564,7 @@ fn lending_shares_use_registered_provenance_and_recipient_policy_not_sac_auth() 
     c.withdraw(&10);
     assert_eq!(c.total_assets(), 40);
 }
+// 검증: 회계 상태가 사라지면 기존 자산을 0으로 재초기화하지 않고 실패하는지 확인한다.
 #[test]
 fn missing_accounting_fails_closed_instead_of_reinitializing_balances() {
     let f = Fixture::new();

@@ -7,8 +7,8 @@ Radius Repo 인프라의 2.1 설계를 구현한 Stellar 스마트 컨트랙트 
 [설계 원문 v1.1](docs/repo-infra-on-stellar-technical-architecture.ko.html)과
 [실행 증빙 JSON](docs/protocol-validation.json)도 함께 제공합니다.
 
-현재 범위는 **9개 독립 WASM 구현과 로컬 통합 테스트**입니다.
-Testnet/Mainnet 배포, 실제 발행자 승인, 외부 감사 및 운영 SDK·키퍼는 아직 수행하지 않았습니다.
+현재 범위는 **9개 독립 WASM 구현, 로컬 통합 테스트, mock 자산을 사용하는 Testnet 검증 콘솔**입니다.
+Mainnet 배포, 실제 자산 발행자 승인, 외부 감사 및 운영 키퍼는 아직 수행하지 않았습니다.
 
 ## 구조
 
@@ -28,7 +28,7 @@ Testnet/Mainnet 배포, 실제 발행자 승인, 외부 감사 및 운영 SDK·�
 | `vendor/openzeppelin/` | OpenZeppelin 0.8.0 원본, MIT 라이선스, SDK 29 연결 조정 |
 
 과거 Rust 예제 `hello_world`, `sac_vault`, `mock_kyc`와 구형 P0 실행 도구는 제거했습니다.
-`apps/web` 및 화면에서 사용하는 `packages/hello_world` TypeScript 바인딩은 유지합니다. 이 화면은 새 Repo 프로토콜 UI가 아닙니다.
+`apps/web`은 Repo Testnet 검증 콘솔입니다. 과거 `packages/hello_world` 바인딩은 보존하지만 콘솔에서는 사용하지 않습니다.
 
 ## 빌드·검증·HTML 재생성
 
@@ -63,22 +63,24 @@ make protocol-report  # 마지막 증빙으로 HTML만 재생성
 
 [스크립트별 사용법](scripts/README.md)을 참고하세요. `make build`는 프로토콜 빌드,
 `make test`는 로컬 전체 검증을 실행합니다. `make fmt`는 현재 Rust 프로젝트의 형식을 정리합니다.
-실제 네트워크 전체 배포용 자동 스크립트는 아직 없습니다.
+Testnet 전체 배포와 거래 명령은 [Testnet 콘솔 사용 설명서](docs/testnet-console.ko.md)에 정리했습니다.
 구형 P0 도구와 그 전용 테스트는 제거했으며, 과거 검증 JSON은 이력 자료로만 보존합니다.
 
 ## 프론트엔드
 
 ```sh
+npm ci
 npm run setup
-npm run build:client
-npm run dev
+make protocol-build
+npm run console:bootstrap
+npm run console
 ```
 
-정적 빌드는 `npm run build:web`로 실행합니다.
-프론트엔드는 `packages/hello_world/src/index.ts`의 네트워크·컨트랙트 설정을
-사용합니다. 실행 중인 Testnet 컨트랙트와 네트워크 접근이 필요하며,
-프론트엔드 실행만으로 컨트랙트가 배포되지는 않습니다.
-컨트랙트를 새로 배포하거나 인터페이스를 바꾸면 바인딩과 주소도 갱신하세요.
+`http://127.0.0.1:4321`에서 시장별 잔고, 담보 배정과 거래 해시를 확인합니다.
+bootstrap은 mock 발행자·참여자와 자산, 프로토콜을 Testnet에 배포합니다.
+콘솔은 로컬 서버가 테스트 계정으로 서명하여 실제 Testnet 거래를 제출합니다.
+키는 `out/console/keys.json`에 보관하며 브라우저에 전달하지 않습니다.
+CLI와 웹 서버는 동일한 상태를 사용하므로 한 번에 하나만 실행하세요.
 
 ## 기능 개발
 

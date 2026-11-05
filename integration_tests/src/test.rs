@@ -1,3 +1,5 @@
+// 로컬 SDK 테스트: 각 사례는 별도 테스트 원장에서 조건을 구성하고 assert로 결과를 검사한다.
+// MockAuth는 호출 권한을 모의하므로 실제 지갑 서명이나 공개 네트워크 검증을 대신하지 않는다.
 extern crate std;
 use radius_collateral_vault_factory::{CollateralVaultFactory, CollateralVaultFactoryClient};
 use radius_market_factory::{MarketFactory, MarketFactoryClient};
@@ -42,15 +44,19 @@ struct F {
     cv: Address,
 }
 impl F {
+    // 공용 컨트랙트는 네이티브 구현, 팩토리 배포 대상은 WASM인 기본 환경을 만든다.
     fn new() -> Self {
         Self::setup(false, false)
     }
+    // 공용 컨트랙트까지 실제 WASM으로 등록한 환경을 만든다.
     fn wasm() -> Self {
         Self::setup(true, false)
     }
+    // 전체 WASM 환경에 로컬 오라클 대역을 연결한다.
     fn oracle() -> Self {
         Self::setup(true, true)
     }
+    // SAC·참여자 승인·초기 잔액·공용 주소·팩토리·시장·담보 볼트를 구성한다.
     fn setup(vm: bool, use_oracle: bool) -> Self {
         let mut e = Env::default();
         e.set_config(soroban_sdk::testutils::EnvTestConfig {
@@ -225,9 +231,11 @@ impl F {
             cv,
         }
     }
+    // 기본 시장의 클라이언트를 생성한다.
     fn market(&self) -> radius_repo_market::RepoMarketClient<'_> {
         radius_repo_market::RepoMarketClient::new(&self.e, &self.m)
     }
+    // 기본 보유자가 담보 10,000, 원금 9,000의 포지션을 개시한다. 수량은 최소 단위다.
     fn open(&self) {
         self.e.cost_estimate().budget().reset_unlimited();
         RepoRouterClient::new(&self.e, &self.router).open(
@@ -239,12 +247,14 @@ impl F {
             &(1000 + 30 * DAY),
         );
     }
+    // 테스트 원장 시간을 만기로 이동하고 기본 청구권자가 부도를 선언한다.
     fn default(&self) {
         self.e.ledger().set_timestamp(1000 + 30 * DAY);
         MaturityControllerClient::new(&self.e, &self.controller)
             .declare_default(&self.m, &self.a, &self.b, &self.b);
     }
 }
+// 검증: 실제 팩토리로 만든 시장에서 개시·P2 상환·담보와 현금 인출을 확인한다. 만기 전 상환 사례다.
 #[test]
 fn real_factories_open_repay_and_exit() {
     let f = F::new();
@@ -262,6 +272,7 @@ fn real_factories_open_repay_and_exit() {
     );
     assert_eq!(f.market().amount_due(&f.a), 0);
 }
+// 검증: 최종 담보 검사 실패 시 담보·현금·포지션이 함께 롤백되는지 확인한다.
 #[test]
 fn final_check_failure_reverts_collateral_cash_and_position() {
     let f = F::new();
@@ -273,6 +284,7 @@ fn final_check_failure_reverts_collateral_cash_and_position() {
     assert_eq!(token::Client::new(&f.e, &f.cash).balance(&f.a), 100_000);
     assert!(f.market().position(&f.a).is_none());
 }
+// 검증: 신규 개시 중지 중에도 기존 채무 상환과 자유 담보 인출이 가능한지 확인한다.
 #[test]
 fn pause_blocks_opening_but_not_repayment_withdrawal() {
     let f = F::new();
@@ -284,6 +296,7 @@ fn pause_blocks_opening_but_not_repayment_withdrawal() {
         .try_open(&f.a, &f.m, &10000, &10000, &9000, &(1000 + 30 * DAY))
         .is_err());
 }
+// 검증: 차입자 서명 호출 트리를 검사하고 Router를 우회한 직접 개시를 거부한다.
 #[test]
 fn exact_borrower_tree_and_router_bypass_rejection() {
     let f = F::new();
@@ -330,6 +343,7 @@ fn exact_borrower_tree_and_router_bypass_rejection() {
     assert_eq!(f.e.auths().len(), 1);
     assert_eq!(f.e.auths()[0].0, f.a);
 }
+// 검증: 서명한 만기와 시장 만기의 일치 및 현금 자산 동결의 적용을 확인한다.
 #[test]
 fn signed_maturity_and_asset_freeze_are_enforced() {
     let f = F::new();
@@ -342,6 +356,7 @@ fn signed_maturity_and_asset_freeze_are_enforced() {
         .is_err());
     assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
 }
+// 검증: 발생 이자 상환에 지급자뿐 아니라 대여자 동의가 필요한지 확인한다.
 #[test]
 fn accrued_repayment_requires_lender_consent() {
     let f = F::new();
@@ -357,6 +372,7 @@ fn accrued_repayment_requires_lender_consent() {
     assert!(auth.iter().any(|(a, _)| a == &f.b));
     assert_eq!(f.market().amount_due(&f.a), 0);
 }
+// 검증: 청구권자·대리인의 부도 권한과 통지 기간 종료 후 공개 호출 경계를 검사한다.
 #[test]
 fn claimant_and_delegated_default_and_public_notice_boundary() {
     let f = F::new();
@@ -376,6 +392,7 @@ fn claimant_and_delegated_default_and_public_notice_boundary() {
     MaturityControllerClient::new(&f.e, &f.controller)
         .declare_default(&f.m, &f.a, &f.third, &f.third);
 }
+// 검증: 청구권자 우선 기간, 시간별 청산 기준, 제3자 할인과 수령 담보량을 확인한다.
 #[test]
 fn claimant_priority_and_third_party_discount() {
     let f = F::new();
@@ -396,6 +413,7 @@ fn claimant_priority_and_third_party_discount() {
     assert_eq!(f.market().amount_due(&f.a), 0);
     assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
 }
+// 검증: 수령 승인 철회 시 청산과 현금 지급이 롤백되고 복구 후 무할인 청산되는지 확인한다.
 #[test]
 fn claimant_liquidates_without_discount_and_recipient_failure_is_atomic() {
     let f = F::new();
@@ -413,6 +431,7 @@ fn claimant_liquidates_without_discount_and_recipient_failure_is_atomic() {
     f.market().liquidate(&f.a, &f.b, &f.b, &9090, &f.b);
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.b), 9090);
 }
+// 검증: 담보 회수 후 부족분 보충으로 정상화하고 다시 부족해진 경우 조기 부도까지 진행한다.
 #[test]
 fn clawback_cure_top_up_and_early_default() {
     let f = F::new();
@@ -432,6 +451,7 @@ fn clawback_cure_top_up_and_early_default() {
     MaturityControllerClient::new(&f.e, &f.controller).declare_default(&f.m, &f.a, &f.b, &f.b);
     assert_eq!(f.market().amount_due(&f.a), 9003);
 }
+// 검증: 직접 기부로 부족분을 해소하고 전액 회수 후 담보 소진 채권을 정산한다.
 #[test]
 fn direct_donation_clears_cure_and_full_clawback_settles_loss() {
     let f = F::new();
@@ -451,6 +471,7 @@ fn direct_donation_clears_cure_and_full_clawback_settles_loss() {
     f.market().settle_exhausted(&f.a);
     assert_eq!(f.market().amount_due(&f.a), 0);
 }
+// 검증: 가격 환산과 여러 기간·금리의 ACT/360 단리 계산을 기준값과 비교한다.
 #[test]
 fn price_and_act360_reference_cases() {
     let f = F::new();
@@ -471,15 +492,18 @@ fn price_and_act360_reference_cases() {
 }
 
 impl F {
+    // 새 시장·현금 볼트를 생성하고 테스트 발행자가 현금 볼트 수령을 승인한다.
     fn create(&self, p: &MarketParams) -> (Address, Address) {
         let pair = MarketFactoryClient::new(&self.e, &self.factory).create_market(p);
         token::StellarAssetClient::new(&self.e, &self.cash).set_authorized(&pair.1, &true);
         pair
     }
+    // 지분을 재담보할 보유자 전용 CollateralVault를 생성한다.
     fn share_vault(&self, owner: &Address, asset: &Address) -> Address {
         CollateralVaultFactoryClient::new(&self.e, &self.vf).deploy(owner, asset)
     }
 }
+// 검증: 재담보 깊이 3과 상위 만기 제한을 확인하고 4단계 생성을 거부한다.
 #[test]
 fn three_depth_limit_and_maturity_order_are_enforced() {
     let f = F::new();
@@ -504,6 +528,7 @@ fn three_depth_limit_and_maturity_order_are_enforced() {
         .try_create_market(&p)
         .is_err());
 }
+// 검증: 중간 시장 청산으로 지분과 청구권자 자격이 이전되며 최하단 원담보가 보존되는지 확인한다.
 #[test]
 fn step_in_transfers_actual_claim_and_default_right_without_moving_base_collateral() {
     let f = F::new();
@@ -530,6 +555,7 @@ fn step_in_transfers_actual_claim_and_default_right_without_moving_base_collater
     MaturityControllerClient::new(&f.e, &f.controller)
         .declare_default(&f.m, &f.a, &f.third, &f.third);
 }
+// 검증: 한 시장 부도·청산 후에도 같은 볼트의 다른 시장 배정분과 상환이 유지되는지 확인한다.
 #[test]
 fn another_market_allocation_and_repayment_survive_default() {
     let f = F::new();
@@ -550,6 +576,7 @@ fn another_market_allocation_and_repayment_survive_default() {
     assert_eq!(c.allocation(&m5), 0);
     c.withdraw(&10910);
 }
+// 검증: 관리자·대리인 권한, SAC 승인 철회, 팩토리 출처에 따른 지분 수령 정책을 검사한다.
 #[test]
 fn registry_authority_revocation_delegates_and_canonical_vault_policy() {
     let f = F::new();
@@ -581,6 +608,7 @@ fn registry_authority_revocation_delegates_and_canonical_vault_policy() {
     }]);
     r.pause_openings(&true);
 }
+// 검증: 담보 동결 중 현금 상환과 배정 해제는 가능하지만 실제 담보 출금은 실패하는지 확인한다.
 #[test]
 fn frozen_collateral_still_allows_cash_repayment_and_release() {
     let f = F::new();
@@ -594,6 +622,7 @@ fn frozen_collateral_still_allows_cash_repayment_and_release() {
         .is_err());
 }
 
+// 검증: 9종 실제 WASM으로 개시·상환·부도·청산을 실행하고 호출별 자원 측정값을 출력한다.
 #[test]
 fn all_nine_wasm_contracts_open_repay_and_default_liquidate() {
     let f = F::wasm();
@@ -614,6 +643,7 @@ fn all_nine_wasm_contracts_open_repay_and_default_liquidate() {
     std::println!("ALL_WASM_LIQUIDATE {:?}", liquidation);
 }
 
+// 검증: 3단계 포지션을 실제로 열고 원담보 토큰이 최하단 볼트에만 남는지 확인한다.
 #[test]
 fn three_actual_open_positions_keep_original_tokens_at_the_bottom() {
     let f = F::new();
@@ -645,6 +675,7 @@ fn three_actual_open_positions_keep_original_tokens_at_the_bottom() {
     assert!(radius_repo_market::RepoMarketClient::new(&f.e, &m2).amount_due(&f.b) > 0);
     assert!(radius_repo_market::RepoMarketClient::new(&f.e, &m3).amount_due(&f.third) > 0);
 }
+// 검증: 시장 생성·볼트 배포·지급·부도 처리 등 권한이 필요한 호출을 승인 없이 실행하면 거부되는지 검사한다.
 #[test]
 fn all_new_privileged_entries_reject_missing_authority() {
     let f = F::new();
@@ -662,6 +693,7 @@ fn all_new_privileged_entries_reject_missing_authority() {
         .try_pay_out(&f.a, &100, &101)
         .is_err());
 }
+// 검증: 만료된 시장과 등록되지 않은 담보 출처로 개시·생성할 수 없는지 검사한다.
 #[test]
 fn expired_markets_and_unregistered_sources_cannot_open_or_create() {
     let f = F::new();
@@ -675,6 +707,7 @@ fn expired_markets_and_unregistered_sources_cannot_open_or_create() {
         .try_open(&f.a, &f.m, &10000, &10000, &9000, &(1000 + 30 * DAY))
         .is_err());
 }
+// 검증: 부도·청산이 Radius 관리자 서명 없이 진행되며 신규 개시 중지에 막히지 않는지 확인한다.
 #[test]
 fn default_and_liquidation_never_require_radius_signature_or_obey_openings_pause() {
     let f = F::new();
@@ -686,6 +719,7 @@ fn default_and_liquidation_never_require_radius_signature_or_obey_openings_pause
     assert!(!auth.iter().any(|(a, _)| a == &f.admin));
     assert_eq!(f.market().amount_due(&f.a), 0);
 }
+// 검증: 여러 수치 조합에서 계산의 반올림과 단조성 속성이 유지되는지 확인한다.
 #[test]
 fn arithmetic_property_sequences_preserve_rounding_and_monotonicity() {
     let f = F::new();
@@ -709,6 +743,7 @@ fn arithmetic_property_sequences_preserve_rounding_and_monotonicity() {
     }
 }
 
+// 검증: 큰 기부로 지분 가격이 오른 경우에도 압류 지분 수량을 과다 올림하지 않는지 검사한다.
 #[test]
 fn share_seizure_conversion_rounds_down_even_after_large_donation() {
     let f = F::new();
@@ -814,6 +849,7 @@ fn feed_of(f: &F) -> Address {
         _ => panic!("expected oracle"),
     }
 }
+// 검증: 고정 가격 모드가 설정된 명시적 비율로 환산하는지 확인한다.
 #[test]
 fn unified_fixed_mode_uses_immutable_explicit_ratios() {
     let f = F::new();
@@ -836,6 +872,7 @@ fn unified_fixed_mode_uses_immutable_explicit_ratios() {
     assert_eq!(c.quote(&f.coll, &f.cash, &100), 200);
     assert_eq!(c.amount_for_value(&f.coll, &f.cash, &101), 50);
 }
+// 검증: 담보·현금 양쪽 오라클 가격과 지분의 기초 현금 환산을 함께 확인한다.
 #[test]
 fn oracle_mode_prices_both_sides_and_resolves_share_underlying() {
     use radius_price_adapter::{OracleAsset, PriceData};
@@ -855,6 +892,7 @@ fn oracle_mode_prices_both_sides_and_resolves_share_underlying() {
     f.open();
     assert_eq!(f.market().amount_due(&f.a), 9090);
 }
+// 검증: 누락·0·음수·미래·오래된 가격을 고정값으로 대체하지 않고 거부하는지 확인한다.
 #[test]
 fn missing_zero_negative_future_and_stale_prices_fail_without_fixed_fallback() {
     use radius_price_adapter::{OracleAsset, PriceData};
@@ -899,6 +937,7 @@ fn missing_zero_negative_future_and_stale_prices_fail_without_fixed_fallback() {
     );
     assert_eq!(c.quote(&f.coll, &f.cash, &100), 200);
 }
+// 검증: 피드의 정밀도나 기준 자산이 배포 설정과 달라지면 거부하는지 검사한다.
 #[test]
 fn oracle_precision_or_base_change_is_rejected() {
     use radius_price_adapter::OracleAsset;
@@ -916,6 +955,7 @@ fn oracle_precision_or_base_change_is_rejected() {
     );
     assert!(c.try_quote(&f.coll, &f.cash, &100).is_err());
 }
+// 검증: 가격이 만료되면 신규 대출은 막되 가격 조회 없는 현금 상환과 자유 담보 인출은 유지한다.
 #[test]
 fn stale_oracle_blocks_new_credit_but_cash_repayment_and_free_exit_work() {
     let f = F::oracle();
@@ -934,6 +974,7 @@ fn stale_oracle_blocks_new_credit_but_cash_repayment_and_free_exit_work() {
     assert!(f.market().position(&f.a).is_none());
     assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
 }
+// 검증: 오라클 만료 중 만기 부도 선언은 가능하지만 가격이 필요한 청산은 실패하는지 확인한다.
 #[test]
 fn expired_oracle_does_not_prevent_maturity_default_but_does_block_liquidation() {
     let f = F::oracle();
@@ -946,6 +987,7 @@ fn expired_oracle_does_not_prevent_maturity_default_but_does_block_liquidation()
         .is_err());
     assert_eq!(f.market().amount_due(&f.a), 9090);
 }
+// 검증: 지원하지 않는 피드 매핑과 수치 범위를 넘는 중간 계산을 거부한다.
 #[test]
 fn unsupported_feed_mapping_and_large_intermediates_fail_closed() {
     let f = F::oracle();
@@ -975,6 +1017,7 @@ fn unsupported_feed_mapping_and_large_intermediates_fail_closed() {
         .is_err());
 }
 
+// 검증: 빈 고정 가격 목록을 사용하는 배포를 거부한다.
 #[test]
 #[should_panic]
 fn empty_fixed_policy_is_rejected_at_deployment() {
@@ -988,6 +1031,7 @@ fn empty_fixed_policy_is_rejected_at_deployment() {
         },),
     );
 }
+// 검증: 같은 자산의 중복 고정 가격 설정을 사용하는 배포를 거부한다.
 #[test]
 #[should_panic]
 fn duplicate_fixed_asset_is_rejected_at_deployment() {

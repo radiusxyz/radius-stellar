@@ -1,3 +1,4 @@
+// 공급자별 반환 타입을 공통 PriceData로 바꾼다. 실제 가격 유효기간 검사는 상위 어댑터가 수행한다.
 //! Wire ABIs from the providers' official sources; configured source and network
 //! are immutable. No user-supplied price can bypass these read/verify boundaries.
 use super::*;
@@ -52,6 +53,7 @@ pub struct RedStoneData {
 pub trait RedStone {
     fn read_price_data_for_feed(e: Env, feed_id: String) -> RedStoneData;
 }
+// 백엔드에 맞는 기준 통화·정밀도·피드 식별자 종류를 검사한다.
 pub(super) fn validate_source(e: &Env, o: &OracleConfig) {
     let usd = OracleAsset::Other(Symbol::new(e, "USD"));
     match o.backend {
@@ -91,6 +93,7 @@ pub(super) fn validate_source(e: &Env, o: &OracleConfig) {
         check(e, valid, Error::InvalidConfig);
     }
 }
+// 지정 공급자 ABI로 읽거나 Pyth 검증 캐시를 읽어 공통 가격·초 단위 시각으로 변환한다.
 pub(super) fn read_source(e: &Env, o: &OracleConfig, id: &OracleAsset) -> PriceData {
     match (&o.backend, id) {
         (OracleBackend::Sep40, OracleAsset::Stellar(_) | OracleAsset::Other(_)) => {
@@ -161,6 +164,7 @@ pub(super) fn read_source(e: &Env, o: &OracleConfig, id: &OracleAsset) -> PriceD
         _ => panic_with_error!(e, Error::InvalidConfig),
     }
 }
+// Pyth 가격의 지수와 목표 소수 자릿수를 결합하여 정수 가격을 만든다. 범위 초과는 거부한다.
 pub(super) fn normalize_pyth(e: &Env, raw: i64, exp: i32, decimals: u32) -> i128 {
     check(e, raw > 0, Error::InvalidPrice);
     let shift = exp + decimals as i32;

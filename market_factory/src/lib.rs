@@ -1,4 +1,8 @@
 #![no_std]
+
+// 불변 조건의 RepoMarket과 LendingVault를 한 쌍으로 배포하고 출처를 기록한다.
+// 기초 SAC와 LendingVault 지분을 구분하여 재담보 깊이·만기·수령 정책을 검사한다.
+
 use radius_repo_types::*;
 use soroban_sdk::{
     contract, contractevent, contractimpl, contracttype, xdr::ToXdr, Address, BytesN,
@@ -27,6 +31,7 @@ pub struct MarketCreated {
     pub maturity: u64,
     pub lending_vault: Address,
 }
+// 저장 키에 대응하는 고정 컨트랙트 주소를 읽는다.
 fn addr(e: &Env, k: Key) -> Address {
     bump(e);
     e.storage().instance().get(&k).unwrap()
@@ -36,6 +41,7 @@ pub struct MarketFactory;
 #[contractimpl]
 impl MarketFactory {
     #[allow(clippy::too_many_arguments)]
+    // 공용 연결 주소와 배포 코드 해시를 저장한다. 기초 자산은 실제 SAC여야 하며 깊이 상한은 최대 3이다.
     pub fn __constructor(
         e: Env,
         router: Address,
@@ -80,6 +86,7 @@ impl MarketFactory {
         }
         bump(&e);
     }
+    // 자산 종류, 기초 SAC, 재담보 깊이 등의 등록 정보를 조회한다.
     pub fn asset_config(e: Env, asset: Address) -> Option<AssetConfig> {
         let k = Key::Asset(asset);
         bump(&e);
@@ -91,6 +98,7 @@ impl MarketFactory {
         }
         e.storage().persistent().get(&k)
     }
+    // 팩토리에 등록된 시장의 담보·현금·만기·깊이 정보를 조회한다.
     pub fn market_info(e: Env, market: Address) -> Option<MarketRecord> {
         let k = Key::Market(market);
         if e.storage().persistent().has(&k) {
@@ -99,15 +107,19 @@ impl MarketFactory {
         bump(&e);
         e.storage().persistent().get(&k)
     }
+    // 등록된 시장이 받는 담보 자산 주소를 조회한다.
     pub fn market_asset(e: Env, market: Address) -> Option<Address> {
         Self::market_info(e, market).map(|r| r.collateral)
     }
+    // 시장에 등록된 대출 현금 자산을 조회한다.
     pub fn market_cash_asset(e: Env, market: Address) -> Option<Address> {
         Self::market_info(e, market).map(|r| r.cash)
     }
+    // 등록 시장의 재담보 깊이를 반환한다.
     pub fn depth_of(e: Env, market: Address) -> u32 {
         Self::market_info(e, market).unwrap().depth
     }
+    // 수령자의 자격 또는 등록된 지분 담보 볼트 여부를 확인한다.
     pub fn can_receive(e: Env, asset: Address, recipient: Address) -> bool {
         let cfg = match Self::asset_config(e.clone(), asset.clone()) {
             Some(c) => c,
@@ -127,6 +139,8 @@ impl MarketFactory {
             None => false,
         }
     }
+    // 대여자 승인과 자격을 검사하고 조건으로 주소를 계산해 시장·현금 볼트를 배포한다.
+    // 상위 만기가 하위 시장보다 늦거나 깊이 상한을 넘으면 거부하고 지분의 기초 자산 출처를 기록한다.
     pub fn create_market(e: Env, params: MarketParams) -> (Address, Address) {
         params.lender.require_auth();
         let registry = addr(&e, Key::Registry);
@@ -252,6 +266,7 @@ impl MarketFactory {
         .publish(&e);
         (market, lv)
     }
+    // LendingVault 지분을 발행한 원래 시장 주소를 조회한다.
     pub fn share_market(e: Env, share: Address) -> Option<Address> {
         let k = ("share_market", share);
         if e.storage().persistent().has(&k) {

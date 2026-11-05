@@ -1,4 +1,8 @@
 #![no_std]
+
+// 시장별 Repo 포지션을 관리한다. 개시 원금(P1), 상환액(P2), 보충 기한과 부도 상태를 기록한다.
+// Router가 개시를 요청하고, Market이 현금 볼트 정산과 담보 볼트 해제·압류를 연결한다.
+
 use radius_repo_types::*;
 use soroban_sdk::{contract, contractevent, contractimpl, contracttype, Address, Env};
 #[contracttype]
@@ -39,10 +43,12 @@ pub struct Liquidated {
     pub discount: u32,
     pub loss: i128,
 }
+// 시장 설정을 읽으며 인스턴스 TTL을 연장한다.
 fn cfg(e: &Env) -> MarketConfig {
     bump(e);
     e.storage().instance().get(&Key::Config).unwrap()
 }
+// 보유자별 포지션을 읽고 존재하는 항목의 TTL을 연장한다.
 fn read(e: &Env, who: &Address) -> Option<Position> {
     let k = Key::Position(who.clone());
     if e.storage().persistent().has(&k) {
@@ -51,17 +57,20 @@ fn read(e: &Env, who: &Address) -> Option<Position> {
     bump(e);
     e.storage().persistent().get(&k)
 }
+// 보유자별 포지션을 저장하고 TTL을 연장한다.
 fn save(e: &Env, who: &Address, p: &Position) {
     let k = Key::Position(who.clone());
     e.storage().persistent().set(&k, p);
     e.storage().persistent().extend_ttl(&k, 100_000, 500_000);
     bump(e);
 }
+// 보유자와 시장 담보에 해당하는 정식 볼트를 찾는다. 미배포 상태는 거부한다.
 fn vault(e: &Env, c: &MarketConfig, holder: &Address) -> Address {
     VaultFactoryClient::new(e, &c.vault_factory)
         .vault_of(holder, &c.params.collateral)
         .unwrap_or_else(|| soroban_sdk::panic_with_error!(e, Error::NoCollateral))
 }
+// 현재 지분 또는 자신의 지분 볼트 잔고를 확인한다. 최초 대여자 주소만으로 판정하지 않는다.
 fn claim(e: &Env, c: &MarketConfig, who: &Address) -> bool {
     let lv = LendingClient::new(e, &c.lending_vault);
     if lv.balance(who) > 0 {
@@ -72,6 +81,7 @@ fn claim(e: &Env, c: &MarketConfig, who: &Address) -> bool {
         None => false,
     }
 }
+// 현금 볼트에 상환을 수납시키고 채무를 0으로 만든 뒤 해당 시장의 담보 배정을 해제한다.
 fn settle(e: &Env, holder: &Address, payer: &Address, amount: i128) {
     let c = cfg(e);
     let mut p = read(e, holder).unwrap();
@@ -93,19 +103,24 @@ fn settle(e: &Env, holder: &Address, payer: &Address, amount: i128) {
 pub struct RepoMarket;
 #[contractimpl]
 impl RepoMarket {
+    // 팩토리가 전달한 시장 조건과 연결 주소를 저장한다. 이후 변경 API는 없다.
     pub fn __constructor(e: Env, config: MarketConfig) {
         e.storage().instance().set(&Key::Config, &config);
         bump(&e);
     }
+    // 배포 시 고정한 설정을 조회한다.
     pub fn config(e: Env) -> MarketConfig {
         cfg(&e)
     }
+    // 보유자의 원금·잔여 채무·개시·보충·부도 상태를 조회한다.
     pub fn position(e: Env, holder: Address) -> Option<Position> {
         read(&e, &holder)
     }
+    // 저장된 잔여 상환액을 조회한다. 포지션이 없으면 0이다.
     pub fn amount_due(e: Env, holder: Address) -> i128 {
         read(&e, &holder).map(|p| p.due).unwrap_or(0)
     }
+    // 만기 전 발생 이자를 계산한다. 만기 도달 또는 부도 선언 후에는 저장된 잔여 채무를 반환한다.
     pub fn accrued(e: Env, holder: Address) -> i128 {
         let c = cfg(&e);
         let p = read(&e, &holder).unwrap();
@@ -123,6 +138,8 @@ impl RepoMarket {
         )
         .min(p.due)
     }
+    // 고정 Router와 보유자의 승인을 요구한다. 담보 배정·만기·자격을 검사하고 P2 기록 후 P1을 지급한다.
+    // 최종 담보 가치 검사는 이 호출을 감싼 Router가 수행하며 실패 시 전체 거래가 되돌아간다.
     pub fn open_position(e: Env, holder: Address, collateral: i128, principal: i128) {
         let c = cfg(&e);
         c.router.require_auth();
@@ -174,6 +191,7 @@ impl RepoMarket {
         }
         .publish(&e);
     }
+    // 담보를 현금 가치로 환산하여 잔여 채무가 차입 LTV 이내인지 검사한다.
     pub fn check_position(e: Env, holder: Address) -> bool {
         let c = cfg(&e);
         let p = match read(&e, &holder) {
@@ -192,6 +210,7 @@ impl RepoMarket {
         );
         p.due <= mul_div(&e, val, c.params.borrow_ltv as i128, 10000, false)
     }
+    // 실제 담보 잔고를 동기화한 뒤 부족하면 보충 기한을 시작하고 충분하면 해제한다.
     pub fn check_margin(e: Env, holder: Address) {
         let c = cfg(&e);
         let mut p = read(&e, &holder).unwrap();
@@ -217,12 +236,14 @@ impl RepoMarket {
             .publish(&e)
         }
     }
+    // 지급자의 승인으로 저장된 잔여 채무 전액을 상환한다. 신규 개시 pause와 별개다.
     pub fn repay(e: Env, holder: Address, payer: Address) {
         payer.require_auth();
         let p = read(&e, &holder).unwrap();
         require(&e, p.due > 0, Error::NoPosition);
         settle(&e, &holder, &payer, p.due);
     }
+    // 만기 전 정상 포지션을 발생 이자로 상환한다. 지급자와 고정 대여자 모두 동의해야 한다.
     pub fn repay_accrued(e: Env, holder: Address, payer: Address) {
         let c = cfg(&e);
         payer.require_auth();
@@ -238,9 +259,11 @@ impl RepoMarket {
         let amount = Self::accrued(e.clone(), holder.clone());
         settle(&e, &holder, &payer, amount);
     }
+    // 지분 직접 보유 또는 본인의 지분 볼트 보유를 통해 현재 청구권자인지 확인한다.
     pub fn is_claimant(e: Env, who: Address) -> bool {
         claim(&e, &cfg(&e), &who)
     }
+    // 고정 MaturityController만 호출할 수 있다. 조기 부도는 담보 부족을 재검사하고 채무를 발생 이자로 조정한다.
     pub fn mark_default(e: Env, holder: Address, by: Address) {
         let c = cfg(&e);
         c.controller.require_auth();
@@ -277,6 +300,7 @@ impl RepoMarket {
         p.default_at = Some(now);
         save(&e, &holder, &p);
     }
+    // 부도 후 경과 시간에 따라 차입 LTV에서 0까지 선형으로 내려가는 청산 기준을 계산한다.
     pub fn liquidation_threshold(e: Env, holder: Address) -> u32 {
         let c = cfg(&e);
         let p = read(&e, &holder).unwrap();
@@ -293,6 +317,8 @@ impl RepoMarket {
             false,
         ) as u32
     }
+    // 청산인의 승인으로 현금을 수납하고 수령자에게 담보를 전송한다. 우선권·할인·수취 자격을 검사한다.
+    // 담보가 전부 소진되면 남은 채권을 손실로 정산한다. 전송 실패는 현금 정산까지 되돌린다.
     pub fn liquidate(
         e: Env,
         holder: Address,
@@ -309,6 +335,7 @@ impl RepoMarket {
         let at = p
             .default_at
             .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::NotDefaulted));
+        // 현재 청구권자(또는 그 대리인)가 청구권자에게 담보를 보내는 경우에만 우선·무할인 경로를 허용한다.
         let privileged = claim(&e, &c, &claimant)
             && (liquidator == claimant
                 || RegistryClient::new(&e, &c.registry).is_delegate(&claimant, &liquidator))
@@ -354,11 +381,13 @@ impl RepoMarket {
             Error::InvalidRecipient,
         );
         require(&e, amount <= p.due, Error::InvalidAmount);
+        // 청산인이 낸 현금에 할인율을 반영한 담보 가치를 계산하고 실제 담보 수량은 내림 환산한다.
         let target = mul_div(&e, amount, 10000, 10000 - discount as i128, false);
         let seized = adapter.amount_for_value(&c.params.collateral, &c.params.cash, &target);
         // Never overcharge for a smaller collateral delivery. Partial payments remain possible.
         require(&e, seized > 0 && seized <= allocation, Error::NoCollateral);
         let left = p.due - amount;
+        // 담보 전량을 넘긴 경우만 잔여 채권을 손실로 확정한다. 일부 청산이면 잔여 채무를 유지한다.
         let loss = if seized == allocation { left } else { 0 };
         let remaining = left - loss;
         LendingClient::new(&e, &c.lending_vault).settle(&holder, &liquidator, &amount, &remaining);
@@ -382,6 +411,7 @@ impl RepoMarket {
         .publish(&e);
     }
     /// Zero-collateral terminal settlement after default: no arbitrary admin write-off.
+    // 부도 상태이며 실제 배정 담보가 0일 때만 남은 채권을 손실 처리한다. 임의 관리자 탕감 기능이 아니다.
     pub fn settle_exhausted(e: Env, holder: Address) {
         let c = cfg(&e);
         let mut p = read(&e, &holder).unwrap();
@@ -398,6 +428,7 @@ impl RepoMarket {
         p.due = 0;
         save(&e, &holder, &p);
     }
+    // 저장 상태를 읽어 TTL을 연장한다. 자산 이동이나 포지션 개시는 하지 않는다.
     pub fn keep_alive(e: Env, holder: Address) {
         let _ = read(&e, &holder);
     }

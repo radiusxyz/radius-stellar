@@ -5,6 +5,16 @@
     "setup": "npm --prefix packages/hello_world ci && npm --prefix apps/web ci",
     "build:client": "npm --prefix packages/hello_world run build",
     "dev": "npm --prefix apps/web run dev",
-    "build:web": "npm --prefix apps/web run build"
+    "build:web": "npm --prefix apps/web run build",
+    "console:bootstrap": "node scripts/console/bootstrap.mjs",
+    "console:serve": "node scripts/console/server.mjs",
+    "console": "npm run build:web && npm run console:serve",
+    "console:test": "node --test scripts/console/*.test.mjs"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "^16.4.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.64.1"
   }
 }

@@ -1,4 +1,8 @@
 #![no_std]
+
+// 고정 비율 또는 지정 오라클로 담보 가치를 계산한다. 배포 후 가격 모드·피드 매핑은 고정된다.
+// 오라클 장애·오래된 가격을 고정 가격으로 대체하지 않고 실패시킨다.
+
 use radius_repo_types::{
     bump, require, AssetKind, Error as RepoError, FactoryClient, LendingClient,
 };
@@ -93,15 +97,18 @@ enum Key {
     PythPrice(u32),
     PythTime(u32),
 }
+// 조건이 거짓이면 지정된 가격 어댑터 오류로 호출을 중단한다.
 fn check(e: &Env, ok: bool, error: Error) {
     if !ok {
         panic_with_error!(e, error)
     }
 }
+// 배포 시 고정한 설정을 조회한다.
 fn config(e: &Env) -> AdapterConfig {
     bump(e);
     e.storage().instance().get(&Key::Config).unwrap()
 }
+// 설정된 자산 가격을 찾는다. 오라클 모드에서는 네트워크와 가격 유효기간도 검사한다.
 fn price(e: &Env, c: &AdapterConfig, asset: &Address) -> i128 {
     match &c.mode {
         PriceMode::Fixed(prices) => prices
@@ -126,6 +133,7 @@ fn price(e: &Env, c: &AdapterConfig, asset: &Address) -> i128 {
         }
     }
 }
+// 가격·시각이 양수이고 미래가 아니며 max_age 이내인지 검사한다.
 fn validate_price(e: &Env, p: &PriceData, max_age: u64) {
     check(e, p.price > 0 && p.timestamp > 0, Error::InvalidPrice);
     let now = e.ledger().timestamp();
@@ -134,6 +142,7 @@ fn validate_price(e: &Env, p: &PriceData, max_age: u64) {
 }
 /// One final division prevents repeated rounding losses. Checked U256 arithmetic
 /// fails closed for values outside the supported intermediate numeric range.
+// 양쪽 가격과 토큰 소수 자릿수를 함께 반영하여 한 번의 최종 나눗셈으로 환산한다.
 fn exchange(e: &Env, c: &AdapterConfig, from: &Address, to: &Address, amount: i128) -> i128 {
     let pf = price(e, c, from);
     let pt = price(e, c, to);
@@ -164,6 +173,7 @@ pub struct PriceUpdated {
 pub struct PriceAdapter;
 #[contractimpl]
 impl PriceAdapter {
+    // 가격 목록·자산 출처·중복·네트워크·피드 메타데이터를 검사하고 가격 정책을 고정한다.
     pub fn __constructor(e: Env, config: AdapterConfig) {
         match &config.mode {
             PriceMode::Fixed(prices) => {
@@ -216,6 +226,8 @@ impl PriceAdapter {
     }
     /// Permissionless submission, accepted only after the pinned Pyth verifier
     /// verifies and parses the signed update. Older per-feed timestamps cannot overwrite.
+    // 누구나 Pyth 서명 payload를 제출할 수 있으나 고정 verifier의 검증을 통과해야 한다.
+    // 채널·시각·유효기간을 검사하고 이전보다 새 데이터만 피드별 캐시에 저장한다.
     pub fn update_prices(e: Env, payload: Bytes) -> u32 {
         let c = config(&e);
         let o = match c.mode {
@@ -277,6 +289,7 @@ impl PriceAdapter {
                         .persistent()
                         .get(&Key::PythTime(id))
                         .unwrap_or(0);
+                    // 같거나 과거인 피드 시각은 재전송으로 거부한다. 검증된 최신 가격을 오래된 값으로 덮어쓰지 않는다.
                     check(&e, micros > old, Error::Replay);
                     e.storage().persistent().set(&Key::PythPrice(id), &p);
                     e.storage().persistent().set(&Key::PythTime(id), &micros);
@@ -299,9 +312,11 @@ impl PriceAdapter {
         check(&e, count > 0, Error::InvalidUpdate);
         count
     }
+    // 배포 시 고정한 설정을 조회한다.
     pub fn config(e: Env) -> AdapterConfig {
         config(&e)
     }
+    // 담보 수량을 현금 자산의 최소 단위로 환산한다. 지분은 기초 현금으로 먼저 환산한다.
     pub fn quote(e: Env, asset: Address, cash: Address, amount: i128) -> i128 {
         require(
             &e,
@@ -326,6 +341,7 @@ impl PriceAdapter {
             }
         }
     }
+    // 현금 가치에 대응하는 담보 수량을 내림 계산한다. 지분도 같은 가치 상한을 검사한다.
     pub fn amount_for_value(e: Env, asset: Address, cash: Address, value: i128) -> i128 {
         require(
             &e,

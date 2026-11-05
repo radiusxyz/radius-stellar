@@ -1,4 +1,8 @@
 #![no_std]
+
+// 만기 또는 보충 기한 도달과 부도 선언자의 권한을 검사한다.
+// 실제 포지션 변경은 연결된 RepoMarket의 mark_default에 요청한다.
+
 use radius_repo_types::*;
 use soroban_sdk::{contract, contractevent, contractimpl, contracttype, Address, Env};
 #[contracttype]
@@ -17,11 +21,14 @@ pub struct DefaultDeclared {
 pub struct MaturityController;
 #[contractimpl]
 impl MaturityController {
+    // 시장 출처 확인용 팩토리와 대리인 조회용 Registry를 고정한다.
     pub fn __constructor(e: Env, factory: Address, registry: Address) {
         e.storage().instance().set(&Key::Factory, &factory);
         e.storage().instance().set(&Key::Registry, &registry);
         bump(&e);
     }
+    // 선언자 승인을 받고 등록 시장과 부도 조건을 확인한다. 통지 기간에는 청구권자·대리인만 허용한다.
+    // 만기 전에는 담보 상태를 갱신하여 이미 해소된 부족분으로 부도를 선언하지 못하게 한다.
     pub fn declare_default(
         e: Env,
         market: Address,

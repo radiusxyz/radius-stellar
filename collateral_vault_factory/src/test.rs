@@ -1,3 +1,5 @@
+// 로컬 SDK 테스트: 각 사례는 별도 테스트 원장에서 조건을 구성하고 assert로 결과를 검사한다.
+// MockAuth는 호출 권한을 모의하므로 실제 지갑 서명이나 공개 네트워크 검증을 대신하지 않는다.
 use super::*;
 use radius_collateral_vault::{AssetConfig, AssetKind};
 use soroban_sdk::{
@@ -59,6 +61,7 @@ fn setup() -> (Env, Address, Address, Address, Address, Address) {
     );
     (env, owner, asset, router, registry, factory)
 }
+// 검증: 예상 볼트 주소에 미리 SAC 승인을 부여하고 정확한 소유자 승인으로 배포한다.
 #[test]
 fn predicted_address_authorized_before_deploy_and_exact_owner_auth() {
     let (env, owner, asset, router, registry, factory) = setup();
@@ -97,6 +100,7 @@ fn predicted_address_authorized_before_deploy_and_exact_owner_auth() {
     assert!(f.try_deploy(&owner, &asset).is_err());
     assert_eq!(f.vault_of(&owner, &asset), Some(deployed));
 }
+// 검증: 소유자 또는 생성자에 필요한 승인이 없으면 볼트 배포를 거부한다.
 #[test]
 fn missing_owner_or_missing_constructor_auth_cannot_deploy() {
     let (env, owner, asset, _, _, factory) = setup();
@@ -117,6 +121,7 @@ fn missing_owner_or_missing_constructor_auth_cannot_deploy() {
         .is_err());
     assert_eq!(f.vault_of(&owner, &asset), None);
 }
+// 검증: 지원하지 않는 자산으로 배포하면 볼트 생성과 팩토리 등록이 모두 롤백되는지 확인한다.
 #[test]
 fn unsupported_asset_rolls_back_deployment_and_factory_mapping() {
     let (env, owner, _, _, _, factory) = setup();
@@ -128,6 +133,7 @@ fn unsupported_asset_rolls_back_deployment_and_factory_mapping() {
     assert_eq!(f.vault_of(&owner, &asset), None);
     assert!(!f.compute_address(&owner, &asset).exists());
 }
+// 검증: 소유자·자산 조합별 예상 주소가 결정적이며 서로 구분되는지 확인한다.
 #[test]
 fn deterministic_addresses_separate_holders_and_assets() {
     let (env, owner, asset, _, _, factory) = setup();
@@ -142,6 +148,7 @@ fn deterministic_addresses_separate_holders_and_assets() {
     );
 }
 
+// 검증: WASM 볼트의 10개 시장 배정과 clawback 동기화 자원 사용량을 측정한다.
 #[test]
 fn wasm_ten_allocation_clawback_resource_measurement() {
     extern crate std;

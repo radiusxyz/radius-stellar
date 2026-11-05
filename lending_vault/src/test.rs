@@ -1,3 +1,5 @@
+// 로컬 SDK 테스트: 각 사례는 별도 테스트 원장에서 조건을 구성하고 assert로 결과를 검사한다.
+// MockAuth는 호출 권한을 모의하므로 실제 지갑 서명이나 공개 네트워크 검증을 대신하지 않는다.
 extern crate std;
 use super::*;
 use soroban_sdk::{
@@ -133,6 +135,7 @@ impl F {
         RouterClient::new(&self.e, &self.r).open(&self.m, &self.v, &self.b, &500, &550);
     }
 }
+// 검증: 고정 대여자만 자금을 입금하고 정확한 입금 승인 트리가 필요한지 확인한다.
 #[test]
 fn lender_only_and_exact_deposit_tree() {
     let f = F::new();
@@ -168,6 +171,7 @@ fn lender_only_and_exact_deposit_tree() {
     }]);
     assert_eq!(f.c().deposit(&100, &f.l, &f.l, &f.l), 100);
 }
+// 검증: 차입자의 개시 승인 트리와 시장의 직접 호출 권한으로 지급이 가능한지 확인한다.
 #[test]
 fn borrower_only_open_tree_and_market_direct_authority() {
     let f = F::new();
@@ -206,6 +210,7 @@ fn borrower_only_open_tree_and_market_direct_authority() {
     assert_eq!(f.c().outstanding(), 550);
     assert_eq!(f.c().total_assets(), 1050);
 }
+// 검증: 중간 컨트랙트를 거친 시장 권한이 자동 전파되지 않는지 확인한다.
 #[test]
 fn indirect_market_call_has_no_automatic_authority() {
     let f = F::new();
@@ -217,6 +222,7 @@ fn indirect_market_call_has_no_automatic_authority() {
         .is_err());
     assert_eq!(f.c().available_cash(), 1000);
 }
+// 검증: 대출 중에도 유휴 현금 한도에서 인출하고 대여자가 추가 예치할 수 있는지 확인한다.
 #[test]
 fn active_debt_allows_idle_cash_exit_and_lender_deposit() {
     let f = F::new();
@@ -232,6 +238,7 @@ fn active_debt_allows_idle_cash_exit_and_lender_deposit() {
     assert!(f.c().deposit(&100, &f.l, &f.l, &f.l) > 0);
     assert_eq!(f.c().available_cash(), 100);
 }
+// 검증: 일반 상환에는 지급자 승인이 필요하고 출금은 별도 수령 자격 게이트를 사용하지 않는지 확인한다.
 #[test]
 fn repayment_tree_has_payer_no_lender_and_exits_ignore_registry() {
     let f = F::new();
@@ -277,6 +284,7 @@ fn repayment_tree_has_payer_no_lender_and_exits_ignore_registry() {
     }]);
     f.c().withdraw(&100, &f.l, &f.l, &f.l);
 }
+// 검증: 발생 이자 상환 경로에서 대여자와 지급자 승인 요구를 확인한다.
 #[test]
 fn accrued_repayment_requires_lender_and_payer() {
     let f = F::new();
@@ -338,6 +346,7 @@ fn accrued_repayment_requires_lender_and_payer() {
     assert!(auth.iter().any(|(a, _)| a == &f.b));
     assert_eq!(f.c().total_assets(), 1010);
 }
+// 검증: 직접·위임 지분 이전 모두 수령자 정책을 적용하는지 확인한다.
 #[test]
 fn transfer_and_transfer_from_both_enforce_recipient_policy() {
     let f = F::new();
@@ -353,6 +362,7 @@ fn transfer_and_transfer_from_both_enforce_recipient_policy() {
     assert_eq!(f.c().allowance(&f.l, &f.b), 0);
     f.c().withdraw(&50, &f.b, &f.b, &f.b);
 }
+// 검증: 다른 소유자 지분의 위임 출금에 allowance와 실행자 승인이 필요한지 확인한다.
 #[test]
 fn delegated_exit_needs_allowance_and_signature() {
     let f = F::new();
@@ -374,6 +384,7 @@ fn delegated_exit_needs_allowance_and_signature() {
     f.c().withdraw(&100, &f.b, &f.l, &f.b);
     assert_eq!(f.c().allowance(&f.l, &f.b), 0);
 }
+// 검증: SAC 동결로 전송이 실패하면 채권과 지분 변경이 롤백되는지 확인한다.
 #[test]
 fn sac_freeze_rolls_back_debt_and_shares() {
     let f = F::new();
@@ -394,6 +405,7 @@ fn sac_freeze_rolls_back_debt_and_shares() {
     assert!(f.c().try_withdraw(&100, &f.l, &f.l, &f.l).is_err());
     assert_eq!(f.c().balance(&f.l), 1000);
 }
+// 검증: 예상 입출금의 반올림 방향과 보유자별 채권 분리를 검사한다.
 #[test]
 fn previews_round_correctly_and_positions_are_separate() {
     let f = F::new();
@@ -413,6 +425,7 @@ fn previews_round_correctly_and_positions_are_separate() {
     assert_eq!(f.c().position_due(&other), 11);
 }
 
+// 검증: 실제 LendingVault 지분이 CollateralVault에 예치·인출되는지 확인한다.
 #[test]
 fn actual_shares_enter_and_leave_collateral_vault() {
     let f = F::new();
@@ -438,6 +451,7 @@ fn actual_shares_enter_and_leave_collateral_vault() {
     c.withdraw(&100);
     assert_eq!(f.c().balance(&f.l), 1000);
 }
+// 검증: 기부·반올림·공급 상한 근처에서도 입금 계산이 안전하게 동작하는지 검사한다.
 #[test]
 fn donation_rounding_and_supply_limits_do_not_break_deposits() {
     let f = F::new();
@@ -453,6 +467,7 @@ fn donation_rounding_and_supply_limits_do_not_break_deposits() {
     assert_eq!(f.c().total_supply(), 980);
 }
 
+// 검증: 컴파일된 WASM에서 표준 볼트와 지분 토큰 인터페이스를 실행한다.
 #[test]
 fn compiled_wasm_supports_standard_vault_and_token_paths() {
     let f = F::new();

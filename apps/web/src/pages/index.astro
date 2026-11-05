@@ -1,29 +1,32 @@
 ---
-// 두 --- 사이의 코드는 Astro의 서버 측 코드입니다. 브라우저에서는 실행되지 않습니다.
-// 정적 사이트에서는 빌드할 때, 서버 렌더링을 설정한 페이지에서는 요청을 처리할 때 실행됩니다.
-
-// Rust 컨트랙트의 인터페이스에서 생성한 TypeScript 바인딩을 불러옵니다.
-// 바인딩은 packages/hello_world에 모아 관리합니다.
-// 이 바인딩은 이미 배포된 Testnet 컨트랙트를 호출합니다.
-import * as Client from '../../../../packages/hello_world/src/index';
-
-// 배포된 컨트랙트를 호출할 클라이언트를 만듭니다. 여기서 새로 배포하는 것은 아닙니다.
-const contract = new Client.Client({
-   // 바인딩에 저장된 Testnet의 네트워크 패스프레이즈와 컨트랙트 ID를 적용합니다.
-   ...Client.networks.testnet,
-   // 컨트랙트 실행을 시뮬레이션하고 결과를 조회할 Stellar RPC 서버 주소입니다.
-   rpcUrl: 'https://soroban-testnet.stellar.org:443'
-});
-
-// Rust의 hello 함수에 to = "Devs!"를 전달하고, RPC 시뮬레이션 결과를 기다립니다.
-// 반환 객체에서 result만 꺼냅니다. 이 hello 함수는 상태를 바꾸지 않아 서명·전송이 필요 없습니다.
-// 상태를 변경하는 함수는 시뮬레이션만으로 저장되지 않으며, 별도로 서명하고 전송해야 합니다.
-const { result } = await contract.hello({to: "Devs!"});
-
-// 반환된 문자열 배열 ["Hello", "Devs!"]을 공백으로 연결해 "Hello Devs!"로 만듭니다.
-const greeting = result.join(" ");
+// 화면은 정적으로 빌드하고 Testnet 조회·서명·제출은 localhost 검증 서버에 요청한다.
+import '../styles/console.css';
 ---
-
-<!-- 아래는 화면을 만드는 템플릿입니다. {greeting} 위치에 위에서 만든 문자열을 넣습니다. -->
-<h1>{greeting}</h1>
-<p><a href="./ecosystem.html">Stellar 생태계 가이드 보기 →</a></p>
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>Radius · Repo 검증 콘솔</title><meta name="description" content="Stellar Testnet에서 Repo 자금 흐름과 거래 결과를 검증합니다."/></head>
+<body>
+<aside class="sidebar"><a class="brand" href="/">RADIUS<span>REPO LAB</span></a><div class="network"><i></i> STELLAR TESTNET</div><p class="nav-label">주요 흐름</p><nav id="flows" aria-label="주요 흐름"></nav><div class="sidebar-bottom">실제 Testnet 거래<br/><small>mock RCASH · RCOLL / Fixed 1:1</small><a href="/ecosystem.html">Stellar 생태계 가이드 ↗</a></div></aside>
+<main>
+<header><div><p class="eyebrow">PROTOCOL WORKSPACE</p><h1>Repo 검증 콘솔</h1><p class="muted">직접 실행하고, 자금의 이동을 확인하세요.</p></div><div class="header-actions"><span id="connection" class="badge">연결 확인 중</span><button id="refresh" class="secondary">↻ 잔액 새로고침</button></div></header>
+<div id="notice" role="status" aria-live="polite" class="notice">검증 서버에 연결하고 있습니다.</div>
+<section class="market-bar"><label>현재 시장<select id="market"><option>불러오는 중…</option></select></label><div><span class="muted">만기 / 네트워크 조회</span><p id="market-meta">—</p></div><button id="new-market" class="secondary">＋ 시장 만들기</button></section>
+<section class="guide"><div><span id="flow-number" class="eyebrow">FLOW 4.1</span><h2 id="flow-title">Repo 개시</h2><p id="flow-description"></p></div><ol id="flow-steps"></ol></section>
+<div class="section-title"><h2>자금 현황</h2><span id="read-time">원장 조회 전 · 수량 단위: 토큰</span></div>
+<section class="balances">
+<article class="balance-card"><div class="card-label">현금 예치 <span>RCASH</span></div><h3>LendingVault</h3><div class="amount" id="cash">—</div><p class="muted">사용 가능한 실제 현금</p><dl><div><dt>미상환 청구권</dt><dd id="debt">—</dd></div><div><dt>총자산 장부값</dt><dd id="totalAssets">—</dd></div><div><dt>대여자 보유 지분</dt><dd id="lenderShares">—</dd></div></dl><a id="lv-address" class="address" target="_blank" rel="noreferrer">—</a></article>
+<article class="balance-card"><div class="card-label">담보 예치 <span id="collateral-symbol">RCOLL</span></div><h3>CollateralVault</h3><div class="amount" id="collateral">—</div><p class="muted">토큰 컨트랙트의 실제 잔고</p><dl><div><dt>자유 담보</dt><dd id="free">—</dd></div><div><dt>장부 기록 총액</dt><dd id="recorded">—</dd></div><div><dt>발행자 승인</dt><dd id="authorized">—</dd></div></dl><a id="cv-address" class="address" target="_blank" rel="noreferrer">—</a></article>
+<article class="balance-card"><div class="card-label">참여자 지갑 <span>TEST ACCOUNTS</span></div><h3>자금 출처</h3><div class="amount" id="holderCash">—</div><p class="muted">차입자 현금 · RCASH</p><dl><div><dt>차입자 담보 / 지분</dt><dd id="holderCollateral">—</dd></div><div><dt>대여자 현금</dt><dd id="lenderCash">—</dd></div><div><dt>현재 상환액</dt><dd id="due">—</dd></div></dl><span class="address">별도 DepositVault 없이 각 Vault에 직접 예치</span></article>
+</section>
+<section class="work-grid">
+<article class="panel"><div class="section-title"><h2>동작 실행</h2><span class="badge">실제 서명 · 제출</span></div><form id="action-form"><label>실행할 동작<select id="action"></select></label><div class="form-row"><label id="amount-label">수량<input id="amount-input" type="text" inputmode="decimal" value="100" autocomplete="off"/></label><label id="principal-label">대출 원금<input id="principal" type="text" inputmode="decimal" value="90"/></label><label id="actor-label">선언자 / 청산인<select id="actor"><option value="lender">대여자</option><option value="liquidator">청산인</option><option value="borrower">차입자</option></select></label></div><p id="action-help" class="help"></p><div class="signer"><span>서명 역할</span><strong id="signer">—</strong></div><button id="execute" class="primary" type="submit">Testnet에서 실행 →</button></form><p class="footnote">검증 전용 로컬 키로 서명합니다. 실제 자산과 메인넷을 사용하지 않습니다.</p></article>
+<article class="panel"><div class="section-title"><h2>포지션 & 담보 배정</h2><span id="position-status" class="badge">—</span></div><dl class="position"><div><dt>개시 원금</dt><dd id="position-principal">—</dd></div><div><dt>보충 기한</dt><dd id="cure">—</dd></div><div><dt>부도 선언 시각</dt><dd id="default-at">—</dd></div></dl><h3 class="small-title">이 볼트의 시장별 배정</h3><div id="allocations" class="allocation-list">조회 전</div><p class="footnote">공유 볼트의 다른 시장 배정까지 함께 표시합니다. 회수 후 실제 잔고와 장부가 다르면 동기화 또는 담보 검사를 실행하세요.</p></article>
+</section>
+<section class="panel history"><div class="section-title"><div><h2>트랜잭션 추적</h2><p class="muted">확정 여부와 실행 전후 잔액을 함께 확인합니다.</p></div><button id="export" class="secondary">기록 JSON 저장 ↓</button></div><div class="table-scroll"><table><thead><tr><th>동작 / 시각</th><th>역할</th><th>상태</th><th>거래 해시</th><th>전후 비교</th></tr></thead><tbody id="transactions"></tbody></table></div></section>
+<details class="panel"><summary>계정 · 배포 주소 · 검증 범위</summary><div id="addresses"></div><p class="footnote">화면의 거래 기록은 이 검증 서버가 제출한 거래입니다. 외부 지갑의 전체 거래 이력은 포함하지 않습니다. 잔액 조회는 여러 RPC 시뮬레이션으로 구성되어 하나의 원자적 스냅샷이 아닙니다. Testnet 초기화로 주소가 사라질 수 있습니다.</p></details>
+<footer>RADIUS RESEARCH <span>실행 → 원장 확정 → 잔고 재조회 → 전후 비교</span></footer>
+</main>
+<dialog id="market-dialog"><form id="market-form"><div class="section-title"><h2>새 Repo 시장</h2><button type="button" id="close-market" class="secondary">닫기</button></div><p class="muted">시장과 LendingVault를 새로 생성합니다. 같은 보유자·담보 자산이면 CollateralVault를 공유합니다.</p><label>시장 이름<input id="market-name" value="검증 Repo" maxlength="60"/></label><div class="form-row"><label>대여자<select id="market-lender"><option value="lender">대여자</option><option value="liquidator">청산인</option><option value="borrower">차입자</option></select></label><label>담보 보유자<select id="market-holder"><option value="borrower">차입자</option><option value="lender">대여자</option><option value="liquidator">청산인</option></select></label></div><label>담보 자산<select id="lower-market"><option value="">RCOLL · 기초 담보</option></select></label><label>지금부터 만기까지 (초)<input id="duration" type="number" value="3600" min="60" max="2592000"/></label><p class="help">연 12% · 차입 LTV 92% · 통지/우선 30초 · 보충/청산 기준 하락 60초. 재담보 시장은 하위 만기를 넘을 수 없습니다.</p><button class="primary" type="submit">시장 생성 거래 실행</button></form></dialog>
+<dialog id="tx-dialog"><div class="section-title"><h2>거래 상세 · 잔액 변화</h2><button id="close-tx" class="secondary">닫기</button></div><div id="tx-detail"></div></dialog>
+<script>import '../scripts/console.ts';</script>
+</body></html>

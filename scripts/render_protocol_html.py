@@ -3,7 +3,9 @@
 """Render a standalone Korean architecture report from local verification evidence."""
 from pathlib import Path
 import html, json, re
+# 기존 검증 JSON과 소스 정보를 읽어 독립 실행 가능한 한국어 HTML을 만든다. 테스트를 재실행하지 않는다.
 ROOT = Path(__file__).resolve().parents[1]
+# 화면에 표시할 컨트랙트 역할·권한·API 설명이다. 이 사전은 수동 관리하는 설명 데이터다.
 info = {
 'collateral_vault_factory': ('CollateralVaultFactory','담보 측','보유자·자산별 Vault 배포와 주소 예측. 생성된 Vault의 출처도 기록합니다.', '보유자 서명', ['vault_address(owner, asset)','deploy(owner, asset)','vault_of(owner, asset)','vault_identity(vault)']),
 'collateral_vault': ('CollateralVault','담보 측','담보를 소유자별로 보관하고 최대 10개 시장에 배정합니다. 원본 토큰은 청산 전까지 이곳에 남습니다.', '예치·인출: owner / 잠금: Router + owner / 해제·압류: 해당 Market', ['deposit(amount)','withdraw(amount)','lock(market, amount)','release(market)','seize(market, recipient, amount)','sync_balance()']),
@@ -15,23 +17,30 @@ info = {
 'participant_registry': ('ParticipantRegistry','참여 자격','SAC authorized를 읽습니다. Radius 자체 화이트리스트는 없으며 Radius는 신규 개시 pause만 변경합니다.', 'pause: admin / 대리인 설정: participant / 자격 조회: 누구나', ['is_eligible(who, asset)','pause_openings(paused)','set_delegate(participant, agent, allowed)','is_delegate(participant, agent)','openings_paused()']),
 'price_adapter': ('PriceAdapter','가격','Fixed 비율 또는 공식 제공자별 Oracle 모드를 배포 시 고정합니다. 지분은 직하위 현금 수량으로 변환한 뒤 환산합니다.', '조회: 누구나 / 주소·가격 정책 변경 API 없음', ['config() → AdapterConfig','quote(asset, cash, amount)','amount_for_value(asset, cash, value)','update_prices(payload) — Pyth 서명 검증·캐시']),
 }
+# 마지막 검증 결과를 읽는다. 파일이 없으면 빈 결과를 사용하며 성공한 테스트를 추정하지 않는다.
 evidence_path=ROOT/'docs/protocol-validation.json'
 evidence=json.loads(evidence_path.read_text()) if evidence_path.exists() else {'suites':[], 'total_passed':0,'artifacts':[], 'all_wasm_resources':{}}
+# 컨트랙트 설명에 소스 링크와 현재 파일 줄 수를 추가한다.
 contracts=[]
 for key,(name,group,description,authority,api) in info.items():
  source=ROOT/key/'src/lib.rs'
  contracts.append({'id':key,'name':name,'group':group,'description':description,'authority':authority,'api':api,'source':f'../{key}/src/lib.rs','lines':len(source.read_text().splitlines())})
+# Rust의 #[test] 함수명을 찾아 화면에서 검색할 테스트 목록을 만든다.
 tests=[]
 for key in ['integration_tests','collateral_vault','collateral_vault_factory','lending_vault']:
  for p in (ROOT/key/'src').rglob('*.rs'):
   for name in re.findall(r'#\[test\](?:\s*#\[[^\]]*\])*\s*fn\s+(\w+)',p.read_text()):tests.append({'suite':key,'name':name})
+# 네트워크별 공급자 설정과 저장된 RPC·실자산 검토 결과를 함께 표시한다.
 profiles={n:json.loads((ROOT/f'config/oracles/{n}.json').read_text()) for n in ['mainnet','testnet']}
 probe_path=ROOT/'docs/oracle-network-probe.json'
 probe=json.loads(probe_path.read_text()) if probe_path.exists() else {'results':[]}
 review_path=ROOT/'docs/wisdomtree-redstone-review.json'
 review=json.loads(review_path.read_text()) if review_path.exists() else None
+# HTML 안에 넣을 데이터 묶음이다. 현재 소스와 저장된 증빙의 생성 시점은 다를 수 있다.
 data={'contracts':contracts,'evidence':evidence,'tests':tests,'oracle_profiles':profiles,'oracle_probe':probe,'wisdomtree_review':review}
+# JSON의 <를 이스케이프하여 HTML 스크립트 태그를 잘못 닫는 것을 막는다.
 encoded=json.dumps(data,ensure_ascii=False).replace('<','\\u003c')
+# 아래 문자열은 HTML·CSS·JavaScript 템플릿이다. 구조도, 흐름, 권한표, 테스트 검색과 증빙을 렌더링한다.
 page=r'''<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Radius · 구현 구조와 검증</title>
 <style>
@@ -93,5 +102,6 @@ function oracleNetworks(){const net=$('#oracleNetwork').value,p=D.oracle_profile
 if(D.wisdomtree_review){const r=D.wisdomtree_review;$('#wisdomtreeReview').innerHTML=`<span class="badge">WisdomTree / RedStone 직접 조회</span><h3>WTGXX 펀드의 Stellar 코드는 WTGX입니다</h3><p>정확한 Mainnet SAC: <code style="word-break:break-all">${esc(r.asset.sac_address)}</code></p><p>RedStone SEP-40 assets()의 ${r.listed_count}개 목록에 이 주소가 없으며, 정확한 주소의 lastprice() 결과는 <b>null</b>입니다. 첨부된 WisdomTree 18개 자산의 정확한 SAC도 해당 목록에서 일치하지 않았습니다.</p><p>발행자 보유 승인·승인 취소·clawback 플래그는 모두 활성입니다. Mainnet은 RedStone SEP-40을 우선하되 피드 지원이 확인되기 전에는 준비 완료로 표시하지 않습니다. Testnet에는 별도 mock 자산이 필요합니다.</p><a href="wisdomtree-redstone-review.md">검토 내용</a> · <a href="wisdomtree-redstone-review.json">원시 조회 결과</a>`;}
 
 </script></body></html>'''
+# 템플릿의 데이터 자리표시자를 교체하여 기존 HTML 보고서를 덮어쓴다.
 (ROOT/'docs/protocol-implementation.ko.html').write_text(page.replace('__DATA__',encoded))
 print('Rendered docs/protocol-implementation.ko.html')

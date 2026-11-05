@@ -1,7 +1,7 @@
 # 실행 스크립트 사용법
 
-저장소 루트에서 실행합니다. 현재 실행 환경은 SDK 로컬 테스트이며,
-Testnet/Mainnet에 프로토콜 전체를 자동 배포하는 스크립트는 아직 없습니다.
+저장소 루트에서 실행합니다. 기존 `make protocol-test`는 SDK 로컬 테스트입니다.
+mock Testnet 배포·실거래 검증은 `console/` 스크립트와 [Testnet 실행 안내](../docs/testnet-console.ko.md)를 사용합니다. Mainnet 자동 배포는 지원하지 않습니다.
 
 [Notion 사용 설명서](https://app.notion.com/p/40f0727039a6812395fce0d9957973fb)
 

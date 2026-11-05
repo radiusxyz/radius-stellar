@@ -1,3 +1,6 @@
+// 로컬 SDK 테스트: 각 사례는 별도 테스트 원장에서 조건을 구성하고 assert로 결과를 검사한다.
+// MockAuth는 호출 권한을 모의하므로 실제 지갑 서명이나 공개 네트워크 검증을 대신하지 않는다.
+// 공급자 컨트랙트는 로컬 대역이다. 이 파일의 통과가 실제 서비스의 자산 지원을 의미하지 않는다.
 //! Provider ABIs are exercised locally. These mocks are not deployed providers.
 use super::*;
 use radius_price_adapter::{providers::*, FeedBinding, OracleAsset, OracleConfig};
@@ -126,6 +129,7 @@ fn provider_config(f: &F, backend: OracleBackend) -> AdapterConfig {
         }),
     }
 }
+// 검증: 로컬 공급자 대역으로 ABI별 가격 정밀도와 시각 단위 변환을 확인한다.
 #[test]
 fn band_dia_chainlink_redstone_wire_formats_normalize_prices_and_time() {
     let f = F::new();
@@ -145,6 +149,7 @@ fn band_dia_chainlink_redstone_wire_formats_normalize_prices_and_time() {
         f.e.ledger().set_timestamp(1000);
     }
 }
+// 검증: 읽기 시에도 오라클 설정의 네트워크와 실행 네트워크가 일치해야 한다.
 #[test]
 fn provider_policy_is_bound_to_network_at_read_time() {
     let f = F::new();
@@ -155,6 +160,7 @@ fn provider_policy_is_bound_to_network_at_read_time() {
         .try_quote(&f.coll, &f.cash, &100)
         .is_err());
 }
+// 검증: 공급자 백엔드와 맞지 않는 피드 식별자를 배포 시 거부한다.
 #[test]
 #[should_panic]
 fn mixed_provider_identifier_is_rejected_at_deployment() {
@@ -235,6 +241,7 @@ fn pyth_adapter(f: &F, stamp: u64, channel: u8) -> (Address, Bytes) {
     // Exercise the actual adapter WASM and SDK parser.
     (e.register(ADAPTER, (cfg,)), bytes)
 }
+// 검증: Pyth verifier 대역을 통해 검증 후 캐시 저장, 미검증·재전송·만료 데이터 거부를 확인한다.
 #[test]
 fn pyth_verifies_then_caches_and_rejects_unsigned_replayed_or_stale_updates() {
     let f = F::new();
@@ -250,6 +257,7 @@ fn pyth_verifies_then_caches_and_rejects_unsigned_replayed_or_stale_updates() {
     f.e.ledger().set_timestamp(1301);
     assert!(c.try_quote(&f.coll, &f.cash, &100).is_err());
 }
+// 검증: 잘못된 Pyth 채널과 미래·오래된 피드 시각을 거부한다.
 #[test]
 fn pyth_rejects_wrong_channel_future_and_stale_feed_time() {
     let f = F::new();
@@ -261,6 +269,7 @@ fn pyth_rejects_wrong_channel_future_and_stale_feed_time() {
     }
 }
 
+// 검증: 같은 Pyth 피드에 중복 매핑된 자산들이 캐시를 한 번만 갱신하는지 확인한다.
 #[test]
 fn pyth_duplicate_feed_bindings_update_one_cache_entry() {
     let f = F::new();
