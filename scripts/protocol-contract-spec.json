@@ -1,0 +1,388 @@
+{
+  "source": "https://app.notion.com/p/40f0727039a681cb9d49e086251226c6",
+  "section": "2.1 컨트랙트와 인터페이스",
+  "retrieved": "2026-11-06",
+  "kind": "설계 v1.1 · 현재 구현과 구분",
+  "contracts": {
+    "CollateralVaultFactory": {
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "보유자와 자산마다 CollateralVault를 하나씩 배포한다. 주소는 팩토리 주소와 (보유자, 자산) 솔트로부터 도출되므로 배포 전에 알 수 있다. 보유자가 예치하기 전에 발행자가 SAC를 통해 그 주소를 승인한다. 팩토리에는 볼트 코드를 바꾸는 함수가 없다."
+        },
+        {
+          "type": "table",
+          "headers": [
+            "함수",
+            "호출자",
+            "효과"
+          ],
+          "rows": [
+            [
+              "vault_address(holder, asset) → Address",
+              "누구나(읽기)",
+              "볼트가 갖게 될 주소"
+            ],
+            [
+              "deploy(holder, asset) → Address",
+              "보유자",
+              "볼트를 배포. 이미 있으면 실패"
+            ]
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "이벤트: vault_deployed(holder, asset, vault)."
+        }
+      ],
+      "implementation_notes": [
+        "현재 인자명은 holder 대신 owner입니다. vault_of(owner, asset)와 vault_identity(vault)로 배포 여부와 정식 Vault 출처도 조회합니다.",
+        "deploy는 Vault를 배포하지만 발행자 승인을 부여하지 않습니다. SAC 승인은 발행자가 별도로 설정합니다."
+      ],
+      "name": "CollateralVaultFactory"
+    },
+    "CollateralVault": {
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "한 보유자의 한 자산을 보관한다. 자산은 WTGXX이거나, 보유자가 청구권을 재담보로 쓸 때는 어떤 마켓의 LendingVault 지분이다. 잔고는 두 부분으로 나뉜다."
+        },
+        {
+          "type": "list",
+          "items": [
+            "자유 잔고(unencumbered balance): 보유자의 것이며 언제든 인출할 수 있다.",
+            "할당(allocation): 한 마켓을 위해 잠긴 금액. 보유자는 여러 마켓에 각각 하나씩 할당을 동시에 가질 수 있으므로, 하나의 보유분으로 서로 다른 대여자와의 여러 repo를 받칠 수 있다. 파일럿에서는 볼트당 할당을 최대 10개까지 허용한다. 두 이름은 담보 제공된(encumbered) 담보와 그렇지 않은(unencumbered) 담보를 구분하는 repo 및 담보 관리 관행을 따른 것이다."
+          ]
+        },
+        {
+          "type": "table",
+          "headers": [
+            "함수",
+            "호출자",
+            "효과"
+          ],
+          "rows": [
+            [
+              "deposit(amount)",
+              "보유자",
+              "SAC를 통해 보유자의 토큰을 받아 자유 잔고에 더함"
+            ],
+            [
+              "withdraw(amount)",
+              "보유자",
+              "자유 잔고 한도 내에서 보유자에게 전송. 자격 검사 없음"
+            ],
+            [
+              "lock(market, amount)",
+              "RepoRouter(보유자가 서명한 호출 안에서)",
+              "자유 잔고를 해당 마켓의 할당으로 옮김"
+            ],
+            [
+              "release(market)",
+              "해당 마켓",
+              "할당을 자유 잔고로 되돌림. 포지션이 전액 상환되면 마켓이 호출"
+            ],
+            [
+              "seize(to, amount)",
+              "할당을 소유한 마켓",
+              "할당 한도 내에서 같은 호출 안에 토큰을 to로 전송. 전송이 실패하면 호출 전체가 실패"
+            ],
+            [
+              "sync_balance() → (surplus, shortfall)",
+              "누구나",
+              "SAC 잔고를 자유 잔고와 모든 할당의 합과 비교. 잉여(예: 펀드 분배금)는 자유 잔고에 더함. 부족분(예: 회수)은 자유 잔고에서 먼저 빼고, 그다음 할당에서 크기에 비례해 뺌"
+            ],
+            [
+              "unencumbered(), allocation(market), allocations()",
+              "누구나(읽기)",
+              "잔고"
+            ]
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "이벤트: deposited, withdrawn, locked(market, amount), released(market, amount), seized(market, to, amount), synced(surplus, shortfall)."
+        }
+      ],
+      "implementation_notes": [
+        "현재 seize의 실제 인자는 (market, recipient, amount)입니다. market을 명시하고 등록 시장 여부·market.require_auth()·그 시장 배정 한도를 함께 검사합니다.",
+        "withdraw에는 Radius의 별도 자격 검사가 없지만 실제 토큰 전송에는 SAC의 동결·승인 상태가 적용됩니다. “언제든 인출”은 자유 잔고와 토큰 전송 조건이 충족되는 경우입니다.",
+        "sync_balance는 누구나 호출할 수 있는 상태 변경 함수입니다. 단순 잔고 조회와 구분합니다."
+      ],
+      "name": "CollateralVault"
+    },
+    "RepoRouter": {
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "포지션을 여는 유일한 경로. 한 번의 호출로 자격 확인, 만기 확인, 예치, 잠금, open_position, 최종 검사를 실행한다. 어느 단계든 실패하면 트랜잭션이 되돌려지고 아무것도 바뀌지 않는다. 상환과 인출은 RepoRouter를 거치지 않는다."
+        },
+        {
+          "type": "table",
+          "headers": [
+            "함수",
+            "호출자",
+            "효과"
+          ],
+          "rows": [
+            [
+              "open(market, deposit_amount, collateral, principal, maturity)",
+              "보유자",
+              "4.1절"
+            ],
+            [
+              "top_up(market, deposit_amount, amount)",
+              "보유자",
+              "예치하고 해당 마켓의 할당에 더한 뒤 check_margin을 호출. 치유 기간(4.6절) 동안 사용"
+            ]
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "보유자는 자신이 동의한 만기를 인자로 넘긴다. 그 값이 마켓의 만기와 다르거나 이미 지났으면 RepoRouter가 호출을 거부한다. 따라서 보유자가 서명하지 않은 날짜에 묶일 수 없고, 만기가 지난 마켓에서는 새 포지션이 열리지 않는다."
+        }
+      ],
+      "implementation_notes": [
+        "실제 open과 top_up은 첫 인자로 holder 주소를 받으며 holder.require_auth()를 요구합니다.",
+        "open은 정해진 호출들을 묶는 원자적 개시 경로입니다. 임의 호출 목록을 실행하는 범용 batch API는 없습니다. top_up은 신규 개시 pause 중에도 가능하지만 부도 후에는 거절합니다."
+      ],
+      "name": "RepoRouter"
+    },
+    "MarketFactory": {
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "RepoMarket과 그 LendingVault를 함께 배포한다. 대여자가 보유자와 조건에 합의한 뒤 호출한다."
+        },
+        {
+          "type": "table",
+          "headers": [
+            "함수",
+            "호출자",
+            "효과"
+          ],
+          "rows": [
+            [
+              "create_market(params) → (market, lending_vault)",
+              "대여자",
+              "대여자의 자격과 깊이 상한을 확인한 뒤, 고정된 파라미터로 두 컨트랙트를 배포"
+            ],
+            [
+              "depth_of(market)",
+              "누구나(읽기)",
+              "이 마켓 아래에 있는 단계 수"
+            ]
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "새 마켓의 담보는 기초 자산(재담보된 청구권이 아닌 원래 담보, 예: WTGXX)이거나 기존 LendingVault의 지분 토큰이다. 마켓의 깊이(재담보 단계 수)는 담보의 깊이에 1을 더한 값이며, 기초 자산의 깊이는 0이다. 기초 자산 목록과 깊이 상한(파일럿에서는 3)은 MarketFactory를 배포할 때 고정된다. 새 기초 자산을 지원하려면 새 MarketFactory를 배포해야 한다."
+        },
+        {
+          "type": "paragraph",
+          "text": "이벤트: market_created(market, lender, collateral, depth, maturity)."
+        }
+      ],
+      "implementation_notes": [
+        "시장 생성 시 대여자의 기초 담보·현금 자격, pause, 파라미터, 재담보 깊이 및 하위 시장 만기 상한을 검사합니다.",
+        "market_info, asset_config, can_receive 등의 출처·자산·수령 정책 조회가 추가로 있습니다. LendingVault는 기존 배포 주소를 공유하는 것이 아니라 시장마다 새로 배포합니다."
+      ],
+      "name": "MarketFactory"
+    },
+    "RepoMarket": {
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "대여자, 만기, 조건 묶음마다 마켓 하나. 모든 파라미터는 생성 시점에 고정된다: 대여자, LendingVault, 담보 자산, 가격 어댑터, 만기, 금리, 차입 LTV, 청산 LTV, 최대 청산 할인율, 통지 기간, 사다리 기간, 치유 기간, 대여자 우선 기간, 최소 원금. 하나의 마켓에 여러 보유자의 포지션이 있을 수 있다."
+        },
+        {
+          "type": "paragraph",
+          "text": "조건. 마켓은 한 대여자가 정한 조건(만기, 금리, LTV 등)의 묶음이다. 각 거래는 마켓 안의 포지션이며, 한 마켓에 여러 보유자의 포지션이 있을 수 있다. 이 명칭은 마켓을 조건이 고정된 독립 대출 단위로 보는 Euler, Morpho 같은 DeFi 대출에서 따왔다. 전통 금융 용어로는 대여자 한 명의 repo 한도(repo facility)에 가장 가깝다."
+        },
+        {
+          "type": "table",
+          "headers": [
+            "함수",
+            "호출자",
+            "효과"
+          ],
+          "rows": [
+            [
+              "open_position(holder, collateral, principal)",
+              "RepoRouter만",
+              "만기 전에만 받아들임. P1과 P2를 기록(3절). LendingVault가 보유자에게 P1을 지급"
+            ],
+            [
+              "repay(holder, payer)",
+              "지급자",
+              "상환액을 LendingVault에 지급. 보유자 볼트의 release를 호출"
+            ],
+            [
+              "repay_accrued(holder, payer)",
+              "지급자와 마켓의 대여자가 함께 서명",
+              "만기 전, P2 대신 경과 이자 기준 금액을 지급"
+            ],
+            [
+              "check_position(holder) → bool",
+              "누구나(읽기)",
+              "P2 ≤ 할당 가치 × 차입 LTV이면 true"
+            ],
+            [
+              "check_margin(holder)",
+              "누구나",
+              "볼트의 sync_balance를 호출. 포지션이 check_position을 통과하지 못하면 치유 기간을 시작하고, 통과하면 해제"
+            ],
+            [
+              "liquidate(holder, recipient, amount)",
+              "청산인",
+              "4.3절"
+            ],
+            [
+              "amount_due(holder), accrued(holder), position(holder)",
+              "누구나(읽기)",
+              "금액과 상태"
+            ]
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "이벤트: position_opened(holder, p1, p2, maturity), repaid(holder, payer, amount), margin_deficit(holder, cure_until), margin_cleared(holder), liquidated(holder, liquidator, recipient, paid, seized, discount)."
+        }
+      ],
+      "implementation_notes": [
+        "실제 liquidate는 (holder, liquidator, recipient, amount, claimant)를 받습니다. open_position은 고정 Router 권한과 holder 승인, repay는 payer 승인을 요구합니다. repay_accrued는 payer와 고정 lender의 승인을 요구하며 둘이 같은 주소이면 중복 요구하지 않습니다.",
+        "mark_default는 고정 MaturityController 권한으로 실행합니다. settle_exhausted는 부도 후 배정 담보가 소진된 포지션의 잔여 채권을 정리합니다.",
+        "포지션은 holder별로 저장합니다. 같은 holder의 포지션 기록이 이미 있으면 상환 이후에도 같은 시장에서 재개시할 수 없습니다."
+      ],
+      "name": "RepoMarket"
+    },
+    "LendingVault": {
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "마켓마다 하나씩 있는 OpenZeppelin SEP-56 볼트. 대여자가 현금을 예치하고 지분을 받는다. 지분은 SEP-41 토큰(Stellar의 토큰 표준)이며, 그 마켓에 대한 대여자의 청구권이다."
+        },
+        {
+          "type": "list",
+          "items": [
+            "마켓의 대여자만 예치할 수 있다.",
+            "대출되지 않은 현금(유휴 현금)은 지분을 환매해 언제든 인출할 수 있다. 대출된 현금은 보유자가 상환할 때 돌아온다.",
+            "지분은 ParticipantRegistry에서 자격이 있는 주소나 CollateralVault로만 이동한다. 이것이 재담보 경로다.",
+            "총자산은 개시, 상환, 청산 때마다 마켓이 기록하는 값으로 LendingVault 내부에서 계산한다. LendingVault는 마켓을 호출하지 않으므로, 마켓은 재진입 없이 LendingVault를 호출할 수 있다."
+          ]
+        }
+      ],
+      "implementation_notes": [
+        "OpenZeppelin Stellar Contracts 0.8.0의 ERC-4626 기반 Stellar용 토큰화 볼트와 SEP-41 토큰 코드를 MIT 라이선스로 재사용·확장합니다. Repo 전용 기능을 추가한 별도 WASM으로 빌드하고 시장마다 새 인스턴스를 배포합니다.",
+        "SEP-56은 ERC-4626을 바탕으로 Stellar용 예치·인출·지분 발행·환산 인터페이스를 정의한 초안(Draft)입니다. 실행되는 코드나 SAC 내장 LendingVault의 이름이 아닙니다. 우리가 직접 사용하는 구현은 OpenZeppelin의 Vault / FungibleVault 라이브러리입니다.",
+        "Draft는 표준이 아직 확정되지 않았다는 뜻이며 라이선스 부재나 사용 금지를 뜻하지 않습니다. OpenZeppelin 코드는 MIT 라이선스입니다. SEP-56 초안과 인터페이스가 대응한다는 설명과 전체 표준 준수 검증 완료는 구분합니다.",
+        "재사용: 토큰·allowance, 예치/인출 내부 처리, 이벤트. 확장: 고정 대여자·Market 권한, 수령 자격, pay_out·settle, 현금 + 미상환 채권 장부가 기반 가격·출금 한도.",
+        "deposit의 from은 고정 lender여야 합니다. operator가 다르면 from과 operator 양쪽 승인 및 현금 SAC allowance가 필요합니다. receiver가 지분을 받으며 operator에게 자동 보상하는 구조가 아닙니다.",
+        "지분 수령 정책은 MarketFactory.can_receive가 Registry 자격과 정식 CollateralVault 출처를 함께 확인합니다. 임의의 CollateralVault 주소가 모두 허용되는 것은 아닙니다."
+      ],
+      "name": "LendingVault"
+    },
+    "MaturityController": {
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "만기가 지나도록 상환되지 않은 포지션을 부도로 선언하고 청산 사다리를 시작한다. RepoRouter와 RepoMarket이 시간을 확인해 만기 후 신규 개시를 막으므로, 마켓을 닫는 별도 호출은 없다."
+        },
+        {
+          "type": "table",
+          "headers": [
+            "함수",
+            "호출자",
+            "효과"
+          ],
+          "rows": [
+            [
+              "declare_default(market, holder)",
+              "아래 참조",
+              "해당 포지션의 청산 사다리를 시작"
+            ]
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "declare_default는 만기가 지나고 포지션이 상환되지 않았을 때, 또는 치유 기간이 치유 없이 끝났을 때 호출할 수 있다. 통지 기간(파일럿에서는 24시간) 동안에는 현재 청구권 보유자나 그 대리인만 호출할 수 있고, 그 뒤에는 누구나 호출할 수 있다. 현재 청구권 보유자란 해당 마켓의 LendingVault 지분을 직접 또는 자신의 CollateralVault를 통해 보유한 주소다."
+        },
+        {
+          "type": "paragraph",
+          "text": "이벤트: default_declared(market, holder, by)."
+        }
+      ],
+      "implementation_notes": [
+        "실제 declare_default는 (market, holder, by, claimant)를 받습니다. by.require_auth()를 요구하고, 통지 기간에는 현재 청구권자와 by의 대리 관계를 검사합니다.",
+        "기한 조건을 확인한 뒤 RepoMarket.mark_default를 직접 호출합니다. 청산 자체는 이후 RepoMarket.liquidate라는 별도 호출로 실행합니다."
+      ],
+      "name": "MaturityController"
+    },
+    "ParticipantRegistry": {
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "자격의 단일 출처. Radius는 자체 승인 목록을 두지 않으며, 레지스트리는 발행자가 SAC를 통해 부여한 승인만 읽는다."
+        },
+        {
+          "type": "table",
+          "headers": [
+            "함수",
+            "호출자",
+            "효과"
+          ],
+          "rows": [
+            [
+              "is_eligible(address, asset) → bool",
+              "누구나(읽기)",
+              "SAC가 해당 주소를 그 자산에 대해 승인했으면 true"
+            ],
+            [
+              "pause_openings(bool)",
+              "Radius",
+              "모든 마켓에서 신규 포지션을 차단. 상환, 인출, 청산에는 영향 없음"
+            ],
+            [
+              "set_delegate(agent, bool)",
+              "참여자",
+              "대리인이 참여자를 대신해 부도를 선언하고 청산할 수 있게 함"
+            ]
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "자격은 진입 시에만 검사한다: 개시, 마켓 생성, 지분 수령, 압류된 담보 수령. 상환이나 인출에서는 절대 검사하지 않는다. 대여자는 마켓을 생성할 때 담보 자산에 대한 SAC 승인도 있어야 한다. 부도 시 담보를 받으려면 어차피 그 승인이 필요하므로, 미리 확인해 두면 승인 문제로 청산이 막히는 일을 막을 수 있다."
+        }
+      ],
+      "implementation_notes": [
+        "실제 set_delegate는 (participant, agent, allowed)를 받으며 participant.require_auth()를 요구합니다. pause_openings는 배포 시 정한 admin의 승인을 요구합니다.",
+        "자체 KYC 명단을 받거나 서명 검증 알고리즘을 구현하지 않습니다. 자격은 기초 SAC.authorized(who)를 읽으며, 이것이 KYC 통과를 뜻하는지는 발행자 정책에 달려 있습니다.",
+        "pause는 신규 시장 생성과 대출 개시를 차단합니다. 상환·인출의 Radius 자격 게이트는 없지만 실제 토큰 전송에서 SAC의 제한은 계속 적용됩니다."
+      ],
+      "name": "ParticipantRegistry"
+    },
+    "FixedPriceAdapter": {
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "담보 가치를 현금 단위로 평가한다. WTGXX는 $1.00 NAV(순자산가치)를 목표로 하는 펀드이므로, 어댑터는 소수점 자릿수만 맞춰 1:1을 반환한다. LendingVault 지분에 대해서는 그 볼트의 convert_to_assets 값을 반환한다. 각 마켓은 생성 시점에 어댑터 주소를 저장하며, 이는 바꿀 수 없다. 다른 가격 출처를 쓰려면 새 마켓이 필요하다."
+        }
+      ],
+      "implementation_notes": [
+        "현재 구현 이름은 PriceAdapter입니다. Fixed와 Oracle 중 모드를 배포 시 고정하며 설정을 임의 변경하는 API는 없습니다.",
+        "Fixed는 설정한 가격 비율과 토큰 소수점으로 환산합니다. 1:1은 설정 예시입니다. Oracle 모드는 제공자별 가격을 검증하고 가격 장애 시 Fixed로 자동 전환하지 않습니다.",
+        "quote와 amount_for_value로 양방향 수량·가치를 환산합니다. LV 지분은 하위 Vault의 convert_to_assets를 사용합니다. update_prices는 Pyth 서명 업데이트의 검증·캐시 경로입니다."
+      ],
+      "name": "FixedPriceAdapter"
+    },
+    "스토리지": {
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "마켓 파라미터, 팩토리 설정, 레지스트리 관리자는 컨트랙트와 수명을 같이하는 인스턴스 스토리지에 둔다. 포지션, 할당, 지분, 레지스트리 항목, 대리인은 항목마다 수명이 따로 있는 영구(persistent) 스토리지에 둔다. 누구나 어떤 항목의 TTL이든 연장하거나 아카이브된 항목을 복원할 수 있으므로, 키퍼에게는 특별한 권한이 필요 없다."
+        }
+      ],
+      "name": "스토리지"
+    }
+  }
+}

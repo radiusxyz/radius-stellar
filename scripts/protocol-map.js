@@ -1,0 +1,219 @@
+// Inlined by render_protocol_html.py: works offline, including file:// URLs.
+// These are source-based walkthroughs, not RPC traces. Amounts are symbolic.
+const step=(from,to,fn,args,auth,effect,tx=1)=>({from,to,fn,args,auth,effect,tx});
+const walkthroughs=[
+ {title:'현금 공급',note:'고정 대여자가 직접 예치하는 경로입니다. from = operator이면 사전 approve가 필요 없습니다.',steps:[
+ step('user','lending_vault','deposit','amount: A (예치할 현금 수량), receiver: lender (LV 지분을 받을 대여자 주소), from: lender (현금이 나오는 대여자 주소), operator: lender (예치를 수행하는 주소 · 직접 예치에서는 대여자 자신)','lender.require_auth() — 함수·인자와 하위 transfer 승인','고정 대여자와 지분 수령 자격을 검사합니다.'),
+ step('lending_vault','cash','transfer','from: lender, to: LendingVault, amount: A','대여자가 deposit과 하위 transfer의 주소·수량을 함께 승인','현금을 받은 LendingVault가 receiver(이 예시에서는 대여자)에게 해당 Vault의 지분 토큰(LV SHARE)을 발행합니다. 이 지분은 해당 시장의 LendingVault 총자산, 즉 보유 현금 + 미상환 채권의 장부가에 대한 비례 청구권을 나타냅니다. Radius 회사의 주식이나 담보 토큰 자체가 아닙니다. 발행 수량은 예치액과 기존 총자산·지분 공급량으로 계산하므로 현금과 항상 1:1은 아닙니다. 실제 현금 잔고 증가량도 검사합니다. 지분을 현금으로 환매할 때는 Vault의 사용 가능한 현금 한도가 적용됩니다.') ]},
+ {title:'대리 예치 · approve',note:'approve와 예치는 별도 거래입니다. allowance만 있어도 예치할 수 있는 것은 아니며, 이 구현은 대여자와 operator의 승인도 요구합니다.',steps:[
+ step('user','cash','approve','from: lender, spender: operator, amount: A, expiration_ledger: L','대여자 승인 — 토큰 사용 한도 설정','거래 1: operator에게 현금 토큰 allowance를 부여합니다. 만료 원장 L을 지정합니다.'),
+ step('user','lending_vault','deposit','amount: A (예치할 현금 수량), receiver: lender (LV 지분을 받을 대여자 주소), from: lender (현금이 나오는 대여자 주소), operator: operator (대여자에게 허용받은 자금으로 예치를 수행하는 대리인 주소)','lender.require_auth() + operator.require_auth()','거래 2: 서로 다른 from과 operator를 검사합니다.',2),
+ step('lending_vault','cash','transfer_from','spender: operator, from: lender, to: LendingVault, amount: A','operator 승인 + 유효한 현금 allowance','한도를 차감하고 현금을 수취한 뒤 receiver에게 해당 LendingVault의 지분 토큰(LV SHARE)을 발행합니다. 이는 Vault의 보유 현금 + 미상환 채권 장부가에 대한 비례 청구권이며, operator에게 주는 보상이 아닙니다. 발행 수량은 예치액과 기존 총자산·지분 공급량으로 계산합니다. 실패해도 거래 1의 approve는 되돌아가지 않습니다.',2) ]},
+ {title:'Repo 개시',note:'시장·담보 Vault가 이미 생성되고 현금이 공급된 경우입니다. 하나의 원자적 거래이며 조회·검사 중 대표 호출을 표시합니다.',steps:[
+ step('user','repo_router','open','holder: H, market: M, deposit_amount: D, collateral: C, principal: P1, maturity: T','holder.require_auth() — 전체 승인 트리','차입자가 정확한 인자와 필요한 하위 호출을 승인합니다. D > 0인 예시입니다.'),
+ step('repo_router','market_factory','market_info','market: M','공개 조회','해당 Factory가 생성·등록한 시장인지 조회합니다. 이어서 시장의 config()를 읽어 Factory 주소와 담보 자산이 등록 정보와 일치하는지 확인합니다. 참여자 화이트리스트 확인은 이 단계가 아니라 이후 is_eligible() 단계입니다.'),
+ step('repo_router','participant_registry','openings_paused / is_eligible','is_eligible(who: H, asset: collateral)','공개 조회 · SAC authorized 기반 자격','신규 개시 pause와 보유자 자격을 검사합니다. 토큰 approve와 별개입니다.'),
+ step('repo_router','collateral_vault_factory','vault_of','owner: H, asset: collateral','공개 조회','담보 Vault를 찾고 서명한 T가 시장 만기와 같은지 검사합니다.'),
+ step('repo_router','collateral_vault','deposit','amount: D','owner.require_auth() — holder 승인 트리','D > 0일 때만 예치합니다. 이미 예치했다면 D = 0으로 이 호출을 건너뜁니다.'),
+ step('collateral_vault','collateral','transfer','from: H, to: CollateralVault, amount: D','holder 승인 + 토큰의 전송 정책','담보 토큰을 수취하고 자유 담보를 늘립니다.'),
+ step('repo_router','collateral_vault','lock','market: M, amount: C','고정 Router 직접 호출 권한 + owner.require_auth()','자유 담보 C를 M의 배정분으로 잠급니다. 토큰은 이동하지 않습니다.'),
+ step('repo_router','repo_market','open_position','holder: H, collateral: C, principal: P1','고정 Router 직접 호출 권한 + holder.require_auth()','포지션과 약정 상환액 P2를 기록합니다.'),
+ step('repo_market','lending_vault','pay_out','holder: H, principal: P1, due: P2','고정 Market 직접 호출 권한','대출 채권 P2를 기록하고 현금 지급을 요청합니다.'),
+ step('lending_vault','cash','transfer','from: LendingVault, to: H, amount: P1','LendingVault 직접 호출 권한','차입자에게 원금을 지급합니다.'),
+ step('repo_router','repo_market','check_position','holder: H','공개 조회','배정 담보와 실제 담보를 확인하는 최종 검사입니다.'),
+ step('repo_market','price_adapter','quote','asset: collateral, cash: cash, amount: allocation','공개 조회','P2 ≤ 담보 가치 × 차입 LTV를 확인합니다. 실패하면 이 거래의 예치·잠금·지급이 모두 롤백됩니다.') ]},
+ {title:'상환과 퇴장',note:'일반 상환과 담보 인출은 별도 거래입니다. 발생이자 상환은 repay_accrued를 사용하며 payer와 lender 공동 승인이 필요합니다.',steps:[
+ step('user','repo_market','repay','holder: H, payer: payer','payer.require_auth()','약정 잔여 상환액을 확인합니다.'),
+ step('repo_market','lending_vault','settle','holder: H, payer: payer, paid: due, remaining: 0','고정 Market 직접 호출 권한 + payer.require_auth()','상환금을 받고 잔여 채권을 정산합니다.'),
+ step('lending_vault','cash','transfer','from: payer, to: LendingVault, amount: due','payer 승인 트리','현금을 수취합니다. 전송 실패 시 상환 거래를 롤백합니다.'),
+ step('repo_market','collateral_vault','release','market: M','등록된 해당 Market 직접 호출 권한','배정 담보를 자유 담보로 돌립니다. 아직 토큰 인출은 아닙니다.'),
+ step('user','collateral_vault','withdraw','amount: W (자유 담보 이하)','owner.require_auth() — 별도 거래 승인','거래 2: 보유자가 자유 담보 인출을 요청합니다.',2),
+ step('collateral_vault','collateral','transfer','from: CollateralVault, to: owner, amount: W','CollateralVault 직접 호출 권한 · 토큰 전송 정책','동결 시 인출 거래는 실패하지만 앞서 확정한 상환 거래는 유지됩니다.',2) ]},
+ {title:'부도·청산',note:'부도 선언과 청산은 별도 거래입니다. 만기·보충 기한·통지 기간·청구권자·ladder 조건은 실제 계약에서 검사합니다.',steps:[
+ step('user','maturity_controller','declare_default','market: M, holder: H, by: by, claimant: claimant','by.require_auth()','기한 도달 및 통지 기간의 청구권자·대리인 권한을 검사합니다.'),
+ step('maturity_controller','repo_market','mark_default','holder: H, by: by','고정 Controller 직접 호출 권한','부도 시각을 기록합니다.'),
+ step('user','repo_market','liquidate','holder: H, liquidator: Q, recipient: R, amount: A, claimant: claimant','liquidator.require_auth()','거래 2: 부도 상태와 청산 우선권을 검사합니다.',2),
+ step('repo_market','price_adapter','quote / amount_for_value','asset: collateral, cash: cash, amount: allocation / value: seize_value','공개 조회','담보 가치와 청산 조건을 검사하고 압류 수량을 계산합니다.',2),
+ step('repo_market','lending_vault','settle','holder: H, payer: Q, paid: A, remaining: remaining','고정 Market 직접 호출 권한 + liquidator 승인','지급액과 잔여 채무를 정산합니다.',2),
+ step('lending_vault','cash','transfer','from: Q, to: LendingVault, amount: A','liquidator 승인 트리','청산인의 현금을 수취합니다.',2),
+ step('repo_market','collateral_vault','seize','market: M, recipient: R, amount: seized','등록된 해당 Market 직접 호출 권한','해당 시장의 배정분 내에서 담보를 압류합니다.',2),
+ step('collateral_vault','collateral','transfer','from: CollateralVault, to: R, amount: seized','CollateralVault 직접 호출 권한 · 수령 정책','담보를 전달합니다. 전송 실패 시 청산 거래의 현금 수취도 롤백합니다. 전액 정산 시 잔여 담보를 해제합니다.',2) ]}
+ ,{title:'담보 예치 · CollateralVault',note:'이미 생성된 보유자·자산별 CollateralVault에 직접 예치합니다. Router와 RepoMarket을 거치지 않으며, 담보는 자유 잔액으로 기록됩니다. 사전 approve는 필요 없습니다.',steps:[
+ step('user','collateral_vault','deposit','amount: D (> 0)','owner.require_auth() — deposit과 하위 transfer를 포함한 승인 트리','Vault에 저장된 owner의 승인을 요구합니다. 실제 잔고와 장부를 먼저 동기화합니다. 이 함수에는 from·operator 인자가 없습니다.'),
+ step('collateral_vault','collateral','transfer','from: owner, to: CollateralVault, amount: D','owner 승인 트리 · 토큰 전송 정책','담보 SAC 또는 하위 LendingVault 지분을 owner에게서 받습니다. 전송 주체는 owner이므로 Vault의 직접 호출 권한만으로 owner 승인을 대체할 수 없습니다.'),
+ step('collateral_vault','collateral','balance','id: CollateralVault','공개 조회','수취 후 실제 잔고가 동기화한 total + D인지 검사합니다. 일치하면 Vault 내부에서 total과 free에 D를 더하고 deposited 이벤트를 발행합니다. 실패하면 예치 거래 전체가 롤백됩니다. 시장 배정은 이후 Router의 lock 호출에서 이루어집니다.') ]}
+];
+// Share issuance is an internal part of deposit, not another transaction or public mint call.
+for(const index of [0,1]){
+ const issuance=step('lending_vault','lending_vault','SEP-41 지분 발행 · 내부 처리','asset: 해당 Vault에 고정된 현금 SAC (Testnet RCASH / 파일럿 USDM1 예정), receiver: lender (이번 예시의 지분 수령 주소), shares: S (예치 전 총자산·지분 공급량으로 계산), symbol: rlSHARE (화면에서는 LV SHARE로 설명)','deposit에서 확인한 승인·수령 자격을 사용 · 별도 서명 없음','현금 전송 후 OpenZeppelin deposit_internal이 지분 총공급량을 S만큼 늘리고 receiver의 지분 잔액에 S를 더합니다. LendingVault 자체가 SEP-41 토큰 인터페이스를 제공하므로 지분 토큰 주소는 해당 LendingVault 주소입니다. 이후 실제 현금 증가량을 확인하고 Deposit 이벤트를 기록합니다. 검사 실패 시 현금 전송과 지분 발행이 함께 롤백됩니다.',index===0?1:2);
+ issuance.internal=true;
+ walkthroughs[index].steps.push(issuance);
+ walkthroughs[index].note+=' 예치 자산은 이 Vault의 query_asset()에 고정된 현금 SAC입니다. 테스트 콘솔은 USDM1 대용 RCASH를 사용합니다. 받는 것은 현금 SAC 토큰이 아니라 해당 Vault의 SEP-41 지분 토큰(실제 symbol: rlSHARE)입니다.';
+}
+// Explain the purpose of each call independently from its arguments and effects.
+const callPurposes={
+ 'lending_vault:lending_vault:SEP-41 지분 발행 · 내부 처리':'예치자가 Vault 총자산에 대해 갖는 비례 청구권을 토큰 잔액으로 기록하기 위해 발행합니다. SEP-41은 받는 자산의 이름이 아니라 balance·transfer·approve 등의 인터페이스 표준입니다. 현금 SAC와 지분은 서로 다른 자산입니다. 각 시장의 지분은 이름이 같아도 LendingVault 주소로 구분합니다. 담보를 직접 소유하는 토큰이나 회사 주식은 아닙니다.',
+ 'user:lending_vault:deposit':'대출에 사용할 현금을 Vault에 공급하고, 공급한 자금에 대한 대여자의 청구권을 지분으로 기록하기 위해 호출합니다. 고정 대여자와 승인 주체를 확인해 허용되지 않은 자금 출처의 예치를 막습니다.',
+ 'lending_vault:cash:transfer':'Vault 장부만 갱신하는 것이 아니라 실제 현금을 이동시키기 위해 호출합니다. 예치·상환·청산에서는 Vault가 현금을 받고, 대출 지급에서는 차입자가 원금을 받습니다. 누가 자금을 내는지에 따라 필요한 승인도 달라집니다.',
+ 'user:cash:approve':'대리인이 소유자의 현금을 정해진 수량과 만료 원장 범위에서 전송할 수 있도록 사용 한도를 부여합니다. 이 호출 자체는 현금을 이동하거나 예치를 완료하지 않습니다.',
+ 'lending_vault:cash:transfer_from':'대리인에게 부여된 allowance 범위 안에서 소유자의 현금을 실제로 Vault에 가져오기 위해 호출합니다. 사용한 한도를 차감하며, 한도 설정만으로 지분이 발행되는 것을 방지합니다.',
+ 'user:repo_router:open':'이미 생성된 시장에서 담보 예치·잠금·대출 지급·최종 검사를 하나의 거래로 묶기 위해 호출합니다. 마지막 검사가 실패하면 앞선 자금 이동도 되돌려, 담보 조건을 충족하지 못한 대출이 남지 않게 합니다.',
+ 'repo_router:market_factory:market_info':'사용자가 전달한 시장 주소가 이 Factory가 생성·등록한 시장인지 확인하여 임의의 컨트랙트를 시장으로 사용하는 것을 막습니다. 참여자의 자격을 확인하는 조회는 아닙니다.',
+ 'repo_router:participant_registry:openings_paused / is_eligible':'신규 개시가 허용된 상태인지와 보유자에게 해당 자산의 참여 자격이 있는지를 각각 확인합니다. openings_paused가 true이거나 is_eligible이 false이면 개시를 거절합니다. 자격은 기초 자산 SAC의 authorized 상태로 판단하며, 이번 거래에 대한 require_auth 승인과는 별개입니다.',
+ 'repo_router:collateral_vault_factory:vault_of':'이번 보유자와 담보 자산에 대응하는 정식 Vault를 찾아, 다른 사람이나 다른 자산의 Vault에 담보를 배정하지 않도록 합니다. Vault가 없으면 자동 생성하지 않고 개시를 거절합니다.',
+ 'repo_router:collateral_vault:deposit':'이번 대출에 필요한 담보를 아직 예치하지 않았다면 같은 개시 거래 안에서 준비하기 위해 호출합니다. 이미 충분한 자유 담보가 있으면 deposit_amount를 0으로 두고 건너뛸 수 있습니다.',
+ 'collateral_vault:collateral:transfer':'담보의 실제 보관 위치를 변경하기 위해 호출합니다. 예치할 때는 소유자에서 Vault로, 인출할 때는 Vault에서 소유자로, 청산할 때는 Vault에서 지정 수령자로 이동합니다. 전송에는 해당 토큰의 동결·수령 정책도 적용됩니다.',
+ 'repo_router:collateral_vault:lock':'예치된 담보 중 얼마를 이번 Repo 대출의 담보로 사용할지 확정하고, 임의로 인출하거나 다른 대출에 중복 사용하는 것을 막기 위해 호출합니다. 예를 들어 자유 담보 100 중 80을 잠그면 총액은 100 그대로이고, 자유 담보는 20, 해당 시장 배정분은 80이 됩니다.',
+ 'repo_router:repo_market:open_position':'누가 얼마를 빌렸고 얼마를 갚아야 하는지를 시장의 포지션으로 확정하기 위해 호출합니다. Router 권한·보유자 승인과 담보 배정을 확인하고 약정 상환액을 기록한 뒤 원금 지급을 요청합니다.',
+ 'repo_market:lending_vault:pay_out':'시장이 검증한 대출에 대해서만 Vault의 현금을 지급하고 그에 대응하는 채권을 기록하기 위해 호출합니다. 고정 Market 권한을 요구하므로 사용자가 이 함수를 직접 호출해 원금을 꺼낼 수 없습니다.',
+ 'repo_router:repo_market:check_position':'대출 지급까지 반영된 상태에서 담보가 약정 상환액을 충분히 뒷받침하는지 최종 확인하기 위해 호출합니다. 단순히 담보가 예치되어 있다는 사실만으로는 대출의 담보비율 충족을 보장할 수 없습니다.',
+ 'repo_market:price_adapter:quote':'담보 수량을 대출 현금과 비교할 수 있는 가치로 환산하기 위해 호출합니다. Market은 반환된 가치에 차입 LTV를 적용해 약정 상환액을 감당하는지 판단합니다.',
+ 'user:repo_market:repay':'시장이 정한 잔여 상환액을 지급하고 해당 대출을 종료하기 위해 호출합니다. 실제 수납과 채권 정산을 거친 뒤 담보를 해제하여, 현금을 갚지 않고 잠금만 풀 수 없게 합니다.',
+ 'repo_market:lending_vault:settle':'시장이 판단한 지급액과 남은 채무를 Vault의 현금·채권 장부에 함께 반영하기 위해 호출합니다. 상환이면 잔여 채권을 0으로, 부분 청산이면 남은 채권을 기록해 이미 정산한 금액을 중복 계산하지 않게 합니다.',
+ 'repo_market:collateral_vault:release':'상환 등으로 더 이상 해당 시장의 담보로 묶어둘 필요가 없는 배정분을 자유 담보로 돌려주기 위해 호출합니다. 다른 시장의 배정분은 유지하며, 소유자는 해제된 담보를 다시 배정하거나 별도로 인출할 수 있습니다.',
+ 'user:collateral_vault:withdraw':'소유자가 자유 담보를 자신의 지갑으로 회수하기 위해 호출합니다. 소유자 승인과 자유 잔액 한도를 검사하여 대출에 잠긴 담보가 빠져나가지 않게 합니다.',
+ 'user:maturity_controller:declare_default':'만기 미상환 또는 해결되지 않은 보충 기한 경과를 확인한 뒤 청산 가능한 부도 상태로 전환하기 위해 호출합니다. 통지 기간에는 청구권자·대리인 권한을 검사해 아직 권한이 없는 선언을 막습니다.',
+ 'maturity_controller:repo_market:mark_default':'Controller가 검증한 부도를 시장에 기록하고, 부도 후 우선 기간과 청산 기준 하락의 기준 시점을 남기기 위해 호출합니다. 고정 Controller 권한으로 임의의 부도 기록을 막습니다.',
+ 'user:repo_market:liquidate':'부도 포지션에 현금을 지급하고 그 대가로 배정 담보를 수령하기 위해 호출합니다. 청산인의 승인과 우선권·청산 조건을 확인하고 현금 수취와 담보 이전을 같은 거래로 처리합니다.',
+ 'repo_market:price_adapter:quote / amount_for_value':'청산 가능한 상태인지 평가하고, 지급 가치에 대응하는 담보 수량을 계산하기 위해 호출합니다. 담보 가치·할인 조건과 수량 환산을 통해 지급액보다 과도한 담보를 가져가지 않도록 합니다.',
+ 'repo_market:collateral_vault:seize':'청산 대가로 이전할 담보를 해당 시장의 배정분에서만 꺼내기 위해 호출합니다. 등록 Market의 권한과 배정 한도를 검사하여 다른 시장의 담보까지 압류되는 것을 막습니다.',
+ 'user:collateral_vault:deposit':'소유자의 담보를 Vault에 보관하고 이후 Repo에 배정할 수 있는 자유 담보로 기록하기 위해 호출합니다. 예치만으로 특정 시장에 잠기거나 대출이 실행되지는 않습니다.',
+ 'collateral_vault:collateral:balance':'예치 후 실제 토큰 잔고가 예상한 만큼 증가했는지 확인하여 실제 보유량과 담보 장부가 어긋나는 것을 막습니다. 이 하위 조회는 공개 호출이지만 이를 감싼 deposit에는 소유자 승인이 필요합니다.'
+};
+for(const flow of walkthroughs)for(const s of flow.steps){
+ s.purpose=callPurposes[`${s.from}:${s.to}:${s.fn}`];
+ if(!s.purpose)throw new Error(`Missing call purpose: ${s.fn}`);
+}
+// Direct cash deposit: distinguish user consent from issuer/token constraints.
+for(const s of walkthroughs[0].steps){
+ s.approvalTree='대여자가 승인하는 호출 구조\nLendingVault.deposit(amount: A, receiver: lender, from: lender, operator: lender)\n└─ CashSAC.transfer(from: lender, to: LendingVault, amount: A)';
+ s.approvalMeaning='호출 트리는 한 함수가 실행 중 다른 함수를 부르는 부모·자식 관계입니다. 여기서는 deposit이 부모, 그 안에서 실행하는 transfer가 자식입니다. 대여자는 지정한 Vault에 A를 예치하고, 그 과정에서 자신의 현금 A를 해당 Vault로 보내는 두 호출을 함께 승인합니다. 컨트랙트 주소·함수·인자가 승인 범위에 포함되므로 다른 수령자나 수량으로 바꾸면 그 승인을 그대로 사용할 수 없습니다. 모든 미래 전송을 허용하는 포괄 승인이 아니며, 이 직접 예치에는 별도 approve가 필요 없습니다.';
+ s.lenderApproval='여기서 lender 승인은 돈의 소유자인 대여자가 “내 현금 A를 이 LendingVault 주소로 보내도 된다”고 서명으로 동의했다는 뜻입니다. 예를 들어 transfer(from: 대여자, to: Vault, amount: 100)이면 승인 대상은 이 현금 토큰 컨트랙트에서 대여자의 100을 지정 Vault로 보내는 호출입니다. SAC 내부는 from.require_auth()를 호출하고, Stellar 실행 환경이 대여자의 유효한 승인으로 이 호출이 허용되는지 확인합니다. 승인 정보가 없거나 주소·수량이 승인 내용과 다르면 전송이 거절됩니다.';
+ s.lenderApprovalExtra='대여자는 deposit과 그 안의 transfer를 포함한 승인 범위를 서명하므로 함수마다 별도 승인 버튼을 누른다는 뜻은 아닙니다. 일반 계정이 거래의 소스 계정인 경우에는 거래 서명으로, 별도 주소 승인인 경우에는 해당 호출에 대한 승인 서명으로 인증합니다. 현재 검증 콘솔은 지갑 팝업 대신 로컬 대여자 키로 서명합니다. Vault가 SAC를 직접 호출했다는 사실만으로 대여자 돈을 보낼 권한이 생기지는 않습니다. 또한 이것은 발행자의 authorized(자산 사용 허용)나 approve(대리인 사용 한도)와 다른 승인입니다.';
+ s.tokenChecks=[
+ '사용자 승인: SAC.transfer가 요구하는 lender 승인이 위 호출 구조에 포함되어 있는지 검사합니다.',
+ '발행자 승인·동결: 현금을 보내는 lender와 받는 LendingVault의 자산 사용 승인 상태가 전송을 허용해야 합니다. 사용자 서명이 유효해도 발행자가 승인을 철회했다면 전송이 실패할 수 있습니다.',
+ '사용 가능한 잔액: lender가 A를 보낼 수 있는 현금 잔액을 가지고 있어야 합니다. 일반 계정에서는 기존 거래 주문 등에 묶인 금액도 영향을 줍니다.',
+ '주소별 잔고 규칙: 발행 자산을 보유하는 일반 계정(G 주소)은 해당 자산의 trustline이 필요합니다. 일반 계정이 수신자라면 trustline의 수신 한도도 적용됩니다. 이 예시의 수신자인 LendingVault(C 주소)는 trustline 대신 SAC의 컨트랙트 잔고와 승인 상태를 사용합니다.',
+ '수량·잔고 범위: 음수 전송량이나 허용 범위를 벗어나는 잔고 계산은 거절합니다. allowance 검사는 transfer_from 경로에서 적용되며, 이 직접 transfer에는 필요하지 않습니다.'
+ ];
+}
+const lenderAuthExplanation=`<details class="approval-detail" open><summary>lender.require_auth() · 누가 무엇을 승인하나요?</summary>
+<p><strong>msg.sender == lender 검사와는 다릅니다.</strong> msg.sender 비교가 “지금 이 함수를 직접 부른 주소가 누구인가?”를 검사한다면, lender.require_auth()는 “lender 주소가 이 컨트랙트의 현재 함수와 인자를 승인했는가?”를 요구합니다. 거래를 제출하거나 중간에서 함수를 호출하는 주소가 lender와 달라도, 필요한 lender 승인 정보가 유효하면 통과할 수 있습니다.</p>
+<p><strong>operator란?</strong> 자기 자금 또는 허용받은 타인 자금으로 예치를 수행하는 주소입니다. 직접 예치에서는 lender와 같고, 대리 예치에서는 lender와 다른 대리인 주소입니다. 자동으로 RepoRouter나 Radius 관리자를 의미하지 않습니다.</p><p><strong>대리 예치 예시:</strong> 대여자 A와 대리인 B라면 from = A, operator = B입니다. receiver = A로 지정하면 지분도 A가 받습니다. A가 현금 SAC에서 B에게 사용 한도(approve)를 주어야 하며, 현재 deposit 구현은 A와 B 양쪽의 승인도 요구합니다. operator라는 이유만으로 지분을 받는 것은 아닙니다.</p><p><strong>현재 deposit 코드:</strong> from이 고정 lender인지 먼저 비교한 뒤 <code>from.require_auth()</code>를 실행합니다. 따라서 화면의 lender.require_auth()는 이 예치 경로에서 필요한 대여자 승인을 뜻합니다. from과 operator가 다르면 <code>operator.require_auth()</code>도 별도로 요구합니다.</p>
+<ul>
+<li><strong>승인하는 주체 — 대여자:</strong> lender가 일반 계정(G 주소)이면 그 계정의 서명 권한을 가진 키 소유자가 서명합니다. 다중 서명 계정은 해당 인증에 필요한 서명자·임계값을 충족해야 합니다. 현재 검증 콘솔에서는 서버가 보관한 테스트 대여자 키로 서명합니다.</li>
+<li><strong>승인을 요구하는 주체 — LendingVault / SAC:</strong> LendingVault는 deposit에서 대여자 동의를 요구하고, SAC는 transfer에서 돈의 출처인 from의 동의를 요구합니다. 이 컨트랙트들이 대여자를 대신해 승인해 주는 것은 아닙니다.</li>
+<li><strong>검증하는 주체 — Stellar 실행 환경(호스트):</strong> 제출된 거래·승인 정보가 해당 주소의 인증 조건과 승인된 함수·인자·호출 관계를 충족하는지 검사합니다. require_auth는 서명 요청 팝업이나 승인 생성 함수가 아니라, 승인이 없거나 맞지 않으면 실행을 실패시키는 함수입니다.</li>
+<li><strong>승인 대상 — 이번 동작:</strong> 예를 들어 deposit(100, lender, lender, lender)와 그 하위 transfer(lender, Vault, 100)입니다. Vault 주소나 수량을 바꾼 호출, 별개의 미래 인출까지 포괄 허용하는 승인은 아닙니다. 매 함수마다 지갑 버튼을 한 번씩 눌러야 한다는 의미도 아닙니다.</li>
+<li><strong>컨트랙트 주소(C 주소)의 경우:</strong> 그 주소가 현재 함수의 직접 호출자라면 자신의 권한은 호스트가 자동 충족합니다. 더 깊은 호출에는 authorize_as_current_contract로 명시한 승인이 필요할 수 있고, 계정 컨트랙트는 __check_auth로 자체 승인 규칙을 검증할 수도 있습니다. 단순히 컨트랙트 주소라고 해서 항상 승인되는 것은 아닙니다.</li>
+</ul>
+<pre>LendingVault → CashSAC.transfer(from: lender, to: Vault, amount: 100)
+직접 호출자: LendingVault
+승인이 필요한 주소: lender (현금 소유자)
+⇒ Vault의 직접 호출 권한은 lender의 승인을 대신하지 못합니다.</pre>
+<p><strong>다른 승인과 구분:</strong> require_auth는 이번 함수 실행에 대한 동의, approve는 대리인에게 주는 토큰 사용 한도, authorized는 발행자가 설정한 자산 사용 허용 상태입니다. 서로 대신할 수 없습니다.</p>
+</details>`;
+// VaultConnector is a conceptual role shared by the existing contracts.
+const connectorRoles={
+ 'user:repo_router:open':'RepoRouter가 개시 전체를 한 거래로 묶는 연결 역할을 합니다. 담보 예치·잠금, Market을 통한 원금 지급, 최종 담보 검사를 순서대로 실행합니다. 사전에 완료한 시장 생성·현금 예치는 별도 거래입니다.',
+ 'repo_router:collateral_vault:lock':'Router가 잠금을 요청하고 CollateralVault가 시장별 배정분을 보관합니다. 고정 Router 권한과 소유자 승인을 요구해 자유 담보를 해당 시장에만 배정합니다.',
+ 'repo_router:repo_market:open_position':'RepoMarket이 담보 배정을 확인한 뒤 LendingVault에 지급을 요청하여 담보 측과 현금 측을 연결합니다. 단일 VaultConnector를 경유하는 대신 Market이 Vault를 직접 호출합니다.',
+ 'repo_market:lending_vault:pay_out':'LendingVault가 고정 Market 권한을 확인하고 원금을 지급합니다. 개시 거래 안에서 담보 잠금과 현금 지급이 연결되며, 뒤의 최종 검사가 실패하면 지급도 롤백됩니다.',
+ 'repo_router:repo_market:check_position':'RepoRouter가 마지막 검사 결과를 요구합니다. 담보비율이 부족하면 이번 개시 거래의 예치·잠금·지급·포지션 기록을 모두 롤백하는 연결 역할입니다.',
+ 'repo_market:price_adapter:quote':'Market의 최종 담보 평가에 사용할 가치를 계산합니다. Router는 check_position 결과가 실패하면 전체 개시 거래를 거절합니다.',
+ 'repo_market:lending_vault:settle':'RepoMarket이 현금 수납·잔여 채권 정산을 담보 해제 또는 압류와 같은 거래에서 연결합니다. 후속 담보 이전이 실패하면 같은 거래의 현금 정산도 롤백됩니다.',
+ 'repo_market:collateral_vault:release':'CollateralVault가 해당 등록 Market의 승인을 확인하고 그 시장 배정분만 해제합니다. 다른 시장에 잠긴 담보는 그대로 유지됩니다.',
+ 'repo_market:collateral_vault:seize':'CollateralVault가 해당 등록 Market의 승인과 그 시장 배정 한도를 검사합니다. Market A가 Market B의 주소를 넣어도 B의 승인 없이 담보를 압류할 수 없습니다. 청산인은 Market.liquidate를 호출하며, 검증을 마친 Market이 자신의 권한으로 seize를 호출합니다.'
+};
+const connectorExplanation=s=>{const role=connectorRoles[`${s.from}:${s.to}:${s.fn}`];return role?`<div class="connector-role"><h3>이 단계의 VaultConnector 역할</h3><p>${esc(role)}</p><a class="small" href="#connector-overview">역할 분담 전체 보기 ↓</a></div>`:'';};
+// Stable flow IDs keep shortcuts independent of the displayed lifecycle order.
+const flowIds=['cash-deposit','delegated-deposit','open','repay','liquidate','collateral-deposit'];
+walkthroughs.forEach((f,i)=>f.id=flowIds[i]);
+const prepStep=(from,to,fn,args,auth,effect,purpose,tx=1)=>({...step(from,to,fn,args,auth,effect,tx),purpose});
+const marketSetup={id:'create-market',title:'1. 시장 생성 · MarketFactory',note:'대여자와 보유자가 조건에 합의한 뒤 시장을 생성합니다. 지정 lender의 승인과 기초 담보·현금 SAC 자격이 필요합니다. 시장 생성은 Repo 대출 개시와 별도 거래입니다. 아래는 발행자 승인이 필요한 현금 SAC 예시입니다.',steps:[
+ prepStep('user','market_factory','create_market','create_market(params: MarketParams), params.lender: A (고정 대여자), params.cash: 현금 자산 SAC (예: USDM1), params.collateral: 담보 자산 (예: WTGXX 또는 등록된 LV 지분), params.adapter: 가치 환산 어댑터 주소, params.rate_bps: 연 단리 금리 (10,000 bps = 100%), params.maturity: 시장 만기 (Unix 초), params.borrow_ltv: 대출 개시·담보 보충 검사 LTV (10,000분율), params.liquidation_ltv: 청산 LTV 설정값 (현재 저장·범위 검사에 사용), params.max_discount: 일반 청산인 할인율 (bps), params.notice: 부도 선언 시 청구권자·대리인 우선 기간 (초), params.ladder: 부도 후 청산 기준이 0까지 하락하는 기간 (초), params.cure: 담보 부족 보충 유예 기간 (초), params.priority: 부도 후 청구권자 청산 우선 기간 (초), params.min_principal: 최소 대출 원금 (현금 자산 최소 단위)','lender.require_auth() — 지정 대여자가 이번 시장 생성 함수와 인자를 승인했는지 검증','pause·대여자 자격·지원 자산·깊이·만기·조건을 검사합니다. 위 MarketParams 필드는 모두 현재 구현된 입력값이며 추가 예정 항목이 아닙니다. liquidation_ltv는 borrow_ltv 이상·10,000 이하인지 검사하고 저장하지만, 현재 시간별 청산 기준은 liquidation_ltv가 아니라 borrow_ltv에서 계산합니다.','현금 공급 전에 대여자와 조건이 고정된 시장 및 그 시장 전용 LendingVault를 준비합니다. depth는 MarketParams 입력이 아니라 Factory가 등록된 담보의 depth + 1로 계산합니다. 기초 WTGXX SAC의 깊이는 0이므로 첫 시장은 1, 그 시장의 LV 지분을 담보로 만든 다음 시장은 2입니다. Factory의 max_depth 상한을 검사하며 계산된 depth는 시장 설정·등록 정보와 MarketCreated 이벤트에 기록합니다.'),
+ prepStep('market_factory','participant_registry','openings_paused / is_eligible','openings_paused(), is_eligible(who: A, asset: WTGXX SAC), is_eligible(who: A, asset: USDM1 SAC)','공개 조회 — 별도 조회 서명 불필요. 시장 생성 자체에는 lender.require_auth() 승인이 필요합니다.','WTGXX 담보 / USDM1 현금 시장의 예시입니다. openings_paused()가 false이고, WTGXX와 USDM1 각각에 대한 is_eligible(A, asset)가 모두 true여야 합니다. 하나라도 조건을 충족하지 못하면 시장 생성을 거절합니다.','is_eligible은 각 기초 자산 SAC의 authorized(A)를 조회해 대여자의 자산 보유 승인 상태를 검사합니다. balance(A)를 검사하는 것이 아니므로 두 자산의 잔액이 모두 0이어도 자격 조건을 충족할 수 있습니다. SAC의 자산 보유 승인과 이번 시장 생성에 대한 lender.require_auth() 승인은 별개입니다. 새 Vault 주소의 자산 보유 승인도 별도로 필요할 수 있습니다.'),
+ prepStep('market_factory','repo_market','배포 · __constructor','config: 시장 조건 및 연결할 Vault·Router 주소','Factory의 배포 호출','RepoMarket 인스턴스를 생성하고 고정 조건을 저장합니다. 아직 대출 포지션은 없습니다.','대출 개시·상환·청산을 판단할 시장 컨트랙트를 생성합니다.'),
+ prepStep('market_factory','lending_vault','배포 · __constructor','lender: A, asset: 현금 SAC, market: 생성된 RepoMarket, registry: MarketFactory','lender 승인 · 생성자에서 require_auth','새 LendingVault를 만들고 lender·현금 자산·Market 주소를 고정합니다. Factory는 시장 및 지분 출처를 등록하고 두 주소를 반환합니다.','이 시장의 현금과 채권을 다른 시장과 분리해서 보관합니다. 이 시점에는 현금 예치와 지분 발행이 없습니다.'),
+ prepStep('user','cash','set_authorized','id: 새 LendingVault, authorize: true','현금 SAC 관리자 (테스트에서는 발행자)','별도 거래로 Vault의 현금 보유를 승인합니다. 이미 승인되었거나 승인이 필요 없는 자산이면 생략합니다.','AUTH_REQUIRED 자산에서는 현금을 받기 전에 Vault 주소의 승인이 필요합니다. 시장 생성만으로 자동 승인되지 않습니다.',2)
+]};
+const collateralSetup={id:'create-collateral',title:'3. 담보 Vault 준비 · 생성·승인',note:'보유자·담보 자산별 Vault를 준비합니다. 이미 존재하면 재사용합니다. 현금 공급과 담보 준비의 선후는 바뀔 수 있지만 둘 다 대출 개시 전에 필요합니다. 아래는 승인이 필요한 기초 담보 SAC 예시이며 LV 지분은 별도 수령 정책을 따릅니다.',steps:[
+ prepStep('user','collateral_vault_factory','vault_address','owner: H (담보 보유자), asset: 담보 SAC','공개 조회','배포 전 Vault 주소를 계산합니다.','발행자가 실제로 담보를 보관할 주소를 미리 승인할 수 있도록 합니다.'),
+ prepStep('user','collateral','set_authorized','id: 예측한 CollateralVault, authorize: true','담보 SAC 관리자 (테스트에서는 발행자)','별도 거래로 담보 보유 승인을 설정합니다. 보유자 주소에도 필요한 자산 승인이 있어야 합니다.','Vault를 배포하더라도 SAC 보유 승인은 자동 부여되지 않습니다. 승인은 배포 전 또는 예치 전까지 준비할 수 있습니다.',2),
+ prepStep('user','collateral_vault_factory','deploy','owner: H, asset: 담보 자산','owner.require_auth()','기존 Vault가 없을 때 배포를 요청합니다. 이미 배포되어 있다면 vault_of로 조회해 재사용합니다.','한 보유자·자산의 담보 보관 위치를 확정합니다.',3),
+ prepStep('collateral_vault_factory','collateral_vault','배포 · __constructor','owner: H, asset: 담보 자산, router: 고정 RepoRouter, market_factory: 고정 Factory','owner 승인 · 생성자에서 require_auth','Vault를 초기화하고 Factory에 주소와 출처를 등록합니다.','자유 담보와 시장별 배정을 기록할 장소를 만듭니다. 담보 예치·잠금은 이후 호출입니다.',3)
+]};
+const oldFlows=Object.fromEntries(walkthroughs.map(f=>[f.id,f]));
+Object.assign(oldFlows['cash-deposit'],{title:'2. 현금 공급 · LendingVault.deposit'});
+Object.assign(oldFlows['delegated-deposit'],{title:'2-A. 대리 현금 예치 · 선택 경로'});
+Object.assign(oldFlows['collateral-deposit'],{title:'3-A. 담보 사전 예치 · 선택 경로'});
+oldFlows['collateral-deposit'].note+=' 이 단계에서 충분히 예치했다면 이후 RepoRouter.open의 deposit_amount는 0으로 지정합니다. 사전 예치를 생략하면 open에서 담보 예치를 함께 실행할 수 있습니다.';
+oldFlows.open.title='4. Repo 대출 개시 · 담보 잠금·지급';
+oldFlows.repay.title='5. 상환과 퇴장';
+oldFlows.liquidate.title='6. 부도·청산';
+walkthroughs.splice(0,walkthroughs.length,marketSetup,oldFlows['cash-deposit'],oldFlows['delegated-deposit'],collateralSetup,oldFlows['collateral-deposit'],oldFlows.open,oldFlows.repay,oldFlows.liquidate);
+const flowIndex=id=>walkthroughs.findIndex(f=>f.id===id);
+const mapNames={...Object.fromEntries(D.contracts.map(c=>[c.id,c.name])),user:'참여자 / 서명자',cash:'현금 SAC',collateral:'담보 토큰 / LV 지분'};
+Object.assign(coords,{user:[55,30],collateral:[370,540],cash:[685,540]});
+// Token and participant endpoints are not additional Radius contracts.
+for(const id of ['user','collateral','cash']){
+ const [x,y]=coords[id];$('#nodes').insertAdjacentHTML('beforeend',`<g class="endpoint" data-endpoint="${id}" transform="translate(${x},${y})"><rect width="190" height="65" rx="12"/><text x="12" y="37">${mapNames[id]}</text></g>`);
+}
+$('#edges').insertAdjacentHTML('beforeend','<path id="call-edge" marker-end="url(#arrow)"/>');
+// Labels sit above the node layer so the active function remains readable.
+$('.diagram svg').insertAdjacentHTML('beforeend','<g id="call-label" aria-label="현재 함수 호출"><rect rx="9"/><text class="call-function" text-anchor="middle" y="-5"></text><text class="call-authority" text-anchor="middle" y="17"></text><title></title></g>');
+const authorityLabel=s=>s.internal?'Vault 내부 회계 · 별도 서명 없음':s.approvalTree?'대여자: deposit + transfer 승인':s.fn==='approve'?'lender 서명 → operator allowance':s.fn==='deposit'&&s.to==='collateral_vault'?'owner.require_auth() · 소유자 승인':s.fn==='deposit'?(s.args.includes('operator: operator')?'lender + operator 승인':'소유자 승인 (require_auth)'):s.fn==='transfer_from'?'operator 승인 + allowance 차감':s.auth.startsWith('공개 조회')?'별도 조회 서명 불필요':s.auth.split(' — ')[0].split(' · ')[0];
+let mapFlow=0,mapStep=0,mapTimer=null;
+function stopMap(){clearInterval(mapTimer);mapTimer=null;$('#map-play').textContent='▶ 자동 재생';$('#map-play').setAttribute('aria-pressed','false');}
+function renderMap(){
+ const f=walkthroughs[mapFlow],s=f.steps[mapStep];
+ $('#map-flow').value=String(mapFlow);
+ $('#map-note').textContent=f.note;
+ $('#map-progress').textContent=`${f.title} · 거래 ${s.tx} · ${mapStep+1} / ${f.steps.length}`;
+ $('#map-prev').disabled=mapStep===0;$('#map-next').disabled=mapStep===f.steps.length-1;
+ $('#map-steps').innerHTML=f.steps.map((v,i)=>`<button class="map-step ${i===mapStep?'active':''}" aria-current="${i===mapStep?'step':'false'}" data-index="${i}"><span>${i<mapStep?'✓':i+1}</span><div><small>TX ${v.tx} · ${esc(mapNames[v.to])}</small><b>${esc(v.fn)}</b></div></button>`).join('');
+ document.querySelectorAll('.node,.endpoint').forEach(n=>{const id=n.dataset.id||n.dataset.endpoint;n.classList.toggle('calling',id===s.from);n.classList.toggle('receiving',id===s.to);});
+ document.querySelectorAll('.edge').forEach(n=>n.classList.remove('active'));
+ const [x,y]=coords[s.from],[xx,yy]=coords[s.to];
+ const horizontal=y===yy, forward=xx>x, down=yy>y;
+ const height=id=>['user','cash','collateral'].includes(id)?65:82;
+ $('#call-edge').setAttribute('d',s.internal?`M${x+190} ${y+20}H${x+265}V${y+110}H${x+95}V${y+82}`:horizontal?`M${x+(forward?190:0)} ${y+40}L${xx+(forward?0:190)} ${yy+40}`:`M${x+95} ${y+(down?height(s.from):0)}L${xx+95} ${yy+(down?0:height(s.to))}`);
+ const path=$('#call-edge'),mid=path.getPointAtLength(path.getTotalLength()/2);
+ const label=$('#call-label'),functionText=label.querySelector('.call-function'),authorityText=label.querySelector('.call-authority');
+ functionText.textContent=`${mapStep+1}. ${s.fn}${s.internal?'':'(…)'}`;
+ authorityText.textContent=authorityLabel(s);
+ label.querySelector('title').textContent=`${mapNames[s.from]} → ${mapNames[s.to]}\n${s.fn}(${s.args})\n${s.auth}`;
+ const width=Math.max(functionText.getComputedTextLength(),authorityText.getComputedTextLength())+28;
+ const cx=Math.max(width/2+8,Math.min(1210-width/2-8,mid.x));
+ label.setAttribute('transform',`translate(${cx},${mid.y-16})`);
+ const rect=label.querySelector('rect');rect.setAttribute('x',String(-width/2));rect.setAttribute('y','-26');rect.setAttribute('width',String(width));rect.setAttribute('height','54');
+ $('#map-call').innerHTML=`<span class="badge">TX ${s.tx} · ${s.internal?'내부 처리':'호출'} ${mapStep+1}</span><p class="map-route">${esc(mapNames[s.from])}<br><strong>↓ ${esc(s.fn)}</strong><br>${esc(mapNames[s.to])}</p><h3>${s.internal?'처리하는 자산·지분':'전달 인자'}</h3><pre>${esc(s.args.split(', ').join('\n'))}</pre><h3>필요 승인 / 권한</h3><p class="map-auth">${esc(s.auth)}</p>${s.approvalTree||(s.to==='lending_vault'&&s.fn==='deposit')?lenderAuthExplanation:''}${s.approvalTree?`<details class="approval-detail" open><summary>호출 트리란? · 이번에 승인하는 내용</summary><pre>${esc(s.approvalTree)}</pre><p>${esc(s.approvalMeaning)}</p></details><details class="approval-detail" open><summary>SAC가 실제로 검사하는 항목</summary><ul>${s.tokenChecks.map((t,i)=>`<li>${esc(t)}${i===0?`<p><strong>lender 승인이란?</strong><br>${esc(s.lenderApproval)}</p><p>${esc(s.lenderApprovalExtra)}</p>`:''}</li>`).join('')}</ul><p class="small">현재 발행 현금 자산의 일반 계정 → Vault 예시입니다. XLM이나 발행자 자체가 보내고 받는 경우에는 일부 규칙이 다릅니다. <a href="https://github.com/stellar/stellar-protocol/blob/master/core/cap-0046-06.md" target="_blank" rel="noreferrer">SAC 명세 ↗</a></p></details>`:''}${connectorExplanation(s)}<h3>왜 필요한 호출인가?</h3><p class="map-purpose">${esc(s.purpose)}</p><h3>검사와 상태 변화</h3><p>${esc(s.effect)}</p><p class="small">설명용 호출 경로 · 실제 실행/승인 결과가 아닙니다.</p>`;
+ // Keep the lower flow section useful without a competing playback state.
+ $('#flowtitle').textContent=f.title;$('#flowtext').innerHTML=`<h3>${esc(s.fn)}</h3>${connectorExplanation(s)}<h4>왜 필요한 호출인가?</h4><p>${esc(s.purpose)}</p><h4>검사와 상태 변화</h4><p>${esc(s.effect)}</p>`;
+ $('#signature').textContent=f.steps.map((v,i)=>`${i===mapStep?'▶':' '} TX ${v.tx} ${mapNames[v.from]} → ${mapNames[v.to]}.${v.fn}\n  승인: ${v.auth}`).join('\n');
+ if(D.contracts.some(c=>c.id===s.to))select(s.to);
+ if(mapStep===f.steps.length-1)stopMap();
+}
+$('#map-flow').innerHTML=walkthroughs.map((f,i)=>`<option value="${i}">${f.title}</option>`).join('');
+$('#map-flow').onchange=e=>{stopMap();mapFlow=+e.target.value;mapStep=0;renderMap();};
+$('#map-prev').onclick=()=>{stopMap();mapStep=Math.max(0,mapStep-1);renderMap();};
+$('#map-next').onclick=()=>{stopMap();mapStep=Math.min(walkthroughs[mapFlow].steps.length-1,mapStep+1);renderMap();};
+$('#map-reset').onclick=()=>{stopMap();mapStep=0;renderMap();};
+$('#map-steps').onclick=e=>{const b=e.target.closest('[data-index]');if(b){stopMap();mapStep=+b.dataset.index;renderMap();}};
+$('#map-play').onclick=()=>{if(mapTimer){stopMap();return;}if(mapStep===walkthroughs[mapFlow].steps.length-1){mapStep=0;renderMap();}$('#map-play').textContent='Ⅱ 일시 정지';$('#map-play').setAttribute('aria-pressed','true');mapTimer=setInterval(()=>{mapStep++;renderMap();},2400);};
+// Pause when hidden so returning to the document does not skip the explanation.
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopMap();});
+renderMap();
+
+const lendingGuide=document.createElement('div');
+lendingGuide.className='panel lending-guide';
+lendingGuide.innerHTML='<h3>LendingVault.deposit · 어떤 승인이 필요한가?</h3><p><b>직접 예치</b> · lender = operator<br><code>deposit [내부 from.require_auth] → CashSAC.transfer [내부 from.require_auth]</code><br>별도 approve 없이 대여자의 호출 트리 승인으로 전송합니다.</p><p><b>대리 예치</b> · lender ≠ operator<br><code>CashSAC.approve(lender, operator, A, L)</code> → <code>deposit</code> → <code>CashSAC.transfer_from</code><br>approve의 spender는 operator입니다. 예치 거래에는 lender와 operator 승인도 필요합니다.</p><div><button data-deposit-flow="cash-deposit">직접 예치 화살표 보기</button> <button data-deposit-flow="delegated-deposit">approve부터 따라가기 →</button></div>';
+$('#map-steps').after(lendingGuide);
+lendingGuide.onclick=e=>{const b=e.target.closest('[data-deposit-flow]');if(!b)return;stopMap();mapFlow=flowIndex(b.dataset.depositFlow);mapStep=0;renderMap();$('.map-controls').scrollIntoView({block:'start'});};
+
+const collateralGuide=document.createElement('div');
+collateralGuide.className='panel lending-guide';
+collateralGuide.innerHTML='<h3>CollateralVault.deposit · 담보를 자유 잔액으로 예치</h3><p><code>owner → deposit(D) → 담보 토큰.transfer(owner, Vault, D) → balance(Vault)</code><br>deposit 내부에서 <code>owner.require_auth()</code>를 요구합니다. 토큰 전송도 소유자의 승인 트리에 포함되며, 사전 approve는 필요 없습니다.</p><p>수취 잔고를 검사한 뒤 total·free를 늘립니다. 지분 발행이나 시장별 잠금은 하지 않습니다. 담보가 하위 LendingVault 지분인 경우에도 같은 경로로 예치합니다.</p><button id="show-collateral-deposit">담보 예치 화살표 보기 →</button>';
+lendingGuide.after(collateralGuide);
+$('#show-collateral-deposit').onclick=()=>{stopMap();mapFlow=flowIndex('collateral-deposit');mapStep=0;renderMap();$('.map-controls').scrollIntoView({block:'start'});};
