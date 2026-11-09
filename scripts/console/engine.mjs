@@ -152,7 +152,7 @@ export class Engine {
     if(!this.state.markets.length)await this.createMarket({label:'기본 Repo',lender:'lender',holder:'borrower',duration:'86400'});
     // 시장 생성은 이미 확정됐지만 후속 승인·볼트 배포가 끊긴 경우 같은 시장에서 재개한다.
     for(const m of this.state.markets)if(!m.collateralVault) {
-      await this.invoke(c.cash,'set_authorized',{id:m.lendingVault,authorize:true},'issuer','LendingVault 현금 수령 승인');
+      await this.invoke(c.cash,'set_authorized',{id:m.lendingVault,authorize:true},'issuer','DebtVault 현금 수령 승인');
       m.collateralVault=await this.ensureVault(m.holder,m.collateral);await this.save();
     }
     this.state.ready=true;await this.save();
@@ -171,6 +171,8 @@ export class Engine {
     this.state.vaults.push({id,owner,role,asset});await this.save();return id;
   }
   async createMarket(input) {
+    const yearBasisDays=Number(input.yearBasisDays ?? 360);
+    if(!Number.isSafeInteger(yearBasisDays)||yearBasisDays<1||yearBasisDays>4294967295)throw new Error('연간 일수 기준은 1~4294967295의 정수여야 합니다.');
     const duration=Number(input.duration || 86400);
     if(!Number.isSafeInteger(duration)||duration<60||duration>2592000)throw new Error('만기는 60초~30일 범위입니다.');
     const lender=input.lender || 'lender',holder=input.holder || 'borrower';
@@ -179,17 +181,17 @@ export class Engine {
     if(input.lowerMarket&&!lower)throw new Error('하위 시장을 찾을 수 없습니다.');
     const collateral=lower?.lendingVault || this.state.contracts.collateral;
     const now=Math.floor(Date.now()/1000);const maturity=lower ? Math.min(now+duration,Number(lower.maturity)) : now+duration;
-    const params={lender:this.state.accounts[lender],collateral,cash:this.state.contracts.cash,adapter:this.state.contracts.price_adapter,maturity:BigInt(maturity),rate_bps:1200,borrow_ltv:9200,liquidation_ltv:9500,max_discount:200,notice:30n,ladder:60n,cure:60n,priority:30n,min_principal:1000000n};
-    const result=await this.invoke(this.state.contracts.market_factory,'create_market',{params},lender,'시장 + LendingVault 생성');
-    const [id,lendingVault]=result;const m={id,lendingVault,lender,holder,collateral,maturity,label:String(input.label||`Repo ${this.state.markets.length+1}`).slice(0,60),lowerMarket:lower?.id||null};
+    const params={lender:this.state.accounts[lender],collateral,cash:this.state.contracts.cash,adapter:this.state.contracts.price_adapter,maturity:BigInt(maturity),rate_bps:1200,year_basis_days:yearBasisDays,borrow_ltv:9200,liquidation_ltv:9500,max_discount:200,notice:30n,ladder:60n,cure:60n,priority:30n,min_principal:1000000n};
+    const result=await this.invoke(this.state.contracts.market_factory,'create_market',{params},lender,'시장 + DebtVault 생성');
+    const [id,lendingVault]=result;const m={id,lendingVault,lender,holder,collateral,maturity,yearBasisDays,label:String(input.label||`Repo ${this.state.markets.length+1}`).slice(0,60),lowerMarket:lower?.id||null};
     this.state.markets.push(m);await this.save();
-    await this.invoke(this.state.contracts.cash,'set_authorized',{id:lendingVault,authorize:true},'issuer','LendingVault 현금 수령 승인');
+    await this.invoke(this.state.contracts.cash,'set_authorized',{id:lendingVault,authorize:true},'issuer','DebtVault 현금 수령 승인');
     m.collateralVault=await this.ensureVault(holder,collateral);await this.save();return m;
   }
   async snapshot(id) {
     const m=this.state.markets.find(m=>m.id===id);if(!m)return null;
     const c=this.state.contracts;const holder=this.state.accounts[m.holder],lender=this.state.accounts[m.lender];
-    // SAC.balance는 id, LendingVault.balance는 account라는 ABI 인자를 사용한다.
+    // SAC.balance는 id, DebtVault.balance는 account라는 ABI 인자를 사용한다.
     const jobs={cash:()=>this.read(m.lendingVault,'available_cash'),debt:()=>this.read(m.lendingVault,'outstanding'),totalAssets:()=>this.read(m.lendingVault,'total_assets'),lenderShares:()=>this.read(m.lendingVault,'balance',{account:lender}),collateral:()=>this.read(m.collateralVault,'total_assets'),recorded:()=>this.read(m.collateralVault,'recorded_total'),free:()=>this.read(m.collateralVault,'unencumbered'),allocations:()=>this.read(m.collateralVault,'allocations'),position:()=>this.read(m.id,'position',{holder}),due:()=>this.read(m.id,'amount_due',{holder}),holderCash:()=>this.read(c.cash,'balance',{id:holder}),holderCollateral:()=>this.read(m.collateral,'balance',m.lowerMarket?{account:holder}:{id:holder}),lenderCash:()=>this.read(c.cash,'balance',{id:lender}),paused:()=>this.read(c.participant_registry,'openings_paused')};
     if(m.collateral===c.collateral)jobs.authorized=()=>this.read(c.collateral,'authorized',{id:m.collateralVault});
     const values={},errors={};const entries=Object.entries(jobs);

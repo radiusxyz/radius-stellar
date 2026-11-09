@@ -38,18 +38,18 @@ impl Market {
         let r: Address = e.storage().instance().get(&0u32).unwrap();
         r.require_auth();
         holder.require_auth();
-        LendingVaultClient::new(&e, &vault).pay_out(&holder, &principal, &due);
+        DebtVaultClient::new(&e, &vault).pay_out(&holder, &principal, &due);
     }
     pub fn repay(e: Env, vault: Address, holder: Address, payer: Address) {
         payer.require_auth();
-        let c = LendingVaultClient::new(&e, &vault);
+        let c = DebtVaultClient::new(&e, &vault);
         c.settle(&holder, &payer, &c.position_due(&holder), &0);
     }
     pub fn accrued(e: Env, vault: Address, holder: Address, payer: Address, amount: i128) {
         payer.require_auth();
         let l: Address = e.storage().instance().get(&1u32).unwrap();
         l.require_auth();
-        LendingVaultClient::new(&e, &vault).settle(&holder, &payer, &amount, &0);
+        DebtVaultClient::new(&e, &vault).settle(&holder, &payer, &amount, &0);
     }
     pub fn indirect(e: Env, proxy: Address, vault: Address, holder: Address) {
         ProxyClient::new(&e, &proxy).forward(&vault, &holder);
@@ -76,7 +76,7 @@ struct Proxy;
 #[contractimpl]
 impl Proxy {
     pub fn forward(e: Env, vault: Address, holder: Address) {
-        LendingVaultClient::new(&e, &vault).pay_out(&holder, &100, &110);
+        DebtVaultClient::new(&e, &vault).pay_out(&holder, &100, &110);
     }
 }
 struct F {
@@ -106,7 +106,7 @@ impl F {
         let r = e.register(Router, ());
         let m = e.register(Market, (r.clone(), l.clone()));
         let g = e.register(RegistryMock, ());
-        let v = e.register(LendingVault, (l.clone(), a.clone(), m.clone(), g.clone()));
+        let v = e.register(DebtVault, (l.clone(), a.clone(), m.clone(), g.clone()));
         let t = token::StellarAssetClient::new(&e, &a);
         for who in [&l, &b, &v] {
             t.set_authorized(who, &true);
@@ -125,8 +125,8 @@ impl F {
             g,
         }
     }
-    fn c(&self) -> LendingVaultClient<'_> {
-        LendingVaultClient::new(&self.e, &self.v)
+    fn c(&self) -> DebtVaultClient<'_> {
+        DebtVaultClient::new(&self.e, &self.v)
     }
     fn fund(&self) {
         assert_eq!(self.c().deposit(&1000, &self.l, &self.l, &self.l), 1000);
@@ -425,7 +425,7 @@ fn previews_round_correctly_and_positions_are_separate() {
     assert_eq!(f.c().position_due(&other), 11);
 }
 
-// 검증: 실제 LendingVault 지분이 CollateralVault에 예치·인출되는지 확인한다.
+// 검증: 실제 DebtVault 지분이 CollateralVault에 예치·인출되는지 확인한다.
 #[test]
 fn actual_shares_enter_and_leave_collateral_vault() {
     let f = F::new();
@@ -479,7 +479,7 @@ fn compiled_wasm_supports_standard_vault_and_token_paths() {
     );
     token::StellarAssetClient::new(&f.e, &f.a).set_authorized(&v, &true);
     f.e.mock_all_auths();
-    let c = LendingVaultClient::new(&f.e, &v);
+    let c = DebtVaultClient::new(&f.e, &v);
     c.deposit(&1000, &f.l, &f.l, &f.l);
     RouterClient::new(&f.e, &f.r).open(&f.m, &v, &f.b, &500, &550);
     assert_eq!(c.total_assets(), 1050);

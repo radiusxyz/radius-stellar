@@ -192,6 +192,7 @@ impl F {
             adapter: adapter.clone(),
             maturity: 1000 + 30 * DAY,
             rate_bps: 1200,
+            year_basis_days: 360,
             borrow_ltv: 9200,
             liquidation_ltv: 9500,
             max_discount: 200,
@@ -484,7 +485,7 @@ fn price_and_act360_reference_cases() {
             let n = principal * rate as i128 * days as i128;
             let expected = principal + (n + 3_600_000 - 1) / 3_600_000;
             assert_eq!(
-                radius_repo_types::accrued(&f.e, principal, rate, days * DAY),
+                radius_repo_types::accrued(&f.e, principal, rate, days * DAY, 360),
                 expected
             );
         }
@@ -731,9 +732,9 @@ fn arithmetic_property_sequences_preserve_rounding_and_monotonicity() {
             let principal = (rng % 1_000_000 + 1) as i128;
             let rate = (rng % 10001) as u32;
             let seconds = (rng % (365 * DAY)) + 1;
-            let due = radius_repo_types::accrued(&f.e, principal, rate, seconds);
+            let due = radius_repo_types::accrued(&f.e, principal, rate, seconds, 360);
             assert!(due >= principal);
-            let later = radius_repo_types::accrued(&f.e, principal, rate, seconds + 1);
+            let later = radius_repo_types::accrued(&f.e, principal, rate, seconds + 1, 360);
             assert!(later >= due);
             let fraction = radius_repo_types::mul_div(&f.e, principal, step, 12, false);
             assert!(fraction >= 0 && fraction <= principal);
@@ -1056,3 +1057,262 @@ fn duplicate_fixed_asset_is_rejected_at_deployment() {
 
 #[path = "provider_tests.rs"]
 mod provider_tests;
+
+// 연간 일수 기준이 개시·발생 이자·조기 부도 정산 모두에 적용되는지 검증한다.
+#[test]
+fn agreed_year_basis_applies_to_open_repayment_and_early_default() {
+    for basis in [360u32, 365, 366] {
+        for early_default in [false, true] {
+            let f = F::new();
+            let mut params = f.market().config().params;
+            params.year_basis_days = basis;
+            params.rate_bps = 1000;
+            params.cure = 10 * DAY;
+            params.maturity = 1000 + 30 * DAY;
+            // 360은 원래 시장과 금리가 달라 별도 주소를 갖는다.
+            let (market, vault) = f.create(&params);
+            let m = radius_repo_market::RepoMarketClient::new(&f.e, &market);
+            LendingClient::new(&f.e, &vault).deposit(&200000, &f.b, &f.b, &f.b);
+            RepoRouterClient::new(&f.e, &f.router).open(
+                &f.a,
+                &market,
+                &100000,
+                &100000,
+                &90000,
+                &params.maturity,
+            );
+            let expected = 90000 + (270000 + basis as i128 - 1) / basis as i128;
+            assert_eq!(m.amount_due(&f.a), expected);
+            assert_eq!(m.config().params.year_basis_days, basis);
+            if early_default {
+                token::StellarAssetClient::new(&f.e, &f.coll).clawback(&f.cv, &10000);
+                m.check_margin(&f.a);
+                f.e.ledger().set_timestamp(1000 + 10 * DAY);
+                MaturityControllerClient::new(&f.e, &f.controller)
+                    .declare_default(&market, &f.a, &f.b, &f.b);
+                let expected_due = 90000 + (90000 + basis as i128 - 1) / basis as i128;
+                assert_eq!(m.amount_due(&f.a), expected_due);
+                assert_eq!(
+                    radius_lending_vault::DebtVaultClient::new(&f.e, &vault).outstanding(),
+                    expected_due
+                );
+            } else {
+                f.e.ledger().set_timestamp(1000 + 10 * DAY);
+                let accrued_due = 90000 + (90000 + basis as i128 - 1) / basis as i128;
+                assert_eq!(m.accrued(&f.a), accrued_due);
+                let before = token::Client::new(&f.e, &f.cash).balance(&f.a);
+                m.repay_accrued(&f.a, &f.a);
+                assert_eq!(
+                    before - token::Client::new(&f.e, &f.cash).balance(&f.a),
+                    accrued_due
+                );
+                assert_eq!(m.amount_due(&f.a), 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn year_basis_rejects_zero_and_supports_custom_denominators() {
+    let f = F::new();
+    let mut params = f.market().config().params;
+    params.year_basis_days = 0;
+    assert!(MarketFactoryClient::new(&f.e, &f.factory)
+        .try_create_market(&params)
+        .is_err());
+    for basis in [360u32, 365, 366, 400, u32::MAX] {
+        for seconds in [0, 1, DAY, 30 * DAY, 366 * DAY] {
+            let principal = 123456789i128;
+            let numerator = principal * 1200 * seconds as i128;
+            let denominator = 10000 * basis as i128 * DAY as i128;
+            let expected = principal + (numerator + denominator - 1) / denominator;
+            assert_eq!(
+                radius_repo_types::accrued(&f.e, principal, 1200, seconds, basis),
+                expected
+            );
+        }
+    }
+}
+
+// Batch tests use the actual router WASM and factory-deployed contracts.
+#[test]
+fn batch_open_repay_withdraw_wasm() {
+    use radius_repo_router::BatchAction::*;
+    let f = F::wasm();
+    let r = RepoRouterClient::new(&f.e, &f.router);
+    r.batch(
+        &f.a,
+        &soroban_sdk::vec![
+            &f.e,
+            Deposit(f.m.clone(), 10000),
+            Lock(f.m.clone(), 10000),
+            Open(f.m.clone(), 9000, 1000 + 30 * DAY)
+        ],
+    );
+    assert_eq!(f.market().amount_due(&f.a), 9090);
+    r.batch(
+        &f.a,
+        &soroban_sdk::vec![&f.e, Repay(f.m.clone()), Withdraw(f.m.clone(), 10000)],
+    );
+    assert_eq!(f.market().amount_due(&f.a), 0);
+    assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.a), 1_000_000);
+}
+
+#[test]
+fn batch_final_failure_and_orphan_lock_roll_back() {
+    use radius_repo_router::BatchAction::*;
+    let f = F::wasm();
+    let r = RepoRouterClient::new(&f.e, &f.router);
+    for actions in [
+        soroban_sdk::vec![
+            &f.e,
+            Deposit(f.m.clone(), 10000),
+            Lock(f.m.clone(), 10000),
+            Open(f.m.clone(), 9900, 1000 + 30 * DAY)
+        ],
+        soroban_sdk::vec![&f.e, Deposit(f.m.clone(), 10000), Lock(f.m.clone(), 10000)],
+    ] {
+        assert!(r.try_batch(&f.a, &actions).is_err());
+        assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
+        assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.a), 1_000_000);
+        assert!(f.market().position(&f.a).is_none());
+    }
+}
+
+#[test]
+fn batch_late_withdraw_failure_rolls_back_repayment() {
+    use radius_repo_router::BatchAction::*;
+    let f = F::wasm();
+    f.open();
+    let cash_before = token::Client::new(&f.e, &f.cash).balance(&f.a);
+    assert!(RepoRouterClient::new(&f.e, &f.router)
+        .try_batch(
+            &f.a,
+            &soroban_sdk::vec![&f.e, Repay(f.m.clone()), Withdraw(f.m.clone(), 10001)]
+        )
+        .is_err());
+    assert_eq!(f.market().amount_due(&f.a), 9090);
+    assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 10000);
+    assert_eq!(token::Client::new(&f.e, &f.cash).balance(&f.a), cash_before);
+}
+
+#[test]
+fn batch_requires_exact_holder_authorization_and_bounds() {
+    use radius_repo_router::BatchAction::*;
+    let f = F::wasm();
+    let r = RepoRouterClient::new(&f.e, &f.router);
+    let actions = soroban_sdk::vec![&f.e, Deposit(f.m.clone(), 1)];
+    f.e.mock_auths(&[]);
+    assert!(r.try_batch(&f.a, &actions).is_err());
+    // A signature for another amount does not authorize this batch.
+    r.mock_auths(&[MockAuth {
+        address: &f.a,
+        invoke: &MockAuthInvoke {
+            contract: &f.router,
+            fn_name: "batch",
+            args: (
+                f.a.clone(),
+                soroban_sdk::vec![&f.e, Deposit(f.m.clone(), 2)],
+            )
+                .into_val(&f.e),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(r.try_batch(&f.a, &actions).is_err());
+    f.e.mock_all_auths();
+    assert!(r.try_batch(&f.a, &Vec::new(&f.e)).is_err());
+    let mut too_many = Vec::new(&f.e);
+    for _ in 0..17 {
+        too_many.push_back(Deposit(f.m.clone(), 1));
+    }
+    assert!(r.try_batch(&f.a, &too_many).is_err());
+    assert!(r
+        .try_batch(
+            &f.a,
+            &soroban_sdk::vec![&f.e, Repay(Address::generate(&f.e))]
+        )
+        .is_err());
+}
+
+#[test]
+fn batch_partial_cure_and_exit_remain_available_when_paused() {
+    use radius_repo_router::BatchAction::*;
+    let f = F::wasm();
+    f.open();
+    token::StellarAssetClient::new(&f.e, &f.coll).clawback(&f.cv, &1000);
+    ParticipantRegistryClient::new(&f.e, &f.registry).pause_openings(&true);
+    let r = RepoRouterClient::new(&f.e, &f.router);
+    r.batch(
+        &f.a,
+        &soroban_sdk::vec![&f.e, Deposit(f.m.clone(), 100), Lock(f.m.clone(), 100)],
+    );
+    assert_eq!(
+        f.market().position(&f.a).unwrap().cure_until,
+        Some(1000 + DAY)
+    );
+    r.batch(
+        &f.a,
+        &soroban_sdk::vec![&f.e, Repay(f.m.clone()), Withdraw(f.m.clone(), 9100)],
+    );
+    assert_eq!(f.market().amount_due(&f.a), 0);
+}
+
+#[test]
+fn batch_exact_auth_tree_succeeds() {
+    use radius_repo_router::BatchAction::*;
+    let f = F::wasm();
+    let actions = soroban_sdk::vec![&f.e, Deposit(f.m.clone(), 10)];
+    let r = RepoRouterClient::new(&f.e, &f.router);
+    r.mock_auths(&[MockAuth {
+        address: &f.a,
+        invoke: &MockAuthInvoke {
+            contract: &f.router,
+            fn_name: "batch",
+            args: (f.a.clone(), actions.clone()).into_val(&f.e),
+            sub_invokes: &[MockAuthInvoke {
+                contract: &f.cv,
+                fn_name: "deposit",
+                args: (10_i128,).into_val(&f.e),
+                sub_invokes: &[MockAuthInvoke {
+                    contract: &f.coll,
+                    fn_name: "transfer",
+                    args: (f.a.clone(), f.cv.clone(), 10_i128).into_val(&f.e),
+                    sub_invokes: &[],
+                }],
+            }],
+        },
+    }])
+    .batch(&f.a, &actions);
+    assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.cv), 10);
+}
+
+#[test]
+fn batch_tracks_other_markets_sharing_the_vault() {
+    use radius_repo_router::BatchAction::*;
+    let f = F::wasm();
+    f.open();
+    let mut params = f.market().config().params;
+    params.rate_bps += 1;
+    let (other, lv) = MarketFactoryClient::new(&f.e, &f.factory).create_market(&params);
+    token::StellarAssetClient::new(&f.e, &f.cash).set_authorized(&lv, &true);
+    LendingClient::new(&f.e, &lv).deposit(&100_000, &f.b, &f.b, &f.b);
+    let r = RepoRouterClient::new(&f.e, &f.router);
+    r.batch(
+        &f.a,
+        &soroban_sdk::vec![
+            &f.e,
+            Deposit(other.clone(), 10000),
+            Lock(other.clone(), 10000),
+            Open(other.clone(), 9000, params.maturity)
+        ],
+    );
+    token::StellarAssetClient::new(&f.e, &f.coll).clawback(&f.cv, &2000);
+    // Only M1 appears in the input, but synchronization also reduces M2.
+    r.batch(&f.a, &soroban_sdk::vec![&f.e, Deposit(f.m.clone(), 1)]);
+    assert!(f.market().position(&f.a).unwrap().cure_until.is_some());
+    assert!(radius_repo_market::RepoMarketClient::new(&f.e, &other)
+        .position(&f.a)
+        .unwrap()
+        .cure_until
+        .is_some());
+}

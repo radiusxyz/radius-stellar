@@ -17,7 +17,7 @@ Mainnet 배포, 실제 자산 발행자 승인, 외부 감사 및 운영 키퍼�
 | `collateral_vault_factory/` | 보유자·자산별 Vault 배포·주소 예측·출처 조회 |
 | `collateral_vault/` | 자유 담보·시장별 배정·동기화·압류 |
 | `repo_router/` | 원자적 개시·보충·최종 검사 |
-| `market_factory/` | 시장과 LendingVault 배포·깊이·만기·자산 출처 |
+| `market_factory/` | 시장과 DebtVault 배포·깊이·만기·자산 출처 |
 | `repo_market/` | P1/P2·상환·보충 기간·부도 상태·청산 |
 | `lending_vault/` | 시장별 현금·SEP-56 Vault·SEP-41 청구권 지분 |
 | `maturity_controller/` | 통지 기간·청구권자·대리인 확인 및 부도 선언 |

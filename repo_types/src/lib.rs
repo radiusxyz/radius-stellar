@@ -5,7 +5,7 @@
 // 금액은 토큰 최소 단위, 비율은 10,000분율(bps), 시각·기간은 초를 사용한다.
 
 use soroban_sdk::{
-    contractclient, contracterror, contracttype, panic_with_error, Address, BytesN, Env, U256,
+    contractclient, contracterror, contracttype, panic_with_error, Address, BytesN, Env, Vec, U256,
 };
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -27,7 +27,7 @@ pub struct AssetConfig {
 pub struct MarketParams {
     // 시장 생성·자금 공급을 승인하는 고정 대여자
     pub lender: Address,
-    // 담보 토큰 주소: 기초 SAC 또는 등록된 LendingVault 지분
+    // 담보 토큰 주소: 기초 SAC 또는 등록된 DebtVault 지분
     pub collateral: Address,
     // 대출·상환에 사용하는 현금 SAC 주소
     pub cash: Address,
@@ -37,6 +37,8 @@ pub struct MarketParams {
     pub maturity: u64,
     // 연 단리 금리: 10,000bps = 100%
     pub rate_bps: u32,
+    // 합의된 연간 일수 분모: 360, 365 등 양의 정수. 시장 생성 후 고정.
+    pub year_basis_days: u32,
     // 개시·보충 검사에 사용하는 차입 LTV: 10,000분율
     pub borrow_ltv: u32,
     // 시장 조건으로 저장·범위 검사하는 청산 LTV. 현재 시간별 청산 기준은 borrow_ltv에서 계산한다.
@@ -85,7 +87,7 @@ pub struct Position {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MarketRecord {
     pub lending_vault: Address,
-    // 담보 토큰 주소: 기초 SAC 또는 등록된 LendingVault 지분
+    // 담보 토큰 주소: 기초 SAC 또는 등록된 DebtVault 지분
     pub collateral: Address,
     // 대출·상환에 사용하는 현금 SAC 주소
     pub cash: Address,
@@ -153,15 +155,22 @@ pub fn mul_div(e: &Env, x: i128, n: i128, d: i128, up: bool) -> i128 {
         v
     }
 }
-// ACT/360 단리로 원금 + 경과 이자를 계산한다. 수취할 이자는 최소 단위로 올림한다.
-pub fn accrued(e: &Env, principal: i128, rate: u32, seconds: u64) -> i128 {
+// 합의된 연간 일수 기준 단리로 원금 + 경과 이자를 계산한다. 수취할 이자는 최소 단위로 올림한다.
+pub fn accrued(e: &Env, principal: i128, rate: u32, seconds: u64, year_basis_days: u32) -> i128 {
+    require(e, year_basis_days > 0, Error::InvalidConfig);
     let n = (rate as i128)
         .checked_mul(seconds as i128)
         .unwrap_or_else(|| panic_with_error!(e, Error::Overflow));
     add(
         e,
         principal,
-        mul_div(e, principal, n, 10000 * 360 * 86400, true),
+        mul_div(
+            e,
+            principal,
+            n,
+            10000 * year_basis_days as i128 * 86400,
+            true,
+        ),
     )
 }
 // 스토리지의 TTL(원장 보존 기간)을 연장해 사용 중인 상태의 만료를 늦춘다.
@@ -203,6 +212,7 @@ pub trait Collateral {
     fn owner(e: Env) -> Address;
     // 이 담보 볼트가 보관하는 토큰 컨트랙트 주소를 반환한다.
     fn asset(e: Env) -> Address;
+    fn allocations(e: Env) -> Vec<VaultAllocation>;
     fn deposit(e: Env, amount: i128);
     fn withdraw(e: Env, amount: i128);
     fn lock(e: Env, market: Address, amount: i128);
@@ -214,7 +224,7 @@ pub trait Collateral {
 #[contractclient(name = "LendingClient")]
 pub trait Lending {
     fn balance(e: Env, account: Address) -> i128;
-    // LendingVault가 현금으로 사용하는 기초 SAC 주소를 조회한다.
+    // DebtVault가 현금으로 사용하는 기초 SAC 주소를 조회한다.
     fn query_asset(e: Env) -> Address;
     // 지분 수량을 현금과 잔여 청구권 장부값 기준의 자산 수량으로 내림 환산한다.
     fn convert_to_assets(e: Env, shares: i128) -> i128;
@@ -234,6 +244,7 @@ pub trait Market {
     fn config(e: Env) -> MarketConfig;
     // 보유자의 원금·잔여 채무·개시·보충·부도 상태를 조회한다.
     fn position(e: Env, holder: Address) -> Option<Position>;
+    fn repay(e: Env, holder: Address, payer: Address);
     fn open_position(e: Env, holder: Address, collateral: i128, principal: i128);
     // 담보를 현금 가치로 환산하여 잔여 채무가 차입 LTV 이내인지 검사한다.
     fn check_position(e: Env, holder: Address) -> bool;
@@ -254,4 +265,11 @@ pub trait Adapter {
 pub trait Hash {
     // 새 볼트 배포에 사용할 WASM 코드 해시를 반환한다.
     fn wasm_hash(e: Env) -> BytesN<32>;
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VaultAllocation {
+    pub market: Address,
+    pub amount: i128,
 }

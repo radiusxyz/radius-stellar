@@ -4,7 +4,7 @@
 
 별도 검증 시장에서 현금 100 RCASH 예치 → 담보 100 RCOLL 예치 → 원금 90 Repo 개시 → 담보 볼트 동결 → 전액 상환 → 동결 중 인출 차단 → 승인 복구 → 담보 100 인출을 확인했습니다.
 
-- 최종 LendingVault 현금: 100.0011441 RCASH
+- 최종 DebtVault 현금: 100.0011441 RCASH
 - 최종 CollateralVault 담보: 0 RCOLL
 - 잔여 상환액: 0
 - 동결 중 인출은 SAC의 `balance is deauthorized` 오류로 시뮬레이션에서 거부되어 원장에 제출하지 않았습니다.
@@ -46,12 +46,12 @@ npm run console
 
 브라우저에서 `http://127.0.0.1:4321`을 엽니다. 서버는 이 컴퓨터의 localhost에서만 접근합니다.
 
-- LendingVault: 실제 현금, 미상환 청구권, 총자산 장부값, 대여자 지분.
+- DebtVault: 실제 현금, 미상환 청구권, 총자산 장부값, 대여자 지분.
 - CollateralVault: 실제 담보 잔고, 장부 총액, 자유 담보, 시장별 배정분, SAC 승인 상태.
 - 참여자: 차입자 현금·담보/지분, 대여자 현금, 상환액.
 - 거래: 시뮬레이션·제출·확정 상태, 해시, 원장 번호, 실행 전후 잔액과 차이.
 
-별도 DepositVault 컨트랙트는 없습니다. 현금 예치는 LendingVault, 담보 예치는 CollateralVault에 실행합니다.
+별도 DepositVault 컨트랙트는 없습니다. 현금 예치는 DebtVault, 담보 예치는 CollateralVault에 실행합니다.
 모든 버튼은 검증 서버의 역할별 Testnet 키로 서명합니다. 일반 사용자용 지갑 서비스는 아닙니다.
 
 ### CLI 공통 규칙
@@ -206,3 +206,11 @@ node scripts/console/smoke.mjs
 ```
 
 ---
+
+### 시장별 연간 일수 기준
+
+새 ABI의 MarketParams.year_basis_days로 360·365 등 합의된 양의 정수 기준을 지정합니다. 콘솔은 입력 생략 시 360을 사용합니다. 예: `node scripts/console/cli.mjs market '{"label":"ACT/365","duration":"600","yearBasisDays":365}'`. 웹 시장 생성 창에서도 변경할 수 있습니다.
+
+이자는 `원금 × rate_bps × 경과 초 / (10000 × year_basis_days × 86400)`로 계산하고 최소 단위로 올림합니다. 실제 초를 사용하는 ACT/N이며 30/360이나 달력별 ACT/ACT를 구현한 것은 아닙니다. 개시 시 만기 상환액, 발생 이자 조기 상환, 만기 전 부도 정산 모두 같은 기준을 사용합니다. 생성 후 변경할 수 없습니다.
+
+MarketParams 및 MarketConfig ABI가 변경되므로 기존 배포를 그대로 사용할 수 없습니다. 새 WASM으로 연결 컨트랙트를 재배포한 별도 실행 환경이 필요합니다. 기존 out/console/state.json과 키·거래 기록은 보존하세요. 기존 Testnet 결과는 변경 전 버전의 검증 이력입니다.

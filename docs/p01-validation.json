@@ -16,7 +16,7 @@
     "RepoRouter",
     "MarketFactory",
     "RepoMarket",
-    "LendingVault"
+    "DebtVault"
   ],
   "wasm_sha256": {
     "radius_collateral_vault.wasm": "c65cc0d6cb48c7035a686a6b19cf3b2c4ab5ff18a019793d7dc4a0b9063766b7",

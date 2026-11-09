@@ -100,12 +100,15 @@
         {
           "role": "collateral",
           "asset": "WTGXX",
-          "stellar_asset": null,
+          "stellar_asset": "CBDVLAUT54ZOBWTTPTIIJUYUSVCBYCTTPUAYUV77TI3DPNQA64LSKSQT",
           "provider": null,
           "dataset": null,
           "feed_key": null,
           "support_confirmed": false,
-          "identity_status": "testnet_mock_required_do_not_reuse_mainnet_asset"
+          "identity_status": "official_registry_and_horizon_matched",
+          "stellar_code": "WTGXX",
+          "issuer": "GDWX57UMNG57P3NUBZBJQ5YCU32FJ63XTK3PGLNH5U4PKXRMJRVCBBNB",
+          "identity_source": "https://docs.wisdomtreeconnect.com/smart-contracts/addresses?chain=stellar&env=sandbox"
         },
         {
           "role": "cash",
@@ -124,7 +127,8 @@
     "Provider listing does not prove WTGXX or USDM1 feed coverage.",
     "No BTC/ETH/USDC price is substituted for WTGXX or USDM1.",
     "Pyth requires signed updates obtained offchain through a subscription.",
-    "Chainlink Data Streams is a separate allowlisted pull product; Data Feeds integration is used here."
+    "Chainlink Data Streams is a separate allowlisted pull product; Data Feeds integration is used here.",
+    "WisdomTree sandbox WTGXX identity confirmed on 2026-11-09; this does not confirm an oracle feed or issuer authorization for Radius wallets/vaults."
   ],
   "preferred_oracle": {
     "provider": "redstone",

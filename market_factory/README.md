@@ -1,6 +1,6 @@
 # MarketFactory
 
-불변 조건의 Market과 LendingVault를 함께 배포합니다. 출처·재담보 깊이·하위 만기를 기록하고 검사합니다.
+불변 조건의 Market과 DebtVault를 함께 배포합니다. 출처·재담보 깊이·하위 만기를 기록하고 검사합니다.
 
 [구현 구조 HTML](../docs/protocol-implementation.ko.html) · [전체 검증](../docs/protocol-validation.json)
 

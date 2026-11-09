@@ -1,0 +1,137 @@
+{
+  "kind": "read_only_sep40_feed_health",
+  "checked_at": "2026-11-09T06:18:15.513Z",
+  "network": "mainnet",
+  "rpc_url": "https://mainnet.sorobanrpc.com",
+  "provider": "redstone",
+  "feed": "CBMGLKUQZVSAIL5CPDDAWSUY7MAKXISHMOZEVLMBUWBMFGHRJSR4WYRF",
+  "transactions_submitted": 0,
+  "max_age_seconds": 86400,
+  "results": [
+    {
+      "role": "collateral",
+      "asset": "WTGXX",
+      "stellar_asset": "CCDI4CNUSRI2UYQ2F44VVUB47WNYQL552SQLL5KT6JQHDTTOS4PAWQ5G",
+      "identity_source": "https://stellar.wisdomtree.com/.well-known/stellar.toml",
+      "listed": false,
+      "price_check": {
+        "status": "missing_price"
+      },
+      "status": "not_listed"
+    },
+    {
+      "role": "cash",
+      "asset": "USDM1",
+      "stellar_asset": "CAC743NYRBMS76L2DCPAXZTOEF6EJPKPVEC5OX2SXY7HOWNXISSLUE2C",
+      "identity_source": "https://usdm1.com/.well-known/stellar.toml",
+      "listed": false,
+      "price_check": {
+        "status": "missing_price"
+      },
+      "status": "not_listed"
+    }
+  ],
+  "network_verified": true,
+  "base": [
+    "Other",
+    "USD"
+  ],
+  "decimals": 8,
+  "listed_assets": [
+    [
+      "Stellar",
+      "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA"
+    ],
+    [
+      "Stellar",
+      "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75"
+    ],
+    [
+      "Stellar",
+      "CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV"
+    ],
+    [
+      "Stellar",
+      "CAL6ER2TI6CTRAY6BFXWNWA7WTYXUXTQCHUBCIBU5O6KM3HJFG6Z6VXV"
+    ],
+    [
+      "Stellar",
+      "CBLV4ATSIWU67CFSQU2NVRKINQIKUZ2ODSZBUJTJ43VJVRSBTZYOPNUR"
+    ],
+    [
+      "Stellar",
+      "CCCRWH6Q3FNP3I2I57BDLM5AFAT7O6OF6GKQOC6SSJNDAVRZ57SPHGU2"
+    ],
+    [
+      "Stellar",
+      "CD6M4R2322BYCY2LNWM74PEBQAQ63SA3DUJLI3L4225U4ZVCLMSCBCIS"
+    ],
+    [
+      "Stellar",
+      "CBAECV6UVDS6ZKPMC63MUYY4V7Q3KTHR7NLUFGVVGK7K3AQT475QTETP"
+    ],
+    [
+      "Stellar",
+      "CAPW7JXJ6H6SGJ5MVM25356FAYOVT3ICZUIZRT4KGZHLUNMTWNMUI3RM"
+    ],
+    [
+      "Stellar",
+      "CCHXOH2JGL6KBO5VOHR6WD4ZQXI6CFMJ5F65XVSZ6P47Y7KVZSQIPN6J"
+    ],
+    [
+      "Stellar",
+      "CCQNEBGX5RJQGNLQ25C67DZLOSNM4NFQBANUS3ASALF2X552BSIQ6XCE"
+    ],
+    [
+      "Stellar",
+      "CB3YA656OYIHU57657I5KGSBRHE5I3OZU4VFC22PYAOANFZHEWNYGAGP"
+    ],
+    [
+      "Stellar",
+      "CBIJBDNZNF4X35BJ4FFZWCDBSCKOP5NB4PLG4SNENRMLAPYG4P5FM6VN"
+    ],
+    [
+      "Stellar",
+      "CAUP7NFABXE5TJRL3FKTPMWRLC7IAXYDCTHQRFSCLR5TMGKHOOQO772J"
+    ],
+    [
+      "Stellar",
+      "CC2RBGYNCFBCVENIDL5BFBWPH4OUZM2UA3OD2K2N54GLMWCC4KWPVAGO"
+    ],
+    [
+      "Stellar",
+      "CBSJZEIO5C7KC2SF3MKSNXXJSW5G3VTNBX4ATMKUI3B2MR4JKM4R26YF"
+    ],
+    [
+      "Stellar",
+      "CC64WBDGS6QQP22QTTIACYIXT3WF7BBQEYOQPLTP7GTKYY7PZ74QYGSL"
+    ],
+    [
+      "Stellar",
+      "CBI7UCH5KGSVQRO5H4SUCZUTZABCITZLRHQQZTWL2TK4RZ72TAR6IHRV"
+    ],
+    [
+      "Stellar",
+      "CCNOV6XVI2O5BSTA3232GIRUQULDEBV7IWGKM6QKI6II5OIIQTU24JJN"
+    ],
+    [
+      "Stellar",
+      "CACSKWC753QVGC4J6YPDBIR2BEHFVWIAE7CBSS3HOVYMN623OAIQYE2M"
+    ],
+    [
+      "Stellar",
+      "CCL3WITWFFXIHV2I52ECV5DPIEOFSTU3PBPR53ILPLF2IP5KHECXRUTY"
+    ],
+    [
+      "Other",
+      "earnUSDC_PPS"
+    ]
+  ],
+  "all_prices_fresh": false,
+  "deployment_ready": false,
+  "remaining_requirements": [
+    "Reviewed base/decimals and max_age policy",
+    "Factory address and immutable adapter preparation",
+    "Issuer authorization and end-to-end verification"
+  ]
+}

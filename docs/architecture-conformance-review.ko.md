@@ -26,7 +26,7 @@ Repo의 핵심 구조는 설계에 부합한다. 개시 원자성, 시장별 담
 1. **단방향 문구는 콜백 금지 원칙이다.** 실제 개시는 Router → CV.deposit/lock, Router → Market.open_position → LV.pay_out, Router → Market.check_position 순서다. Registry·Factory·PriceAdapter 조회도 존재한다. 모든 호출이 예외 없이 `Router → Market → Vault → Token` 네 단계만 거치는 것은 아니다.
 2. **발행자 승인은 별도 거래다.** CV Factory는 예측 주소를 제공하고 볼트를 배포한다. `set_authorized`를 자동 실행하지 않는다. Testnet 실행기가 mock 발행자 키로 사전 승인을 처리한다.
 3. **MaturityController가 모든 청산 계산을 담당하지는 않는다.** Controller는 부도 선언 조건과 권한을 검사한다. `liquidation_threshold`와 `liquidate`는 RepoMarket에 있다.
-4. **LendingVault는 OpenZeppelin 원본 그대로가 아니다.** 표준 구현을 재사용하면서 고정 대여자, 채권 회계, 수령 정책과 시장 전용 지급·정산을 추가한 Radius 계약이다. 지분 수령 정책은 MarketFactory가 Registry 자격과 정식 담보 볼트 출처를 함께 검사한다.
+4. **DebtVault는 OpenZeppelin 원본 그대로가 아니다.** 표준 구현을 재사용하면서 고정 대여자, 채권 회계, 수령 정책과 시장 전용 지급·정산을 추가한 Radius 계약이다. 지분 수령 정책은 MarketFactory가 Registry 자격과 정식 담보 볼트 출처를 함께 검사한다.
 5. **FixedPriceAdapter는 현재 PriceAdapter로 확장됐다.** Fixed와 Oracle 모드를 지원한다. 현재 콘솔 배포는 Fixed 1:1이다. 가격 조회 시 LV 지분은 바로 하위 볼트의 자산·공급량으로 환산한다.
 6. **대리인 등록은 범용 개시 위임과 다르다.** Registry의 delegate는 부도 선언·청산 권한 검사에 사용된다. Router.open은 여전히 holder.require_auth를 요구한다. 스마트 계정 정책·Freighter 기반 사용자 서명은 현 콘솔의 기능이 아니다.
 
@@ -40,7 +40,7 @@ Repo의 핵심 구조는 설계에 부합한다. 개시 원자성, 시장별 담
 
 ## 재현 명령과 검증 범위
 
-이번 실행 결과: 통합 39개, CollateralVault 16개, CollateralVaultFactory 5개, LendingVault 13개로 총 **73개 통과, 실패 0개**. CollateralVault의 1,000개 무작위 시퀀스도 통과했다.
+이번 실행 결과: 통합 39개, CollateralVault 16개, CollateralVaultFactory 5개, DebtVault 13개로 총 **73개 통과, 실패 0개**. CollateralVault의 1,000개 무작위 시퀀스도 통과했다.
 
 ```bash
 cargo test --manifest-path integration_tests/Cargo.toml --locked --offline

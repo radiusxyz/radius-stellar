@@ -181,9 +181,9 @@ fn put_debt(e: &Env, holder: &Address, old: i128, new: i128, paid: i128) {
     .publish(e);
 }
 #[contract]
-pub struct LendingVault;
+pub struct DebtVault;
 #[contractimpl]
-impl LendingVault {
+impl DebtVault {
     // 대여자 승인으로 시장·수령 정책·현금 SAC를 고정하고 청구권 장부와 지분 메타데이터를 초기화한다.
     pub fn __constructor(
         e: Env,
@@ -308,7 +308,7 @@ impl stellar_tokens::fungible::ContractOverrides for RepoVault {}
 impl stellar_tokens::fungible::total_supply::TotalSupplyOverrides for RepoVault {}
 impl stellar_tokens::vault::VaultOverrides for RepoVault {}
 #[contractimpl]
-impl LendingVault {
+impl DebtVault {
     // 보유자의 지분을 OpenZeppelin 소각 경로로 처리한다. 현금을 인출하는 redeem과 다르다.
     pub fn burn(e: Env, from: Address, amount: i128) {
         TotalSupply::burn(&e, &from, amount);
@@ -319,7 +319,7 @@ impl LendingVault {
     }
 }
 #[contractimpl(contracttrait)]
-impl FungibleToken for LendingVault {
+impl FungibleToken for DebtVault {
     type ContractType = RepoVault;
     // 기초 자산과 오프셋에 따라 지분 표시 소수 자릿수를 조회한다.
     fn decimals(e: &Env) -> u32 {
@@ -337,12 +337,12 @@ impl FungibleToken for LendingVault {
     }
 }
 #[contractimpl(contracttrait)]
-impl FungibleTotalSupply for LendingVault {}
+impl FungibleTotalSupply for DebtVault {}
 // OpenZeppelin 기본 Vault는 현금만 평가하므로 여기서는 모든 가격 함수를 현금 + 채권 기준으로 재정의한다.
 // All pricing methods are overridden: OZ's default Vault prices cash only.
 #[contractimpl(contracttrait)]
-impl FungibleVault for LendingVault {
-    // LendingVault가 현금으로 사용하는 기초 SAC 주소를 조회한다.
+impl FungibleVault for DebtVault {
+    // DebtVault가 현금으로 사용하는 기초 SAC 주소를 조회한다.
     fn query_asset(e: &Env) -> Address {
         Vault::query_asset(e)
     }

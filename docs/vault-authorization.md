@@ -12,10 +12,10 @@
 | 시장 생성·현금 예치 | 시장의 대여자 |
 | 개시 | 차입자의 Router 호출 트리 서명 |
 | Router → Market.open_position | 고정 Router 직접 호출 권한 + 차입자 승인 |
-| Market → LendingVault.pay_out | 고정 Market 직접 호출 권한 |
+| Market → DebtVault.pay_out | 고정 Market 직접 호출 권한 |
 | 일반 상환 | 지급자 승인; Market이 약정액 검증 |
 | 발생이자 기준 조기 상환 | 지급자 + 시장 대여자 공동 승인; Market에서 검사 |
-| Market → LendingVault.settle | 고정 Market + 실제 현금 지급자 및 하위 token.transfer |
+| Market → DebtVault.settle | 고정 Market + 실제 현금 지급자 및 하위 token.transfer |
 | 담보 lock | 고정 Router + 담보 소유자 |
 | 담보 release/seize | 해당 등록 시장 |
 | 지분 withdraw/redeem | operator 승인; owner와 다르면 지분 allowance도 필요 |
@@ -28,11 +28,11 @@
 
 ```text
 차입자 승인: Router.open → Market.open_position
-Market 직접 권한: Market → LendingVault.pay_out
-Vault 직접 권한: LendingVault → SAC.transfer(Vault, 차입자, 원금)
+Market 직접 권한: Market → DebtVault.pay_out
+Vault 직접 권한: DebtVault → SAC.transfer(Vault, 차입자, 원금)
 ```
 
-## LendingVault
+## DebtVault
 
 - 고정 lender·market·registry·SAC. 시장 하나당 Vault 하나.
 - 대여자만 deposit/mint의 from이 될 수 있다. 별도 operator를 쓰더라도 대여자 승인과
@@ -52,7 +52,7 @@ Vault 직접 권한: LendingVault → SAC.transfer(Vault, 차입자, 원금)
 
 ## CollateralVault와 인터페이스 차이
 
-기존 담보 소유자별 구현·시장별 allocation을 유지한다. 실제 LendingVault 지분의
+기존 담보 소유자별 구현·시장별 allocation을 유지한다. 실제 DebtVault 지분의
 예치·인출을 통합 테스트한다. 원문의 seize(to, amount)는 이 저장소에서
 seize(market, recipient, amount)로 시장을 명시하고 그 주소의 require_auth를 확인한다.
 Factory의 compute_address는 원문의 vault_address와 같은 역할이다.

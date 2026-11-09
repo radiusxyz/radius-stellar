@@ -105,6 +105,7 @@ pub struct RepoMarket;
 impl RepoMarket {
     // 팩토리가 전달한 시장 조건과 연결 주소를 저장한다. 이후 변경 API는 없다.
     pub fn __constructor(e: Env, config: MarketConfig) {
+        require(&e, config.params.year_basis_days > 0, Error::InvalidConfig);
         e.storage().instance().set(&Key::Config, &config);
         bump(&e);
     }
@@ -135,6 +136,7 @@ impl RepoMarket {
             p.principal,
             c.params.rate_bps,
             e.ledger().timestamp().saturating_sub(p.opened),
+            c.params.year_basis_days,
         )
         .min(p.due)
     }
@@ -173,6 +175,7 @@ impl RepoMarket {
             principal,
             c.params.rate_bps,
             c.params.maturity - e.ledger().timestamp(),
+            c.params.year_basis_days,
         );
         let p = Position {
             principal,
@@ -290,6 +293,7 @@ impl RepoMarket {
                 p.principal,
                 c.params.rate_bps,
                 now.saturating_sub(p.opened),
+                c.params.year_basis_days,
             )
             .min(p.due);
             if due < p.due {

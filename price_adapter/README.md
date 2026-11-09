@@ -45,7 +45,7 @@ base/decimals와 달라지면 거절합니다. 토큰 소수점은 최대 18을 
 checked U256로 곱하고 마지막에 한 번 나눕니다. 중간 계산이 U256 범위를 넘으면
 최종 값이 작더라도 Arithmetic으로 거절합니다.
 
-등록된 LendingVault 지분은 `convert_to_assets()`로 바로 아래 Vault의 현금 수량을
+등록된 DebtVault 지분은 `convert_to_assets()`로 바로 아래 Vault의 현금 수량을
 구한 뒤 해당 현금 자산 가격을 적용합니다. 청산 역변환은 `convert_to_shares()`로 내림합니다.
 담보 체인을 재귀적으로 조회하거나 원본 담보 가격을 지분 가격으로 대신 쓰지 않습니다.
 

@@ -1,4 +1,4 @@
-# LendingVault
+# DebtVault
 
 시장별 고정 대여자·현금 SAC·RepoMarket을 갖는 Vault입니다.
 [아키텍처 2.1](../docs/repo-infra-on-stellar-technical-architecture.ko.html) 및

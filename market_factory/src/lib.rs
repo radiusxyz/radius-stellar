@@ -1,7 +1,7 @@
 #![no_std]
 
-// 불변 조건의 RepoMarket과 LendingVault를 한 쌍으로 배포하고 출처를 기록한다.
-// 기초 SAC와 LendingVault 지분을 구분하여 재담보 깊이·만기·수령 정책을 검사한다.
+// 불변 조건의 RepoMarket과 DebtVault를 한 쌍으로 배포하고 출처를 기록한다.
+// 기초 SAC와 DebtVault 지분을 구분하여 재담보 깊이·만기·수령 정책을 검사한다.
 
 use radius_repo_types::*;
 use soroban_sdk::{
@@ -171,6 +171,7 @@ impl MarketFactory {
                 && params.liquidation_ltv <= 10000
                 && params.max_discount < 10000
                 && params.rate_bps <= 10000
+                && params.year_basis_days > 0
                 && params.ladder > 0
                 && params.cure > 0
                 && params.min_principal > 0,
@@ -266,7 +267,7 @@ impl MarketFactory {
         .publish(&e);
         (market, lv)
     }
-    // LendingVault 지분을 발행한 원래 시장 주소를 조회한다.
+    // DebtVault 지분을 발행한 원래 시장 주소를 조회한다.
     pub fn share_market(e: Env, share: Address) -> Option<Address> {
         let k = ("share_market", share);
         if e.storage().persistent().has(&k) {

@@ -45,7 +45,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "한 보유자의 한 자산을 보관한다. 자산은 WTGXX이거나, 보유자가 청구권을 재담보로 쓸 때는 어떤 마켓의 LendingVault 지분이다. 잔고는 두 부분으로 나뉜다."
+          "text": "한 보유자의 한 자산을 보관한다. 자산은 WTGXX이거나, 보유자가 청구권을 재담보로 쓸 때는 어떤 마켓의 DebtVault 지분이다. 잔고는 두 부분으로 나뉜다."
         },
         {
           "type": "list",
@@ -152,7 +152,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "RepoMarket과 그 LendingVault를 함께 배포한다. 대여자가 보유자와 조건에 합의한 뒤 호출한다."
+          "text": "RepoMarket과 그 DebtVault를 함께 배포한다. 대여자가 보유자와 조건에 합의한 뒤 호출한다."
         },
         {
           "type": "table",
@@ -176,7 +176,7 @@
         },
         {
           "type": "paragraph",
-          "text": "새 마켓의 담보는 기초 자산(재담보된 청구권이 아닌 원래 담보, 예: WTGXX)이거나 기존 LendingVault의 지분 토큰이다. 마켓의 깊이(재담보 단계 수)는 담보의 깊이에 1을 더한 값이며, 기초 자산의 깊이는 0이다. 기초 자산 목록과 깊이 상한(파일럿에서는 3)은 MarketFactory를 배포할 때 고정된다. 새 기초 자산을 지원하려면 새 MarketFactory를 배포해야 한다."
+          "text": "새 마켓의 담보는 기초 자산(재담보된 청구권이 아닌 원래 담보, 예: WTGXX)이거나 기존 DebtVault의 지분 토큰이다. 마켓의 깊이(재담보 단계 수)는 담보의 깊이에 1을 더한 값이며, 기초 자산의 깊이는 0이다. 기초 자산 목록과 깊이 상한(파일럿에서는 3)은 MarketFactory를 배포할 때 고정된다. 새 기초 자산을 지원하려면 새 MarketFactory를 배포해야 한다."
         },
         {
           "type": "paragraph",
@@ -185,7 +185,7 @@
       ],
       "implementation_notes": [
         "시장 생성 시 대여자의 기초 담보·현금 자격, pause, 파라미터, 재담보 깊이 및 하위 시장 만기 상한을 검사합니다.",
-        "market_info, asset_config, can_receive 등의 출처·자산·수령 정책 조회가 추가로 있습니다. LendingVault는 기존 배포 주소를 공유하는 것이 아니라 시장마다 새로 배포합니다."
+        "market_info, asset_config, can_receive 등의 출처·자산·수령 정책 조회가 추가로 있습니다. DebtVault는 기존 배포 주소를 공유하는 것이 아니라 시장마다 새로 배포합니다."
       ],
       "name": "MarketFactory"
     },
@@ -193,7 +193,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "대여자, 만기, 조건 묶음마다 마켓 하나. 모든 파라미터는 생성 시점에 고정된다: 대여자, LendingVault, 담보 자산, 가격 어댑터, 만기, 금리, 차입 LTV, 청산 LTV, 최대 청산 할인율, 통지 기간, 사다리 기간, 치유 기간, 대여자 우선 기간, 최소 원금. 하나의 마켓에 여러 보유자의 포지션이 있을 수 있다."
+          "text": "대여자, 만기, 조건 묶음마다 마켓 하나. 모든 파라미터는 생성 시점에 고정된다: 대여자, DebtVault, 담보 자산, 가격 어댑터, 만기, 금리, 차입 LTV, 청산 LTV, 최대 청산 할인율, 통지 기간, 사다리 기간, 치유 기간, 대여자 우선 기간, 최소 원금. 하나의 마켓에 여러 보유자의 포지션이 있을 수 있다."
         },
         {
           "type": "paragraph",
@@ -210,12 +210,12 @@
             [
               "open_position(holder, collateral, principal)",
               "RepoRouter만",
-              "만기 전에만 받아들임. P1과 P2를 기록(3절). LendingVault가 보유자에게 P1을 지급"
+              "만기 전에만 받아들임. P1과 P2를 기록(3절). DebtVault가 보유자에게 P1을 지급"
             ],
             [
               "repay(holder, payer)",
               "지급자",
-              "상환액을 LendingVault에 지급. 보유자 볼트의 release를 호출"
+              "상환액을 DebtVault에 지급. 보유자 볼트의 release를 호출"
             ],
             [
               "repay_accrued(holder, payer)",
@@ -256,7 +256,7 @@
       ],
       "name": "RepoMarket"
     },
-    "LendingVault": {
+    "DebtVault": {
       "blocks": [
         {
           "type": "paragraph",
@@ -268,19 +268,19 @@
             "마켓의 대여자만 예치할 수 있다.",
             "대출되지 않은 현금(유휴 현금)은 지분을 환매해 언제든 인출할 수 있다. 대출된 현금은 보유자가 상환할 때 돌아온다.",
             "지분은 ParticipantRegistry에서 자격이 있는 주소나 CollateralVault로만 이동한다. 이것이 재담보 경로다.",
-            "총자산은 개시, 상환, 청산 때마다 마켓이 기록하는 값으로 LendingVault 내부에서 계산한다. LendingVault는 마켓을 호출하지 않으므로, 마켓은 재진입 없이 LendingVault를 호출할 수 있다."
+            "총자산은 개시, 상환, 청산 때마다 마켓이 기록하는 값으로 DebtVault 내부에서 계산한다. DebtVault는 마켓을 호출하지 않으므로, 마켓은 재진입 없이 DebtVault를 호출할 수 있다."
           ]
         }
       ],
       "implementation_notes": [
         "OpenZeppelin Stellar Contracts 0.8.0의 ERC-4626 기반 Stellar용 토큰화 볼트와 SEP-41 토큰 코드를 MIT 라이선스로 재사용·확장합니다. Repo 전용 기능을 추가한 별도 WASM으로 빌드하고 시장마다 새 인스턴스를 배포합니다.",
-        "SEP-56은 ERC-4626을 바탕으로 Stellar용 예치·인출·지분 발행·환산 인터페이스를 정의한 초안(Draft)입니다. 실행되는 코드나 SAC 내장 LendingVault의 이름이 아닙니다. 우리가 직접 사용하는 구현은 OpenZeppelin의 Vault / FungibleVault 라이브러리입니다.",
+        "SEP-56은 ERC-4626을 바탕으로 Stellar용 예치·인출·지분 발행·환산 인터페이스를 정의한 초안(Draft)입니다. 실행되는 코드나 SAC 내장 DebtVault의 이름이 아닙니다. 우리가 직접 사용하는 구현은 OpenZeppelin의 Vault / FungibleVault 라이브러리입니다.",
         "Draft는 표준이 아직 확정되지 않았다는 뜻이며 라이선스 부재나 사용 금지를 뜻하지 않습니다. OpenZeppelin 코드는 MIT 라이선스입니다. SEP-56 초안과 인터페이스가 대응한다는 설명과 전체 표준 준수 검증 완료는 구분합니다.",
         "재사용: 토큰·allowance, 예치/인출 내부 처리, 이벤트. 확장: 고정 대여자·Market 권한, 수령 자격, pay_out·settle, 현금 + 미상환 채권 장부가 기반 가격·출금 한도.",
         "deposit의 from은 고정 lender여야 합니다. operator가 다르면 from과 operator 양쪽 승인 및 현금 SAC allowance가 필요합니다. receiver가 지분을 받으며 operator에게 자동 보상하는 구조가 아닙니다.",
         "지분 수령 정책은 MarketFactory.can_receive가 Registry 자격과 정식 CollateralVault 출처를 함께 확인합니다. 임의의 CollateralVault 주소가 모두 허용되는 것은 아닙니다."
       ],
-      "name": "LendingVault"
+      "name": "DebtVault"
     },
     "MaturityController": {
       "blocks": [
@@ -305,7 +305,7 @@
         },
         {
           "type": "paragraph",
-          "text": "declare_default는 만기가 지나고 포지션이 상환되지 않았을 때, 또는 치유 기간이 치유 없이 끝났을 때 호출할 수 있다. 통지 기간(파일럿에서는 24시간) 동안에는 현재 청구권 보유자나 그 대리인만 호출할 수 있고, 그 뒤에는 누구나 호출할 수 있다. 현재 청구권 보유자란 해당 마켓의 LendingVault 지분을 직접 또는 자신의 CollateralVault를 통해 보유한 주소다."
+          "text": "declare_default는 만기가 지나고 포지션이 상환되지 않았을 때, 또는 치유 기간이 치유 없이 끝났을 때 호출할 수 있다. 통지 기간(파일럿에서는 24시간) 동안에는 현재 청구권 보유자나 그 대리인만 호출할 수 있고, 그 뒤에는 누구나 호출할 수 있다. 현재 청구권 보유자란 해당 마켓의 DebtVault 지분을 직접 또는 자신의 CollateralVault를 통해 보유한 주소다."
         },
         {
           "type": "paragraph",
@@ -365,7 +365,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "담보 가치를 현금 단위로 평가한다. WTGXX는 $1.00 NAV(순자산가치)를 목표로 하는 펀드이므로, 어댑터는 소수점 자릿수만 맞춰 1:1을 반환한다. LendingVault 지분에 대해서는 그 볼트의 convert_to_assets 값을 반환한다. 각 마켓은 생성 시점에 어댑터 주소를 저장하며, 이는 바꿀 수 없다. 다른 가격 출처를 쓰려면 새 마켓이 필요하다."
+          "text": "담보 가치를 현금 단위로 평가한다. WTGXX는 $1.00 NAV(순자산가치)를 목표로 하는 펀드이므로, 어댑터는 소수점 자릿수만 맞춰 1:1을 반환한다. DebtVault 지분에 대해서는 그 볼트의 convert_to_assets 값을 반환한다. 각 마켓은 생성 시점에 어댑터 주소를 저장하며, 이는 바꿀 수 없다. 다른 가격 출처를 쓰려면 새 마켓이 필요하다."
         }
       ],
       "implementation_notes": [

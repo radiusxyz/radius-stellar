@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "network": "testnet",
+  "network_passphrase": "Test SDF Network ; September 2015",
+  "source": "https://docs.wisdomtreeconnect.com/smart-contracts/addresses?chain=stellar&env=sandbox",
+  "collateral": {
+    "name": "WisdomTree Treasury Money Market Digital Fund",
+    "ticker": "WTGXX",
+    "published_address_type": "Stellar Token Address",
+    "issuer": "GDWX57UMNG57P3NUBZBJQ5YCU32FJ63XTK3PGLNH5U4PKXRMJRVCBBNB",
+    "explorer": "https://stellar.expert/explorer/testnet/account/GDWX57UMNG57P3NUBZBJQ5YCU32FJ63XTK3PGLNH5U4PKXRMJRVCBBNB",
+    "stellar_code": "WTGXX",
+    "sac_address": "CBDVLAUT54ZOBWTTPTIIJUYUSVCBYCTTPUAYUV77TI3DPNQA64LSKSQT",
+    "issuer_flags": {
+      "auth_required": true,
+      "auth_revocable": true,
+      "auth_immutable": false,
+      "auth_clawback_enabled": true
+    },
+    "identity_status": "official_registry_and_horizon_matched",
+    "sac_deployment_status": "not_checked"
+  },
+  "cash": {
+    "symbol": "RCASH",
+    "role": "USDM1_test_double",
+    "issuer": null,
+    "sac_address": null,
+    "source": "Resolve from a separate Testnet deployment; do not substitute production addresses"
+  },
+  "pricing": {
+    "mode": "Fixed",
+    "collateral_tokens": 1,
+    "cash_tokens": 1,
+    "decimals": 7,
+    "meaning": "Test valuation assumption only; not issuer redemption or live oracle price"
+  },
+  "deployment_ready": false,
+  "requirements": [
+    "Confirm SAC deployment on Testnet",
+    "Obtain sandbox tokens and issuer authorization for holder and predicted CollateralVault",
+    "Resolve RCASH issuer/SAC from the intended Testnet deployment",
+    "Deploy a separate factory/adapter/market configured for these exact assets"
+  ]
+}

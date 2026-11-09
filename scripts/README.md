@@ -39,3 +39,7 @@ CARGO_TARGET_DIR=collateral_vault/target cargo test \
 과거 공개 배포 결과 JSON은 이력으로 보존했으며 현재 배포 증빙으로 사용하지 않습니다.
 웹 데모가 사용하는 `packages/hello_world/` TypeScript 바인딩은 유지합니다.
 현재 테스트 수는 구형 테스트 삭제 후 재생성되는 `docs/protocol-validation.json`을 기준으로 합니다.
+
+## 실제 Repo 자산 피드 지원·가격 검사
+
+`node scripts/check_repo_feeds.mjs --network mainnet --max-age 86400`은 정확한 WTGXX·USDM1 SAC를 SEP-40 피드에서 읽기 전용으로 확인합니다. Reflector는 `--provider reflector --dataset stellar_dex`로 선택합니다. 미지원·누락은 종료 코드 2이며 자동 가격 대체는 없습니다. [현재 결과와 연결 절차](../docs/real-asset-feed-readiness.ko.md)를 참고하세요.

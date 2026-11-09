@@ -108,16 +108,28 @@
           "issuer": "GDMBNMFJ3TRFLASJ6UGETFME3PJPNKPU24C7KFDBEBPQFG2CI6UC3JG6",
           "identity_source": "https://stellar.wisdomtree.com/.well-known/stellar.toml",
           "coverage_status": "not_listed_lastprice_null",
-          "coverage_evidence": "docs/wisdomtree-redstone-review.json"
+          "coverage_evidence": "docs/repo-feed-health.mainnet.json",
+          "coverage_evidence_additional": [
+            "docs/repo-feed-health.reflector.mainnet.json"
+          ]
         },
         {
           "role": "cash",
           "asset": "USDM1",
-          "stellar_asset": null,
+          "stellar_asset": "CAC743NYRBMS76L2DCPAXZTOEF6EJPKPVEC5OX2SXY7HOWNXISSLUE2C",
           "provider": null,
           "dataset": null,
           "feed_key": null,
-          "support_confirmed": false
+          "support_confirmed": false,
+          "stellar_code": "USDM1",
+          "issuer": "GDM5QWWXCMDTQMZAKMYTCI52LA7FWBHAZMU5NJLMIFHDJISJRP2ZWPKC",
+          "identity_source": "https://usdm1.com/.well-known/stellar.toml",
+          "identity_status": "official_toml_and_horizon_matched",
+          "coverage_status": "not_listed_lastprice_null",
+          "coverage_evidence": "docs/repo-feed-health.mainnet.json",
+          "coverage_evidence_additional": [
+            "docs/repo-feed-health.reflector.mainnet.json"
+          ]
         }
       ],
       "deployment_ready": false
