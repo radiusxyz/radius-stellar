@@ -98,3 +98,23 @@ WisdomTree 공식 Stellar 목록에는 두 환경 모두 USDM1 항목이 없었�
 1:1은 가격 평가 가정이다. 차입 LTV와 이자 포함 상환액 P2 한도는 별도로 적용한다.
 실제 가격 피드가 없어도 이 Fixed 구성의 검증은 가능하다.
 현재까지는 주소 수집과 설정 명세 작성이며 Sandbox 토큰 지급·승인·거래 실행 완료는 아니다.
+
+## Sandbox 연결 사전 점검 도구
+
+`scripts/check_wisdomtree_sandbox.mjs`를 추가했다. 공식 Sandbox 자산을 대상으로 Testnet 네트워크와 SAC 주소를 대조하고 symbol·decimals를 시뮬레이션한다. 선택한 보유자의 trustline·잔고·승인 상태, Vault의 SAC authorized·balance도 조회할 수 있다. 서명·배포·주문·승인·토큰 지급은 수행하지 않는다.
+
+```bash
+node scripts/check_wisdomtree_sandbox.mjs --out docs/wisdomtree-sandbox-preflight.json
+# 실제 사용할 주소가 정해진 뒤 조회
+node scripts/check_wisdomtree_sandbox.mjs --holder G... --vault C... --out /tmp/wisdomtree-holder-check.json
+```
+
+현재 사용자는 Sandbox API 접근 권한을 아직 발급받지 않았다. WisdomTree 측에 Sandbox 계정/API 접근, 조직 역할, 테스트 WTGXX 지급 방법, C 주소의 보유 승인 절차를 확인해야 한다. 임의의 인증 정보로 주문하거나 공개 주소만으로 토큰 지급을 요청하지 않는다.
+
+발급된 접근 토큰을 로컬의 `WISDOMTREE_SANDBOX_ACCESS_TOKEN` 환경변수로 안전하게 설정하면 같은 도구가 Sandbox `/api/organizations/me`를 읽어 인증과 조직 GUID를 확인한다. 도구는 토큰·전체 응답을 출력하거나 저장하지 않는다. 토큰 발급 자동화와 지갑 등록·승인·주문 쓰기 API는 아직 연결하지 않았다. Connect의 Approved 상태와 SAC 보유 승인은 각각 확인해야 한다.
+
+이후 별도 Radius Testnet 배포에 Sandbox WTGXX와 RCASH를 연결하고 Fixed 1:1로 예치·대출·상환·반환을 실행한다. 사전 조회 성공은 이 거래 검증의 완료를 의미하지 않는다.
+
+## 용어와 코드 이름
+
+[담보 잔고·할당·지분·상환액·승인 용어 기준](protocol-terminology.ko.md)을 참고한다. 자유 담보 잔고는 **Unencumbered Balance**, 시장별 담보 할당은 **Allocation**, 잠긴 담보 전체는 **Encumbered Collateral**로 표기한다.

@@ -18,7 +18,7 @@
       "auth_clawback_enabled": true
     },
     "identity_status": "official_registry_and_horizon_matched",
-    "sac_deployment_status": "not_checked"
+    "sac_deployment_status": "testnet_symbol_decimals_simulation_succeeded"
   },
   "cash": {
     "symbol": "RCASH",
@@ -36,7 +36,7 @@
   },
   "deployment_ready": false,
   "requirements": [
-    "Confirm SAC deployment on Testnet",
+    "SAC read simulation confirmed; holder/vault eligibility and balances still required",
     "Obtain sandbox tokens and issuer authorization for holder and predicted CollateralVault",
     "Resolve RCASH issuer/SAC from the intended Testnet deployment",
     "Deploy a separate factory/adapter/market configured for these exact assets"

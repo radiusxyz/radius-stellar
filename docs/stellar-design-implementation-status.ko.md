@@ -6,7 +6,11 @@
 
 시장 생성, 승인·자격 검사, 현금·담보 예치, 대출 개시, 상환·정산, 부도·청산, 재담보·승계, 공유 Vault 할당, 동결·회수 처리를 기본 구현했다. 최근 사용자 구성 배치와 시장별 연간 일수 기준도 추가했다.
 
-현재 로컬 통합 테스트는 48개 통과이며, 이 중 신규 배치 테스트는 7개다. 9종 계약 WASM 빌드도 통과했다. 이는 전체 설계 인수 조건이나 공개 Testnet 검증 완료를 뜻하지 않는다.
+현재 로컬 통합 테스트는 48개 통과이며, 이 중 신규 배치 테스트는 7개다. 9종 계약 WASM 빌드도 통과했다.
+
+9종은 Radius가 신규 구현한 8종과 OpenZeppelin Stellar Contracts의 기존 볼트·토큰 구현을 재사용해 확장한 DebtVault 1종으로 구성된다. DebtVault는 ERC-4626 계열의 자산·지분 환산 모델을 Stellar에서 구현한 볼트와 SEP-41 지분 토큰을 기반으로, 고정 대여자 제한·시장 전용 지급 및 정산·채권 회계·지분 수령 자격 정책을 추가했다. 따라서 기존 계약을 그대로 사용하는 것은 아니며, Radius가 확장한 DebtVault도 별도 WASM으로 빌드하고 통합 테스트한다.
+
+이 결과는 전체 설계 인수 조건이나 공개 Testnet 검증 완료를 뜻하지 않는다.
 
 상태는 다음과 같이 구분한다.
 
@@ -50,13 +54,13 @@ DebtVault는 시장별 현금을 보관하고 대여자의 청구권을 지분 �
 
 ## 3. EVC 역할을 Stellar에서 나눈 방식
 
-| EVC에서 맡던 역할 | Stellar 구현 |
-| --- | --- |
-| 담보를 통제하는 시장과 권한 연결 | CollateralVault의 시장별 allocation, 등록 시장 확인, 시장 승인 검사 |
-| 담보 통제·압류 제한 | CollateralVault.lock/release/seize와 해당 할당 한도 |
-| 여러 호출의 원자적 실행 | RepoRouter.open 및 batch 내부의 연속 계약 호출 |
-| 종료 시 포지션 검사 | Router가 검사 대상을 추적하고 RepoMarket.check_position/check_margin 호출 |
-| 사용자·오퍼레이터 승인 | holder.require_auth와 하위 호출 승인 트리; 부도·청산 대리인은 Registry에서 별도 관리 |
+| EVC에서 맡던 역할 | 담당 컨트랙트 | Stellar 구현 및 책임 |
+| --- | --- | --- |
+| 담보를 통제하는 시장과 권한 연결 | **CollateralVault**, MarketFactory | CollateralVault가 시장별 `allocation`을 보관하고 시장 승인을 검사한다. MarketFactory는 등록 시장과 담보 자산의 출처 정보를 제공한다. |
+| 담보 통제·압류 제한 | **CollateralVault**, RepoRouter, RepoMarket | CollateralVault가 `lock/release/seize` 권한과 할당 한도를 강제한다. 잠금은 Router와 소유자 승인으로, 해제·압류는 해당 시장 승인으로 수행한다. |
+| 여러 호출의 원자적 실행 | **RepoRouter** | `open()` 및 `batch()`가 하위 계약 호출을 순서대로 실행한다. 오류를 전파하고, 전체 거래 롤백은 Soroban 실행 환경이 보장한다. |
+| 종료 시 포지션 검사 | **RepoRouter + RepoMarket** | Router가 최종 검사를 호출하고 batch의 영향받은 시장을 추적한다. RepoMarket의 `check_position/check_margin`이 채무·담보 가치를 판단하고 치유 상태를 관리한다. 담보 수량은 CollateralVault, 가치 환산은 PriceAdapter가 제공한다. |
+| 사용자·오퍼레이터 승인 | **RepoRouter·CollateralVault·RepoMarket + ParticipantRegistry** | 각 진입점이 `require_auth()`로 필요한 승인을 요구하고 Soroban이 호출 승인 트리를 검증한다. ParticipantRegistry가 부도·청산 대리인 등록 정보를 관리하며, MaturityController와 RepoMarket이 해당 경로의 청구권·대리인 권한을 검사한다. |
 
 EVC 자체를 이식한 것은 아니다. 담보 회계·권한은 Vault에, 호출 조합은 Router에, 채무·건전성 판단은 Market에 나눈 구조다. 모든 하위 호출 오류를 최상위 거래 실패로 전파하여 전체 상태 변경을 롤백한다.
 
@@ -115,6 +119,18 @@ batch(holder, actions)는 등록된 Radius 시장에 대해 1~16개 작업을 �
 9. **Fixed 가격 파일럿과 Oracle 확장은 구분한다.** 원문의 고정 가격 경로를 먼저 Testnet에서 검증할 수 있다. 목표 자산의 실제 피드는 별도 연결·검증 과제다.
 
 ## 6. 미구현·미연결 작업
+
+### 이슈: WisdomTree Sandbox API 접근 권한 및 테스트 자산 확보 필요
+
+- **우선순위:** P1(제안)
+- **상태:** 외부 의존성 대기 — Sandbox 계정·API 인증 정보 미발급.
+- **영향 범위:** WisdomTree Connect를 통한 Sandbox WTGXX 확보와 지갑 승인 절차 연동이 진행되지 않아, 공식 Sandbox 자산 기반 Repo 실행 검증이 남아 있다. 기존 RCASH·RCOLL 모의 자산 Testnet 검증이나 공개 SAC 조회에 API 인증이 필요한 것은 아니다.
+- **현재 확인:** 공개 Stellar Testnet에서 Sandbox WTGXX SAC의 symbol·decimals 조회 성공. 이는 토큰 지급·보유자 및 Vault 승인·Repo 거래 완료를 의미하지 않는다.
+- **필요 정보:** Sandbox 사용자 계정, API client_id/client_secret, 조직 역할(Direct 또는 Moderator), 테스트 WTGXX 지급 방법, CollateralVault C 주소의 보유 승인 절차.
+- **후속 작업:** 접근 토큰 발급 → 조직 권한 확인 → 지갑 등록·Connect 승인 및 SAC 보유 승인 각각 확인 → WTGXX 확보 → RCASH와 Fixed 1:1 구성으로 예치·대출·상환·담보 반환 검증.
+- **완료 기준:** 인증·권한 확인, 토큰 수령과 보유 승인 확인, 공식 Sandbox 자산을 사용하는 Testnet 거래 해시 및 전후 잔고·잔여 채무 증빙 확보.
+- **구분:** 계약 로직 미구현이나 edge case가 아니라 공식 Sandbox 자산 연동을 위한 접근·자산 확보 이슈다. 계정 발급만으로 Vault 승인과 토큰 확보가 자동 완료되는 것은 아니다.
+
 
 우선순위는 제안이며, 담당자와 기간은 팀에서 지정한다. 구현된 기능의 Testnet 미검증과 혼동하지 않는다.
 
@@ -206,3 +222,7 @@ Testnet 구성은 **Sandbox WTGXX를 담보로, RCASH를 USDM1 대역의 현금�
 출처: [공식 Sandbox 주소](https://docs.wisdomtreeconnect.com/smart-contracts/addresses?chain=stellar&env=sandbox), [공식 Production 주소](https://docs.wisdomtreeconnect.com/smart-contracts/addresses?chain=stellar&env=production).
 
 
+
+## 용어와 코드 이름
+
+[담보 잔고·할당·지분·상환액·승인 용어 기준](protocol-terminology.ko.md)을 참고한다. 자유 담보 잔고는 **Unencumbered Balance**, 시장별 담보 할당은 **Allocation**, 잠긴 담보 전체는 **Encumbered Collateral**로 표기한다.
