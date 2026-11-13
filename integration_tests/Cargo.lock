@@ -1292,11 +1292,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "radius-fixed-price-adapter"
+version = "0.1.0"
+dependencies = [
+ "radius-repo-types",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "radius-integration-tests"
 version = "0.1.0"
 dependencies = [
  "radius-collateral-vault",
  "radius-collateral-vault-factory",
+ "radius-fixed-price-adapter",
  "radius-lending-vault",
  "radius-market-factory",
  "radius-maturity-controller",

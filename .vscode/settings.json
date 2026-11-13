@@ -1,15 +1,6 @@
 {
   "rust-analyzer.linkedProjects": [
-    "collateral_vault/Cargo.toml",
-    "collateral_vault_factory/Cargo.toml",
-    "integration_tests/Cargo.toml",
-    "lending_vault/Cargo.toml",
-    "market_factory/Cargo.toml",
-    "maturity_controller/Cargo.toml",
-    "participant_registry/Cargo.toml",
-    "price_adapter/Cargo.toml",
-    "repo_market/Cargo.toml",
-    "repo_router/Cargo.toml",
-    "repo_types/Cargo.toml"
-  ]
+    "integration_tests/Cargo.toml"
+  ],
+  "rust-analyzer.cargo.allTargets": true
 }

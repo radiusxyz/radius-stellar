@@ -9,7 +9,7 @@ build: protocol-build
 test: protocol-test
 
 fmt clean:
-	@for contract in collateral_vault collateral_vault_factory lending_vault participant_registry price_adapter repo_router repo_market market_factory maturity_controller repo_types integration_tests; do \
+	@for contract in collateral_vault collateral_vault_factory lending_vault participant_registry fixed_price_adapter price_adapter repo_router repo_market market_factory maturity_controller repo_types integration_tests; do \
 		cargo $@ --manifest-path "$$contract/Cargo.toml" || exit $$?; \
 	done
 

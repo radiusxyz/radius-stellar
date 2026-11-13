@@ -8,7 +8,8 @@ P1·P2와 보충·부도·청산 상태를 관리합니다. Vault에 직접 지�
 
 - `open_position(holder, collateral, principal)`
 - `repay(holder, payer)`
-- `repay_accrued(holder, payer)`
+- `repay_accrued_at(holder, payer, as_of)` — 양측이 승인한 이자 계산 시각을 고정하는 실행 경로
+- `repay_accrued(holder, payer)` — 기존 인터페이스. 원장 시간 변화로 중첩 승인 인자가 달라질 수 있어 새 클라이언트에서는 사용하지 않음
 - `check_position(holder)`
 - `check_margin(holder)`
 - `liquidate(holder, liquidator, recipient, amount, claimant)`
@@ -32,3 +33,5 @@ make protocol-test
 각 공개 조회·변경 경로는 접근 항목 TTL을 연장합니다. 업그레이드 함수는 없습니다.
 
 시장별 `MarketParams.year_basis_days`에 합의한 양의 정수(360·365 등)를 지정합니다. ACT/N 초 단위 단리와 최소 단위 올림을 개시·발생 이자·조기 부도 정산에 공통 적용합니다. 기준은 생성 후 고정되며 0은 거부합니다. 변경된 설정 ABI는 기존 배포와 호환되지 않아 새 배포가 필요합니다.
+
+공개 Testnet에서 기존 `repay_accrued`의 시뮬레이션 이후 실행 원장 시간이 달라져 `settle` 승인 인자가 불일치하는 실패를 확인했습니다. 콘솔은 원장의 최근 close time을 `as_of`로 고정해 `repay_accrued_at`을 호출합니다. 계산 시각은 개시 이후·실행 시각 이하여야 하며, 실제 실행도 만기 전 정상·미상환 포지션이어야 합니다. 고정 대여자는 해당 기준 시각까지의 이자로 정산하는 것에 공동 승인합니다. 기존 배포에는 이 함수가 없으므로 최신 WASM을 사용하는 별도 Factory·시장 배포가 필요합니다.

@@ -1,5 +1,7 @@
 # PriceAdapter
 
+> 2026-11-13: 이 계약은 별도 외부 피드 회귀 테스트용이다. 기본 9종 배포는 [FixedPriceAdapter](../fixed_price_adapter/README.md)를 사용한다.
+
 하나의 가격 어댑터 코드에서 **Fixed 또는 Oracle 모드**를 선택합니다.
 모드·가격 정책·오라클 주소·자산 매핑은 생성자에서 고정되며 변경 API가 없습니다.
 기존 FixedPriceAdapter를 대체하므로 기존 WASM과 생성자 ABI가 다릅니다.

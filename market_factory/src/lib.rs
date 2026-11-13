@@ -142,17 +142,25 @@ impl MarketFactory {
     // 대여자 승인과 자격을 검사하고 조건으로 주소를 계산해 시장·현금 볼트를 배포한다.
     // 상위 만기가 하위 시장보다 늦거나 깊이 상한을 넘으면 거부하고 지분의 기초 자산 출처를 기록한다.
     pub fn create_market(e: Env, params: MarketParams) -> (Address, Address) {
+        // [승인] 고정 대여자가 이 시장 조건과 필요한 하위 호출을 승인했는지 검사한다.
+        // 승인이 없으면 Soroban 인증 오류로 중단한다.
         params.lender.require_auth();
         let registry = addr(&e, Key::Registry);
         let r = RegistryClient::new(&e, &registry);
+        // [1: Paused] Registry가 신규 개시를 중지한 상태이면 시장 생성도 거부한다.
         require(&e, !r.openings_paused(), Error::Paused);
+        // [담보 등록] Factory에 등록되지 않은 담보는 UnsupportedAsset으로 거부한다.
         let collateral = Self::asset_config(e.clone(), params.collateral.clone())
             .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::UnsupportedAsset));
+        // [2: UnsupportedAsset] 현금 주소가 실제 Stellar Asset Contract(SAC)인지 검사한다.
+        // 일반 WASM 토큰 계약이나 계정 주소는 이 시장의 현금으로 허용하지 않는다.
         require(
             &e,
             params.cash.executable() == Some(Executable::StellarAsset),
             Error::UnsupportedAsset,
         );
+        // [3: Ineligible] 대여자가 기초 담보 SAC와 현금 SAC 양쪽의 보유 자격을 갖춰야 한다.
+        // DV 지분 담보도 원래 기초 담보의 자격을 검사한다. 잔고·allowance 검사는 아니다.
         require(
             &e,
             r.is_eligible(&params.lender, &collateral.base_asset)
@@ -161,28 +169,37 @@ impl MarketFactory {
         );
         let depth = collateral.depth + 1;
         let max: u32 = e.storage().instance().get(&Key::MaxDepth).unwrap();
+        // [4: Depth] 새 시장 깊이(담보 깊이 + 1)가 Factory의 최대 재담보 깊이를 넘으면 거부한다.
         require(&e, depth <= max, Error::Depth);
+        // [5: InvalidConfig] 아래 시장 조건 중 하나라도 맞지 않으면 생성을 거부한다.
         require(
             &e,
+            // Factory에 고정된 가격 어댑터만 사용하고, 만기는 실행 원장 시각보다 미래여야 한다.
             params.adapter == addr(&e, Key::Adapter)
                 && params.maturity > e.ledger().timestamp()
+                // LTV는 0 < 차입 LTV <= 청산 LTV <= 100%(10,000bps)여야 한다.
                 && params.borrow_ltv > 0
                 && params.borrow_ltv <= params.liquidation_ltv
                 && params.liquidation_ltv <= 10000
+                // 청산 할인은 100% 미만, 연 금리는 100% 이하로 제한한다. 0은 허용한다.
                 && params.max_discount < 10000
                 && params.rate_bps <= 10000
+                // 연간 일수 분모·청산 기준 하락 기간·보충 유예·최소 원금은 양수여야 한다.
                 && params.year_basis_days > 0
                 && params.ladder > 0
                 && params.cure > 0
                 && params.min_principal > 0,
             Error::InvalidConfig,
         );
+        // [시각 범위: Overflow] 만기 + 각 기간이 u64 범위를 넘는지 검사한다.
+        // notice와 priority는 0도 허용한다. 이 호출들은 기한을 저장하지 않는다.
         let _ = time_add(&e, params.maturity, params.notice);
         let _ = time_add(&e, params.maturity, params.priority);
         let _ = time_add(&e, params.maturity, params.ladder);
         if collateral.kind == AssetKind::LendingShare {
-            // The lower market maturity is immutable and stored with the share's source.
+            // 담보인 DV 지분을 발행한 하위 시장을 찾는다. 그 만기는 생성 후 고정되어 있다.
             let lower = Self::share_market(e.clone(), params.collateral.clone()).unwrap();
+            // [6: Maturity] 재담보 시장이 하위 시장보다 늦게 만기되면 거부한다. 같은 만기는 허용한다.
             require(
                 &e,
                 params.maturity <= Self::market_info(e.clone(), lower).unwrap().maturity,
@@ -194,6 +211,8 @@ impl MarketFactory {
             .deployer()
             .with_current_contract(salt.clone())
             .deployed_address();
+        // [7: AlreadyCreated] 같은 Factory와 동일 params로 계산한 시장이 이미 등록됐으면 거부한다.
+        // UI 시장 이름을 바꾸는 것만으로는 params나 계산 주소가 달라지지 않는다.
         require(
             &e,
             Self::market_info(e.clone(), market.clone()).is_none(),
@@ -221,6 +240,7 @@ impl MarketFactory {
             .deployer()
             .with_current_contract(msalt)
             .deploy_contract(ContractExecutable::Wasm(mh), (config,));
+        // [8: InvalidConfig] 실제 배포 주소가 사전에 계산해 config에 연결한 시장 주소와 같아야 한다.
         require(&e, deployed == market, Error::InvalidConfig);
         e.deployer().with_current_contract(vsalt).deploy_contract(
             ContractExecutable::Wasm(vh),

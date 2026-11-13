@@ -2,6 +2,7 @@
 // MockAuth는 호출 권한을 모의하므로 실제 지갑 서명이나 공개 네트워크 검증을 대신하지 않는다.
 extern crate std;
 use radius_collateral_vault_factory::{CollateralVaultFactory, CollateralVaultFactoryClient};
+use radius_fixed_price_adapter::{FixedAdapterConfig, FixedPriceAdapter};
 use radius_market_factory::{MarketFactory, MarketFactoryClient};
 use radius_maturity_controller::{MaturityController, MaturityControllerClient};
 use radius_participant_registry::{ParticipantRegistry, ParticipantRegistryClient};
@@ -18,6 +19,7 @@ use soroban_sdk::{
 const REGISTRY: &[u8] = include_bytes!("../../artifacts/radius_participant_registry.wasm");
 const ROUTER: &[u8] = include_bytes!("../../artifacts/radius_repo_router.wasm");
 const CONTROLLER: &[u8] = include_bytes!("../../artifacts/radius_maturity_controller.wasm");
+const FIXED_ADAPTER: &[u8] = include_bytes!("../../artifacts/radius_fixed_price_adapter.wasm");
 const ADAPTER: &[u8] = include_bytes!("../../artifacts/radius_price_adapter.wasm");
 const VF: &[u8] = include_bytes!("../../artifacts/radius_collateral_vault_factory.wasm");
 const MF: &[u8] = include_bytes!("../../artifacts/radius_market_factory.wasm");
@@ -117,15 +119,23 @@ impl F {
                 (factory.clone(), registry.clone()),
             );
         }
-        let pricing = if use_oracle {
-            oracle_config(&e, &factory, &coll, &cash)
+        if use_oracle {
+            let pricing = oracle_config(&e, &factory, &coll, &cash);
+            if vm {
+                e.register_at(&adapter, ADAPTER, (pricing,));
+            } else {
+                e.register_at(&adapter, PriceAdapter, (pricing,));
+            }
         } else {
-            fixed_config(&e, &factory, &coll, &cash)
-        };
-        if vm {
-            e.register_at(&adapter, ADAPTER, (pricing,));
-        } else {
-            e.register_at(&adapter, PriceAdapter, (pricing,));
+            let pricing = FixedAdapterConfig {
+                factory: factory.clone(),
+                assets: soroban_sdk::vec![&e, coll.clone(), cash.clone()],
+            };
+            if vm {
+                e.register_at(&adapter, FIXED_ADAPTER, (pricing,));
+            } else {
+                e.register_at(&adapter, FixedPriceAdapter, (pricing,));
+            }
         }
         let ch: BytesN<32> = e.deployer().upload_contract_wasm(CV);
         let mh = e.deployer().upload_contract_wasm(MARKET);
@@ -373,6 +383,76 @@ fn accrued_repayment_requires_lender_consent() {
     assert!(auth.iter().any(|(a, _)| a == &f.b));
     assert_eq!(f.market().amount_due(&f.a), 0);
 }
+// 검증: 양측이 승인한 계산 시각 이후 원장이 진행해도 정확한 승인 트리와 금액이 유지된다.
+#[test]
+fn agreed_accrual_time_keeps_exact_authorization_valid_across_ledgers() {
+    let f = F::wasm();
+    f.open();
+    let as_of = 1000 + DAY;
+    f.e.ledger().set_timestamp(as_of + 60);
+    assert_eq!(f.market().accrued(&f.a), 9004);
+    let transfer = MockAuthInvoke {
+        contract: &f.cash,
+        fn_name: "transfer",
+        args: (&f.a, &f.lv, 9003i128).into_val(&f.e),
+        sub_invokes: &[],
+    };
+    let transfers = [transfer];
+    let settle = MockAuthInvoke {
+        contract: &f.lv,
+        fn_name: "settle",
+        args: (&f.a, &f.a, 9003i128, 0i128).into_val(&f.e),
+        sub_invokes: &transfers,
+    };
+    let settlements = [settle];
+    let payer = MockAuthInvoke {
+        contract: &f.m,
+        fn_name: "repay_accrued_at",
+        args: (&f.a, &f.a, as_of).into_val(&f.e),
+        sub_invokes: &settlements,
+    };
+    let lender = MockAuthInvoke {
+        contract: &f.m,
+        fn_name: "repay_accrued_at",
+        args: (&f.a, &f.a, as_of).into_val(&f.e),
+        sub_invokes: &[],
+    };
+    f.e.mock_auths(&[MockAuth {
+        address: &f.a,
+        invoke: &payer,
+    }]);
+    assert!(f.market().try_repay_accrued_at(&f.a, &f.a, &as_of).is_err());
+    f.e.mock_auths(&[
+        MockAuth {
+            address: &f.a,
+            invoke: &payer,
+        },
+        MockAuth {
+            address: &f.b,
+            invoke: &lender,
+        },
+    ]);
+    f.market().repay_accrued_at(&f.a, &f.a, &as_of);
+    let auth = f.e.auths();
+    assert!(auth.iter().any(|(a, _)| a == &f.a));
+    assert!(auth.iter().any(|(a, _)| a == &f.b));
+    assert_eq!(f.market().amount_due(&f.a), 0);
+    assert_eq!(token::Client::new(&f.e, &f.cash).balance(&f.a), 99997);
+}
+
+#[test]
+fn agreed_accrual_time_rejects_future_preopen_maturity_and_repaid_positions() {
+    let f = F::wasm();
+    f.open();
+    f.e.ledger().set_timestamp(2000);
+    assert!(f.market().try_repay_accrued_at(&f.a, &f.a, &999).is_err());
+    assert!(f.market().try_repay_accrued_at(&f.a, &f.a, &2001).is_err());
+    let maturity = f.market().config().params.maturity;
+    f.e.ledger().set_timestamp(maturity);
+    assert!(f.market().try_repay_accrued_at(&f.a, &f.a, &2000).is_err());
+    f.market().repay(&f.a, &f.a);
+    assert!(f.market().try_repay_accrued_at(&f.a, &f.a, &2000).is_err());
+}
 // 검증: 청구권자·대리인의 부도 권한과 통지 기간 종료 후 공개 호출 경계를 검사한다.
 #[test]
 fn claimant_and_delegated_default_and_public_notice_boundary() {
@@ -393,6 +473,109 @@ fn claimant_and_delegated_default_and_public_notice_boundary() {
     MaturityControllerClient::new(&f.e, &f.controller)
         .declare_default(&f.m, &f.a, &f.third, &f.third);
 }
+// 검증: 만기와 공개 부도 선언의 통지 종료 직전·정확한 경계를 확인한다.
+#[test]
+fn maturity_and_public_notice_exact_second_boundaries() {
+    let f = F::wasm();
+    f.open();
+    let params = f.market().config().params;
+    let d = MaturityControllerClient::new(&f.e, &f.controller);
+    f.e.ledger().set_timestamp(params.maturity - 1);
+    assert!(d.try_declare_default(&f.m, &f.a, &f.b, &f.b).is_err());
+    f.e.ledger().set_timestamp(params.maturity);
+    d.declare_default(&f.m, &f.a, &f.b, &f.b);
+    assert_eq!(
+        f.market().position(&f.a).unwrap().default_at,
+        Some(params.maturity)
+    );
+
+    let f = F::wasm();
+    f.open();
+    let params = f.market().config().params;
+    let d = MaturityControllerClient::new(&f.e, &f.controller);
+    f.e.ledger()
+        .set_timestamp(params.maturity + params.notice - 1);
+    assert!(d
+        .try_declare_default(&f.m, &f.a, &f.third, &f.third)
+        .is_err());
+    f.e.ledger().set_timestamp(params.maturity + params.notice);
+    d.declare_default(&f.m, &f.a, &f.third, &f.third);
+    assert!(f.market().position(&f.a).unwrap().default_at.is_some());
+}
+
+// 검증: 우선 청산 기간 종료 1초 전에는 제3자를 막고 정확한 종료 시점에는 허용한다.
+#[test]
+fn third_party_liquidation_priority_exact_second_boundary() {
+    let f = F::wasm();
+    f.open();
+    f.default();
+    let params = f.market().config().params;
+    let at = f.market().position(&f.a).unwrap().default_at.unwrap();
+    let cash = token::Client::new(&f.e, &f.cash);
+    let before = cash.balance(&f.third);
+    f.e.ledger().set_timestamp(at + params.priority - 1);
+    assert!(f
+        .market()
+        .try_liquidate(&f.a, &f.third, &f.third, &9090, &f.third)
+        .is_err());
+    assert_eq!(cash.balance(&f.third), before);
+    assert_eq!(f.market().amount_due(&f.a), 9090);
+    f.e.ledger().set_timestamp(at + params.priority);
+    f.market()
+        .liquidate(&f.a, &f.third, &f.third, &9090, &f.third);
+    assert_eq!(cash.balance(&f.third), before - 9090);
+    assert_eq!(f.market().amount_due(&f.a), 0);
+}
+
+// 검증: 상환 완료 후 추가 조기 상환과 만기 부도 선언이 거부되고 현금이 보존된다.
+#[test]
+fn repaid_position_rejects_accrued_repayment_and_maturity_default() {
+    let f = F::wasm();
+    f.open();
+    f.market().repay(&f.a, &f.a);
+    let cash = token::Client::new(&f.e, &f.cash);
+    let before = cash.balance(&f.a);
+    assert!(f.market().try_repay_accrued(&f.a, &f.a).is_err());
+    f.e.ledger()
+        .set_timestamp(f.market().config().params.maturity);
+    assert!(MaturityControllerClient::new(&f.e, &f.controller)
+        .try_declare_default(&f.m, &f.a, &f.b, &f.b)
+        .is_err());
+    assert_eq!(cash.balance(&f.a), before);
+    assert_eq!(f.market().amount_due(&f.a), 0);
+    assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
+}
+
+// 검증: 전체 WASM 환경에서 만기 상환·담보 반환·전체 지분 환매와 가상 자산 반올림을 확인한다.
+#[test]
+fn matured_repayment_returns_collateral_and_redeems_all_lender_shares() {
+    let f = F::wasm();
+    f.open();
+    f.e.ledger()
+        .set_timestamp(f.market().config().params.maturity);
+    f.market().repay(&f.a, &f.a);
+    CollateralClient::new(&f.e, &f.cv).withdraw(&10000);
+    let cash = token::Client::new(&f.e, &f.cash);
+    let vault = LendingClient::new(&f.e, &f.lv);
+    let assets = cash.balance(&f.lv);
+    let shares = vault.balance(&f.b);
+    let before = cash.balance(&f.b);
+    assert_eq!(assets, 100090);
+    let exit = radius_lending_vault::DebtVaultClient::new(&f.e, &f.lv);
+    // 가상 자산 +1 환산으로 실제 현금과 전체 지분의 환매액 사이에 최소 단위 차이가 남는다.
+    assert_eq!(exit.max_withdraw(&f.b), assets - 1);
+    assert!(exit.try_withdraw(&assets, &f.b, &f.b, &f.b).is_err());
+    assert_eq!(cash.balance(&f.b), before);
+    assert_eq!(vault.balance(&f.b), shares);
+    assert_eq!(exit.redeem(&shares, &f.b, &f.b, &f.b), assets - 1);
+    assert_eq!(cash.balance(&f.b), before + assets - 1);
+    assert_eq!(cash.balance(&f.lv), 1);
+    assert_eq!(vault.balance(&f.b), 0);
+    assert_eq!(f.market().amount_due(&f.a), 0);
+    assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.cv), 0);
+    assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.a), 1_000_000);
+}
+
 // 검증: 청구권자 우선 기간, 시간별 청산 기준, 제3자 할인과 수령 담보량을 확인한다.
 #[test]
 fn claimant_priority_and_third_party_discount() {
@@ -623,6 +806,50 @@ fn frozen_collateral_still_allows_cash_repayment_and_release() {
         .is_err());
 }
 
+// 설계 P-5 대조용 재현: 상위 repo 상환·해제는 되지만, 기초 SAC 자격을 잃은
+// 보유자에게 지분을 반환할 때 LV.transfer의 진입 자격 검사가 퇴장까지 차단한다.
+// 이 테스트의 통과는 현재 차단 동작의 재현이며 P-5 충족을 뜻하지 않는다.
+#[test]
+fn review_revoked_holder_can_repay_but_share_return_is_blocked() {
+    let f = F::wasm();
+    f.open();
+    let mut params = f.market().config().params;
+    params.collateral = f.lv.clone();
+    params.lender = f.third.clone();
+    params.maturity -= DAY;
+    params.rate_bps = 0;
+    let (market, lending_vault) = f.create(&params);
+    LendingClient::new(&f.e, &lending_vault).deposit(&20000, &f.third, &f.third, &f.third);
+    let share_vault = f.share_vault(&f.b, &f.lv);
+    RepoRouterClient::new(&f.e, &f.router).open(
+        &f.b,
+        &market,
+        &10000,
+        &10000,
+        &8000,
+        &params.maturity,
+    );
+    token::StellarAssetClient::new(&f.e, &f.coll).set_authorized(&f.b, &false);
+    ParticipantRegistryClient::new(&f.e, &f.registry).pause_openings(&true);
+    let m = radius_repo_market::RepoMarketClient::new(&f.e, &market);
+    m.repay(&f.b, &f.b);
+    let cv = radius_collateral_vault::CollateralVaultClient::new(&f.e, &share_vault);
+    assert_eq!(m.amount_due(&f.b), 0);
+    assert_eq!(cv.allocation(&market), 0);
+    assert_eq!(cv.unencumbered(), 10000);
+    let shares = token::Client::new(&f.e, &f.lv);
+    let owner_before = shares.balance(&f.b);
+    assert!(cv.try_withdraw(&10000).is_err());
+    assert_eq!(cv.unencumbered(), 10000);
+    assert_eq!(shares.balance(&share_vault), 10000);
+    assert_eq!(shares.balance(&f.b), owner_before);
+    // WTGXX를 이동하지 않고도 기초 SAC 자격 복원만으로 지분 인출이 다시 가능해진다.
+    token::StellarAssetClient::new(&f.e, &f.coll).set_authorized(&f.b, &true);
+    cv.withdraw(&10000);
+    assert_eq!(shares.balance(&f.b), owner_before + 10000);
+    assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.cv), 10000);
+}
+
 // 검증: 9종 실제 WASM으로 개시·상환·부도·청산을 실행하고 호출별 자원 측정값을 출력한다.
 #[test]
 fn all_nine_wasm_contracts_open_repay_and_default_liquidate() {
@@ -758,20 +985,75 @@ fn share_seizure_conversion_rounds_down_even_after_large_donation() {
     }
 }
 
-fn fixed_config(e: &Env, factory: &Address, coll: &Address, cash: &Address) -> AdapterConfig {
-    let mut prices = Vec::new(e);
-    prices.push_back(FixedPrice {
-        asset: coll.clone(),
-        price: 1,
-    });
-    prices.push_back(FixedPrice {
-        asset: cash.clone(),
-        price: 1,
-    });
-    AdapterConfig {
-        factory: factory.clone(),
-        mode: PriceMode::Fixed(prices),
+// 기본 WASM이 별도 고정 어댑터인지, 외부 피드 갱신 없이 같은 평가를 유지하는지 확인한다.
+#[test]
+fn fixed_adapter_wasm_is_immutable_one_to_one_and_rejects_unknown_assets() {
+    use radius_fixed_price_adapter::FixedPriceAdapterClient;
+    let f = F::wasm();
+    let adapter = FixedPriceAdapterClient::new(&f.e, &f.adapter);
+    assert_eq!(adapter.config().factory, f.factory);
+    for amount in [0, 1, 12345, i128::MAX] {
+        assert_eq!(adapter.quote(&f.coll, &f.cash, &amount), amount);
+        assert_eq!(adapter.amount_for_value(&f.coll, &f.cash, &amount), amount);
     }
+    let unknown =
+        f.e.register_stellar_asset_contract_v2(Address::generate(&f.e))
+            .address();
+    assert!(adapter.try_quote(&unknown, &f.cash, &1).is_err());
+    assert!(adapter.try_quote(&f.coll, &unknown, &1).is_err());
+    assert!(adapter.try_quote(&f.coll, &f.cash, &-1).is_err());
+    assert!(adapter.try_amount_for_value(&f.lv, &f.cash, &-1).is_err());
+    f.e.ledger().set_timestamp(1000 + 365 * DAY);
+    assert_eq!(adapter.quote(&f.coll, &f.cash, &12345), 12345);
+}
+
+#[test]
+fn fixed_adapter_values_only_the_immediate_lending_vault() {
+    use radius_fixed_price_adapter::FixedPriceAdapterClient;
+    let f = F::wasm();
+    f.open();
+    let adapter = FixedPriceAdapterClient::new(&f.e, &f.adapter);
+    let vault = LendingClient::new(&f.e, &f.lv);
+    for shares in [0, 1, 123, 999] {
+        assert_eq!(
+            adapter.quote(&f.lv, &f.cash, &shares),
+            vault.convert_to_assets(&shares)
+        );
+    }
+    token::Client::new(&f.e, &f.cash).transfer(&f.b, &f.lv, &12345);
+    for value in [0, 1, 17, 999] {
+        let shares = adapter.amount_for_value(&f.lv, &f.cash, &value);
+        assert!(adapter.quote(&f.lv, &f.cash, &shares) <= value);
+    }
+}
+
+#[test]
+#[should_panic]
+fn fixed_adapter_rejects_duplicate_assets() {
+    let e = Env::default();
+    let asset = e
+        .register_stellar_asset_contract_v2(Address::generate(&e))
+        .address();
+    e.register(
+        FixedPriceAdapter,
+        (FixedAdapterConfig {
+            factory: Address::generate(&e),
+            assets: soroban_sdk::vec![&e, asset.clone(), asset],
+        },),
+    );
+}
+
+#[test]
+#[should_panic]
+fn fixed_adapter_rejects_empty_policy() {
+    let e = Env::default();
+    e.register(
+        FixedPriceAdapter,
+        (FixedAdapterConfig {
+            factory: Address::generate(&e),
+            assets: Vec::new(&e),
+        },),
+    );
 }
 
 // SEP-40 mutable feed is a test-only dependency; never a production oracle.

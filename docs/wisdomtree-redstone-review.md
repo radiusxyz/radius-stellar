@@ -29,7 +29,7 @@ SAC 주소는 각 code + issuer + Mainnet passphrase로 계산했습니다. 다�
 2. `lastprice({"Stellar":"CCDI4CNUSRI2UYQ2F44VVUB47WNYQL552SQLL5KT6JQHDTTOS4PAWQ5G"})` 결과는 `null`입니다.
 3. 첨부본의 다른 자산도 정확한 SAC 주소로 비교했을 때 21개 목록과 일치하지 않았습니다.
 
-[원시 결과·발행자 플래그·비교 범위 JSON](wisdomtree-redstone-review.json)을 참고하세요.
+[원시 결과·발행자 플래그·비교 범위 JSON](../out/oracles/wisdomtree-redstone-review.json)을 참고하세요.
 이 결과는 조회 시점의 해당 Stellar SEP-40 계약에 한정됩니다. RedStone의 다른 체인·별도
 feed·custom feed가 없다는 뜻은 아닙니다. 같은 BTC/ETH/SPXU 코드의 다른 발행 자산과 혼동하지 않습니다.
 

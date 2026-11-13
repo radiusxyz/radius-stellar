@@ -68,7 +68,7 @@ async function main() {
   const rawAge=option('--max-age',undefined);const maxAge=rawAge===undefined?undefined:Number(rawAge);
   if(rawAge!==undefined&&(!Number.isSafeInteger(maxAge)||maxAge<=0))throw Error('--max-age must be a positive integer');
   const report=await inspect(profile,{maxAge,source:option('--source',undefined)});
-  const out=option('--out',`docs/repo-feed-health.${network}.json`);
+  const out=option('--out',`out/oracles/repo-feed-health.${network}.json`);
   await mkdir(resolve(out,'..'),{recursive:true});
   await writeFile(out,JSON.stringify(report,(_,v)=>typeof v==='bigint'?v.toString():v,2)+'\n');
   console.log(JSON.stringify({report:out,results:report.results,all_prices_fresh:report.all_prices_fresh},null,2));

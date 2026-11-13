@@ -15,7 +15,7 @@ import argparse, hashlib, json, os, re, subprocess, sys
 ROOT = Path(__file__).resolve().parents[1]
 # 빌드 결과와 해시를 보고서에 기록할 9종 컨트랙트 목록이다.
 CONTRACTS = ['collateral_vault', 'collateral_vault_factory', 'lending_vault',
-             'participant_registry', 'price_adapter', 'repo_router',
+             'participant_registry', 'fixed_price_adapter', 'repo_router',
              'repo_market', 'market_factory', 'maturity_controller']
 
 def run(args, log, env):
@@ -76,7 +76,7 @@ def main():
     # 해시는 파일 내용의 식별값으로, 나중에 파일 변경 여부를 비교할 수 있다.
     # 기존 기준 해시와 비교해 합격 여부를 판정하는 과정은 아니다.
     hashes = {}
-    for directory in CONTRACTS + ['repo_types', 'integration_tests', 'vendor/openzeppelin', 'vendor/pyth']:
+    for directory in CONTRACTS + ['price_adapter', 'repo_types', 'integration_tests', 'vendor/openzeppelin', 'vendor/pyth']:
         for path in sorted((ROOT / directory).rglob('*')):
             # 빌드 캐시는 제외하고 Rust 소스와 Cargo 설정·잠금 파일만 수집한다.
             if path.is_file() and 'target' not in path.parts and (path.suffix == '.rs' or path.name in ['Cargo.toml','Cargo.lock']):
@@ -100,7 +100,7 @@ def main():
     # 8. 기계가 읽을 JSON을 저장하고, 렌더러로 사람이 볼 HTML을 생성한다.
     # 같은 경로의 이전 보고서를 덮어쓴다. 앞 단계가 실패하면 이전 보고서가
     # 남을 수 있으므로 보고서 존재만으로 이번 실행 성공을 판단하지 않는다.
-    (ROOT / 'docs/protocol-validation.json').write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + '\n')
+    (ROOT / 'out/protocol-verification/protocol-validation.json').write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + '\n')
     subprocess.run([sys.executable, 'scripts/render_protocol_html.py'], cwd=ROOT, check=True)
     print(f'Total: {evidence["total_passed"]} passed; docs/protocol-implementation.ko.html generated')
 

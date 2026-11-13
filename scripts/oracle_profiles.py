@@ -84,7 +84,7 @@ def main():
  try:result=prepare(p,args.provider,args.dataset)
  except ValueError as e:raise SystemExit(str(e))
  # prepare 완료 전 저장된 RPC 검사에서 해당 주소의 함수명과 네트워크 확인 기록도 요구한다.
- report_path=ROOT/'docs/oracle-network-probe.json'
+ report_path=ROOT/'out/oracles/oracle-network-probe.json'
  if not report_path.exists():raise SystemExit('run scripts/probe_oracles.py first')
  report=json.loads(report_path.read_text())
  entry=next((r for r in report['results']if r['network']==args.network and r['provider']==args.provider and r['dataset']==args.dataset),None)

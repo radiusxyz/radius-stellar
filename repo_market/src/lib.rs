@@ -262,6 +262,36 @@ impl RepoMarket {
         let amount = Self::accrued(e.clone(), holder.clone());
         settle(&e, &holder, &payer, amount);
     }
+    // 양측이 승인한 계산 시각으로 금액을 고정한다. 원장 사이의 시간 변화가
+    // settle·토큰 전송의 서명된 승인 인자를 바꾸지 않도록 하는 공개 네트워크 경로다.
+    // 과거 기준 시각의 이자 할인을 수락하는 고정 대여자의 공동 승인이 반드시 필요하다.
+    pub fn repay_accrued_at(e: Env, holder: Address, payer: Address, as_of: u64) {
+        let c = cfg(&e);
+        payer.require_auth();
+        if c.params.lender != payer {
+            c.params.lender.require_auth()
+        }
+        let p = read(&e, &holder).unwrap();
+        require(
+            &e,
+            p.due > 0 && p.default_at.is_none() && e.ledger().timestamp() < c.params.maturity,
+            Error::Maturity,
+        );
+        require(
+            &e,
+            as_of >= p.opened && as_of <= e.ledger().timestamp(),
+            Error::Maturity,
+        );
+        let amount = radius_repo_types::accrued(
+            &e,
+            p.principal,
+            c.params.rate_bps,
+            as_of - p.opened,
+            c.params.year_basis_days,
+        )
+        .min(p.due);
+        settle(&e, &holder, &payer, amount);
+    }
     // 지분 직접 보유 또는 본인의 지분 볼트 보유를 통해 현재 청구권자인지 확인한다.
     pub fn is_claimant(e: Env, who: Address) -> bool {
         claim(&e, &cfg(&e), &who)

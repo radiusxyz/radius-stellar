@@ -1,6 +1,8 @@
-# 원문 v1.1 기준 Vault 및 승인 경로
+# Vault 및 승인 경로 · Notion 설계 재검증
 
-기준: [기술 아키텍처](repo-infra-on-stellar-technical-architecture.ko.html)의 2.1, 4.1, 4.2, 5.3.
+기준: [Notion 기술 아키텍처](https://app.notion.com/p/40f0727039a681cb9d49e086251226c6)의 2.1, 3, 4, 5.3, 6절. 2026-11-13 재확인.
+
+핵심 개시·상환·부도·청산·재담보 구조는 대체로 일치한다. 다만 **자격 철회 후 재담보 지분을 보유자에게 반환하는 경로는 P-5와 불일치**한다. 아래 재현 결과를 참고한다.
 
 ## 승인 모델 정정
 
@@ -47,7 +49,8 @@ Vault 직접 권한: DebtVault → SAC.transfer(Vault, 차입자, 원금)
 - settle은 시장이 검증한 지급액·잔존 채권을 반영한다. paid가 줄어든 채권보다 클 수 없다.
   이자 할인·손실의 정당성 및 만기/부도 판단은 반드시 고정 Market이 검사해야 한다.
 - Vault는 Market에 콜백하지 않는다. 임의 Market 교체, 관리자 인출, 업그레이드 함수가 없다.
-- 지분 이전/발행은 can_receive를 검사한다. 출금·상환에는 별도 자격 게이트가 없다.
+- 지분 이전/발행은 can_receive를 검사한다. 현금 환매·상환에는 별도 자격 게이트가 없다.
+  단, CollateralVault의 자유 지분을 자기 지갑으로 반환할 때도 지분 transfer 검사가 적용되는 결함이 있다(R-1).
 - SAC 승인/동결은 별개이며 실제 전송에서 적용된다. direct deposit에는 사전 allowance가 불필요하다.
 
 ## CollateralVault와 인터페이스 차이
@@ -57,24 +60,61 @@ Vault 직접 권한: DebtVault → SAC.transfer(Vault, 차입자, 원금)
 seize(market, recipient, amount)로 시장을 명시하고 그 주소의 require_auth를 확인한다.
 Factory의 compute_address는 원문의 vault_address와 같은 역할이다.
 
-## 통합 가격 어댑터
+## 고정 가격 어댑터
 
-기존 FixedPriceAdapter는 `PriceAdapter` 하나로 통합했습니다. 배포 시 Fixed 비율 또는
-SEP-40 Oracle 모드를 고정하며, mode/feed/base/decimals/max_age/자산 매핑 변경 API는 없습니다.
-평가 실패 시 자동 고정 가격 전환은 없습니다. 상환·자유 담보 인출에는 가격을 조회하지 않고,
-만기 도달 자체의 부도 선언도 가격 없이 처리합니다. 만기 전 담보 부족 판단과 청산은
-유효한 가격이 필요합니다. 실제 제공자·피드는 미선정이며 테스트는 MockFeed입니다.
-[설정·검증 상세](../price_adapter/README.md)를 참고하세요.
+기본 배포는 전용 `FixedPriceAdapter`다. 배포 시 지정한 SAC를 소수점 보정 후 1:1로 평가하고,
+등록된 LendingVault 지분은 직하위 볼트의 `convert_to_assets`로 환산한다.
+외부 가격 피드, 가격 업데이트, 관리자, 업그레이드 함수는 없다.
+주소와 자산 목록은 불변이며 다른 평가 방식을 사용하려면 새 어댑터와 Factory/Market이 필요하다.
+상환·담보 해제에는 가격을 조회하지 않는다.
+[설정·API](../fixed_price_adapter/README.md)를 참고한다.
+기존 `price_adapter`의 Fixed/Oracle 모드는 기본 9종과 분리된 회귀 테스트용이다.
+
+## 2026-11-13 설계 재검증
+
+| 흐름 | 판정 | 확인 근거 |
+| --- | --- | --- |
+| 개시 | 일치 | holder의 정확한 호출 트리, 고정 Router 권한, 만기 일치·미도래, 예치·잠금·P2 기록·P1 지급·최종 LTV 검사 및 실패 롤백 |
+| 정상·조기 상환 | 일치 | 약정 P2 상환, 경과 이자 상환은 고정 lender 공동 승인, 만기 후 P2 불변 |
+| 부도·청산 | 일치 | 미상환·만기/미치유 기한, 통지 기간의 현재 청구권자/대리인, 부도 후 우선 기간·할인·사다리, 수령 실패 시 현금도 롤백 |
+| 재담보·승계 | 일치 | 깊이 3, 상위 만기 ≤ 하위 만기, LV 지분 압류로 청구권자 승계, 원담보는 최하단 볼트 유지 |
+| 회수·공유 볼트 격리 | 일치 | 자유 잔고 우선 차감, 잔여 부족분 비례 배분, 시장별 할당 압류·해제, 다른 시장에 교차 부도 없음 |
+| 가격 | 일치 | 전용 FixedPriceAdapter, 지정 SAC 1:1·직하위 LV 지분 평가 |
+| 자격 철회 후 상위 repo 상환·해제 | 일치 | Registry pause·기초 담보 자격 철회 중에도 현금 상환과 release 성공 |
+| 자격 철회 후 자유 LV 지분 인출 | **불일치 · 미수정** | CollateralVault.withdraw → LV.transfer → receipt → Factory.can_receive에서 기초 SAC 자격을 다시 검사하여 반환 실패 |
+
+재실행 결과: 프로토콜 98개(통합 59개 포함), 콘솔 9개 통과. 프로토콜 테스트 1개는 아래 불일치의 현재 동작을 재현하는 검사이며 설계 적합성 통과로 집계하지 않는다. 계약 Rust 소스와 기존 WASM 해시가 이전 빌드와 일치함을 확인한 뒤 해당 WASM으로 재실행했다.
+
+### R-1 · 자격 철회 후 재담보 지분 반환 차단
+
+- 중요도: 높음. 설계 4.2절, 6.1절 P-5의 퇴장 보장과 충돌한다.
+- 재현: B가 LV1 지분 10,000으로 M2를 개시 → B의 기초 WTGXX SAC 승인 철회 → 신규 개시 pause → B가 M2 전액 상환 → 할당 해제 성공 → 자유 LV1 지분 인출 실패.
+- 실패 후 지분은 B의 CollateralVault에 그대로 있고, 기초 WTGXX는 A의 볼트에 그대로다.
+- B의 WTGXX 자격만 복원하면 같은 LV1 지분 인출이 성공한다. 이 인출은 WTGXX SAC를 전송하는 작업이 아니므로, 기초 담보 SAC의 네트워크 전송 제한과 구분해야 한다.
+- 원인: `lending_vault/src/lib.rs`의 `transfer`가 모든 수령에 `receipt`를 적용한다. `market_factory/src/lib.rs`의 `can_receive`는 지분 보유자의 기초 SAC 승인이 false이면 자기 지갑으로의 반환도 거부한다.
+- 재현 테스트: `review_revoked_holder_can_repay_but_share_return_is_blocked`. 현재 차단과 원상태 보존을 확인하는 테스트이며, 통과가 설계 충족을 뜻하지 않는다.
+- 보완 방향: 팩토리 출처가 확인된 지분 CollateralVault에서 해당 소유자로 반환하는 경로를 구분하고, 실제 자유 잔고 인출에만 예외를 적용해야 한다. 신규 지분 수령·청산 수령의 자격 검사와 할당 압류 제한은 유지해야 한다.
+- 이번 재검증에서는 계약 동작을 바꾸지 않았다. 위 반환 예외는 별도 구현·권한·실패 경로 검증이 필요하다.
+
+### 설계보다 확장되거나 추가 확인이 필요한 부분
+
+- `RepoRouter.batch`, `year_basis_days`, `repay_accrued_at`은 기존 확장이다. 기본 개시 경로와 불변 조건을 대체하지 않는다.
+- `repay_accrued_at`은 payer와 고정 lender가 계산 시각까지 승인하는 경로이며, 양측이 동의한 과거 시각의 이자 할인도 허용한다.
+- `LendingVault`의 실제 Rust 계약명은 `DebtVault`다. OpenZeppelin 원본을 그대로 배포하는 것이 아니라 고정 대여자·채권 회계·수령 정책을 추가한 계약이다.
+- `liquidation_ltv`는 저장·범위 검사되지만 현재 사다리 계산에는 사용하지 않는다. 설계 4.3절에 따라 사다리는 `borrow_ltv`에서 0으로 감소한다. 두 파라미터의 목적은 설계에서 명확하게 구분할 필요가 있다.
+- 통지·우선·사다리 기간 24시간, 2·3단계 LTV 85%/78%는 파일럿 예시다. 콘솔의 짧은 시험 기간과 동일하다고 보지 않는다.
+- 계약별 90% 라인 커버리지, I-3/I-4 각각 1,000개 무작위 시퀀스, 설계의 가장 무거운 세 흐름·할당 10개의 리소스와 최신 네트워크 한도 비교는 이번 검증에서 완료하지 않았다.
+- 이번 검증은 로컬 SDK/WASM이다. WisdomTree API 지원, 실제 자산 승인, 새 계약의 공개 네트워크 배포 완료를 입증하지 않는다.
 
 ## 전체 구현 및 검증 범위
 
 2.1의 9개 컨트랙트가 별도 WASM으로 구현되었습니다. `repo_router`, `repo_market`,
-`market_factory`, `participant_registry`, `maturity_controller`, `price_adapter`가
+`market_factory`, `participant_registry`, `maturity_controller`, `fixed_price_adapter`가
 실제 Vault와 연결됩니다. `integration_tests`는 실제 구현을 사용하며 9개 전부 WASM으로
 실행하는 개시·상환·부도·청산 사례도 포함합니다.
 기존 `lending_vault/src/test.rs`의 작은 Router/Market/Registry는 Vault 단위 테스트 대역으로 유지합니다.
 
-[구현 HTML](protocol-implementation.ko.html)과 [검증 증빙](protocol-validation.json)을 참고하세요.
+[구현 HTML](protocol-implementation.ko.html)과 [검증 증빙](../out/protocol-verification/protocol-validation.json)을 참고하세요.
 네트워크 배포, 외부 감사, 실제 발행자 승인, 90% 커버리지, 모든 불변식별 상태기반
 1,000개 시퀀스 검증은 완료되지 않았습니다. 기존 CollateralVault의 1,000개 시퀀스와
 새 계산 속성 시퀀스는 이 전체 검증 요구사항을 대신하지 않습니다.
@@ -84,7 +124,8 @@ SEP-40 Oracle 모드를 고정하며, mode/feed/base/decimals/max_age/자산 매
 기존 ABI와 호환되지 않으므로 기존 배포 업그레이드가 아닌 신규 배포·바인딩 생성이 필요하다.
 
 ```sh
-make -C lending_vault test
-make -C lending_vault build
-make -C collateral_vault test
+make protocol-build
+cargo test --manifest-path integration_tests/Cargo.toml --locked --offline
+cargo test --manifest-path lending_vault/Cargo.toml --locked --offline
+cargo test --manifest-path collateral_vault/Cargo.toml --locked --offline
 ```

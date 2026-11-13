@@ -5,7 +5,7 @@ Radius Repo 인프라의 2.1 설계를 구현한 Stellar 스마트 컨트랙트 
 **[구현 구조·호출·권한·검증 HTML](docs/protocol-implementation.ko.html)** 을 브라우저에서 열면
 9개 컨트랙트 구조도와 개시·상환·부도·청산·재담보 흐름을 볼 수 있습니다.
 [설계 원문 v1.1](docs/repo-infra-on-stellar-technical-architecture.ko.html)과
-[실행 증빙 JSON](docs/protocol-validation.json)도 함께 제공합니다.
+[실행 증빙 JSON](out/protocol-verification/protocol-validation.json)도 함께 제공합니다.
 
 현재 범위는 **9개 독립 WASM 구현, 로컬 통합 테스트, mock 자산을 사용하는 Testnet 검증 콘솔**입니다.
 Mainnet 배포, 실제 자산 발행자 승인, 외부 감사 및 운영 키퍼는 아직 수행하지 않았습니다.
@@ -22,7 +22,8 @@ Mainnet 배포, 실제 자산 발행자 승인, 외부 감사 및 운영 키퍼�
 | `lending_vault/` | 시장별 현금·SEP-56 Vault·SEP-41 청구권 지분 |
 | `maturity_controller/` | 통지 기간·청구권자·대리인 확인 및 부도 선언 |
 | `participant_registry/` | SAC 자격·신규 개시 pause·대리인 |
-| `price_adapter/` | Fixed/SEP-40 Oracle 모드·직하위 지분 평가 |
+| `fixed_price_adapter/` | 불변 1:1 SAC 평가·직하위 LendingVault 지분 평가 |
+| `price_adapter/` | 기본 배포에서 제외한 기존 외부 오라클 구현·회귀 테스트 |
 | `repo_types/` | 공통 데이터·클라이언트 인터페이스·안전한 계산 |
 | `integration_tests/` | 실제 계약 구현·WASM 연결 및 9개 전체 WASM 테스트 |
 | `vendor/openzeppelin/` | OpenZeppelin 0.8.0 원본, MIT 라이선스, SDK 29 연결 조정 |
@@ -43,7 +44,7 @@ make protocol-report  # 마지막 증빙으로 HTML만 재생성
 `artifacts/`와 `out/`은 버전 관리에서 제외합니다. 소스·산출물 해시는 증빙 JSON에 기록합니다.
 통합 테스트의 `include_bytes!`에 WASM이 필요하므로 먼저 빌드하거나 `make protocol-test`를 사용하세요.
 
-가격 정책은 [PriceAdapter 설정](price_adapter/README.md)을 참고하세요. RedStone·Reflector·Band·DIA·Pyth·Chainlink와 Mainnet/Testnet 설정은 [제공자 가이드](docs/oracle-providers.md)에 있습니다. 실제 WTGXX/USDM1 피드는 아직 확인되지 않았습니다.
+기본 가격 정책은 [FixedPriceAdapter](fixed_price_adapter/README.md)입니다. WTGXX와 현금은 소수점 보정 후 1:1, 재담보 지분은 직하위 LendingVault의 `convert_to_assets`로 평가합니다. 외부 오라클은 사용하지 않습니다. [구현 구조·호출 흐름](docs/protocol-implementation.ko.html)를 참고하세요. 기존 [외부 오라클 구현](price_adapter/README.md)은 회귀 테스트용으로 별도 보존합니다.
 
 각 컨트랙트의 README 및 [승인 규칙](docs/vault-authorization.md)을 참고하세요.
 
@@ -63,7 +64,7 @@ make protocol-report  # 마지막 증빙으로 HTML만 재생성
 
 [스크립트별 사용법](scripts/README.md)을 참고하세요. `make build`는 프로토콜 빌드,
 `make test`는 로컬 전체 검증을 실행합니다. `make fmt`는 현재 Rust 프로젝트의 형식을 정리합니다.
-Testnet 전체 배포와 거래 명령은 [Testnet 콘솔 사용 설명서](docs/testnet-console.ko.md)에 정리했습니다.
+Testnet 배포·거래 명령은 [스크립트 사용법](scripts/README.md)을 참고하세요.
 구형 P0 도구와 그 전용 테스트는 제거했으며, 과거 검증 JSON은 이력 자료로만 보존합니다.
 
 ## 프론트엔드

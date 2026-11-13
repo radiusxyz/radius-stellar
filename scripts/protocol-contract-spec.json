@@ -107,7 +107,8 @@
       "implementation_notes": [
         "현재 seize의 실제 인자는 (market, recipient, amount)입니다. market을 명시하고 등록 시장 여부·market.require_auth()·그 시장 배정 한도를 함께 검사합니다.",
         "withdraw에는 Radius의 별도 자격 검사가 없지만 실제 토큰 전송에는 SAC의 동결·승인 상태가 적용됩니다. “언제든 인출”은 자유 잔고와 토큰 전송 조건이 충족되는 경우입니다.",
-        "sync_balance는 누구나 호출할 수 있는 상태 변경 함수입니다. 단순 잔고 조회와 구분합니다."
+        "sync_balance는 누구나 호출할 수 있는 상태 변경 함수입니다. 단순 잔고 조회와 구분합니다.",
+        "2026-11-13 재검증 R-1: 기초 SAC 승인이 철회된 보유자에게 자유 LV 지분을 반환할 때도 LV.transfer의 수령 자격 검사가 적용되어 인출이 막힙니다. 설계 P-5와 불일치하며 미수정입니다. 현금 상환·할당 해제는 가능합니다."
       ],
       "name": "CollateralVault"
     },
@@ -278,7 +279,8 @@
         "Draft는 표준이 아직 확정되지 않았다는 뜻이며 라이선스 부재나 사용 금지를 뜻하지 않습니다. OpenZeppelin 코드는 MIT 라이선스입니다. SEP-56 초안과 인터페이스가 대응한다는 설명과 전체 표준 준수 검증 완료는 구분합니다.",
         "재사용: 토큰·allowance, 예치/인출 내부 처리, 이벤트. 확장: 고정 대여자·Market 권한, 수령 자격, pay_out·settle, 현금 + 미상환 채권 장부가 기반 가격·출금 한도.",
         "deposit의 from은 고정 lender여야 합니다. operator가 다르면 from과 operator 양쪽 승인 및 현금 SAC allowance가 필요합니다. receiver가 지분을 받으며 operator에게 자동 보상하는 구조가 아닙니다.",
-        "지분 수령 정책은 MarketFactory.can_receive가 Registry 자격과 정식 CollateralVault 출처를 함께 확인합니다. 임의의 CollateralVault 주소가 모두 허용되는 것은 아닙니다."
+        "지분 수령 정책은 MarketFactory.can_receive가 Registry 자격과 정식 CollateralVault 출처를 함께 확인합니다. 임의의 CollateralVault 주소가 모두 허용되는 것은 아닙니다.",
+        "2026-11-13 재검증 R-1: 기초 SAC 승인이 철회된 보유자에게 자유 LV 지분을 반환할 때도 LV.transfer의 수령 자격 검사가 적용되어 인출이 막힙니다. 설계 P-5와 불일치하며 미수정입니다. 현금 상환·할당 해제는 가능합니다."
       ],
       "name": "DebtVault"
     },
@@ -369,9 +371,9 @@
         }
       ],
       "implementation_notes": [
-        "현재 구현 이름은 PriceAdapter입니다. Fixed와 Oracle 중 모드를 배포 시 고정하며 설정을 임의 변경하는 API는 없습니다.",
-        "Fixed는 설정한 가격 비율과 토큰 소수점으로 환산합니다. 1:1은 설정 예시입니다. Oracle 모드는 제공자별 가격을 검증하고 가격 장애 시 Fixed로 자동 전환하지 않습니다.",
-        "quote와 amount_for_value로 양방향 수량·가치를 환산합니다. LV 지분은 하위 Vault의 convert_to_assets를 사용합니다. update_prices는 Pyth 서명 업데이트의 검증·캐시 경로입니다."
+        "2026-11-13: 기본 구현은 별도 fixed_price_adapter의 FixedPriceAdapter입니다. Factory 주소와 SAC 목록은 생성 시 고정합니다.",
+        "기초 담보는 소수점 보정 후 1:1입니다. 외부 가격 피드·가격 변경·업그레이드 API가 없습니다.",
+        "quote와 amount_for_value로 양방향 환산합니다. 등록된 LV 지분은 직하위 Vault의 convert_to_assets로 평가합니다. 기존 price_adapter는 별도 회귀 테스트용으로 보존합니다."
       ],
       "name": "FixedPriceAdapter"
     },

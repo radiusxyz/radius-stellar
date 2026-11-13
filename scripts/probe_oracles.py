@@ -40,5 +40,6 @@ def main():
   except Exception as e:network_checks[net]={'status':'probe_error','error':str(e)}
  # 성공·불일치·조회 실패를 함께 JSON에 저장한다. checked_date는 현재 코드에 고정된 날짜다.
  report={'network_checks':network_checks,'kind':'read_only_rpc_abi_probe','checked_date':'2026-11-05','transactions_submitted':0,'results':results}
- (ROOT/'docs/oracle-network-probe.json').write_text(json.dumps(report,indent=2)+'\n')
+ (ROOT/'out/oracles').mkdir(parents=True,exist_ok=True)
+ (ROOT/'out/oracles/oracle-network-probe.json').write_text(json.dumps(report,indent=2)+'\n')
 if __name__=='__main__':main()
