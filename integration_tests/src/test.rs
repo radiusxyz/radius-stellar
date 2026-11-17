@@ -27,6 +27,7 @@ const DAY: u64 = 86400;
 const CV: &[u8] = include_bytes!("../../artifacts/radius_collateral_vault.wasm");
 const LV: &[u8] = include_bytes!("../../artifacts/radius_lending_vault.wasm");
 const MARKET: &[u8] = include_bytes!("../../artifacts/radius_repo_market.wasm");
+// 프로토콜 통합 환경. a=기초 차입자, b=대여자, third=제3자이며 cv/lv/m은 담보 볼트·현금 볼트·마켓이다.
 struct F {
     e: Env,
     admin: Address,
@@ -219,8 +220,8 @@ impl F {
         ca.set_authorized(&predicted, &true);
         let cv = CollateralVaultFactoryClient::new(&e, &vf).deploy(&a, &coll);
         assert_eq!(cv, predicted);
-        // Root invocations keep SDK resource-limit checks enabled. Reset only
-        // the cumulative harness budget used by setup and mock-auth bookkeeping.
+        // 실제 최상위 호출의 SDK 자원 제한 검사는 유지한다. 환경 구성과
+        // 모의 승인 준비에서 누적된 테스트 도구 예산만 초기화한다.
         e.mock_all_auths();
         e.cost_estimate().budget().reset_unlimited();
         Self {
@@ -265,7 +266,11 @@ impl F {
             .declare_default(&self.m, &self.a, &self.b, &self.b);
     }
 }
-// 검증: 실제 팩토리로 만든 시장에서 개시·P2 상환·담보와 현금 인출을 확인한다. 만기 전 상환 사례다.
+// [유형: 실제 계약 혼합 통합]
+// 검증 대상: 실제 팩토리로 만든 시장에서 개시·P2 상환·담보와 현금 인출을 확인한다. 만기 전 상환 사례다.
+// 사전 조건: 실제 팩토리로 생성한 마켓·현금 볼트·담보 볼트를 준비한다.
+// 실행: 담보 10,000으로 원금 9,000을 빌린 뒤 만기 전 P2를 상환하고 담보·유휴 현금을 인출한다.
+// 기대 결과: P2=9,090 정산 후 채무·할당이 0이 되고 담보가 소유자에게 돌아온다.
 #[test]
 fn real_factories_open_repay_and_exit() {
     let f = F::new();
@@ -283,7 +288,11 @@ fn real_factories_open_repay_and_exit() {
     );
     assert_eq!(f.market().amount_due(&f.a), 0);
 }
-// 검증: 최종 담보 검사 실패 시 담보·현금·포지션이 함께 롤백되는지 확인한다.
+// [유형: 실제 계약 혼합 통합 · 실패·롤백]
+// 검증 대상: 최종 담보 검사 실패 시 담보·현금·포지션이 함께 롤백되는지 확인한다.
+// 사전 조건: 담보와 대출 현금이 준비되어 있지만 최종 LTV를 통과하지 못하는 개시 조건을 만든다.
+// 실행: 예치·잠금·현금 지급 이후 최종 검사에서 거부되도록 개시한다.
+// 기대 결과: 같은 거래의 담보·현금·포지션 변경이 모두 취소된다.
 #[test]
 fn final_check_failure_reverts_collateral_cash_and_position() {
     let f = F::new();
@@ -295,7 +304,11 @@ fn final_check_failure_reverts_collateral_cash_and_position() {
     assert_eq!(token::Client::new(&f.e, &f.cash).balance(&f.a), 100_000);
     assert!(f.market().position(&f.a).is_none());
 }
-// 검증: 신규 개시 중지 중에도 기존 채무 상환과 자유 담보 인출이 가능한지 확인한다.
+// [유형: 실제 계약 혼합 통합]
+// 검증 대상: 신규 개시 중지 중에도 기존 채무 상환과 자유 담보 인출이 가능한지 확인한다.
+// 사전 조건: 기존 포지션을 개시한 뒤 Registry의 신규 개시를 중지한다.
+// 실행: 새 개시를 시도하고 기존 포지션의 상환·자유 담보 인출을 실행한다.
+// 기대 결과: 새 대출만 거부되고 기존 거래의 종료 경로는 유지된다.
 #[test]
 fn pause_blocks_opening_but_not_repayment_withdrawal() {
     let f = F::new();
@@ -307,7 +320,11 @@ fn pause_blocks_opening_but_not_repayment_withdrawal() {
         .try_open(&f.a, &f.m, &10000, &10000, &9000, &(1000 + 30 * DAY))
         .is_err());
 }
-// 검증: 차입자 서명 호출 트리를 검사하고 Router를 우회한 직접 개시를 거부한다.
+// [유형: 실제 계약 혼합 통합 · 권한]
+// 검증 대상: 차입자 서명 호출 트리를 검사하고 Router를 우회한 직접 개시를 거부한다.
+// 사전 조건: 차입자의 승인 대역을 제한해 실제 호출 트리와 비교한다.
+// 실행: 직접 Market 개시 및 불완전한 승인을 시도한 뒤 정확한 Router 승인 트리를 제공한다.
+// 기대 결과: 고정 Router와 보유자 동의를 우회하지 못하며 올바른 호출 트리만 성공한다.
 #[test]
 fn exact_borrower_tree_and_router_bypass_rejection() {
     let f = F::new();
@@ -354,7 +371,11 @@ fn exact_borrower_tree_and_router_bypass_rejection() {
     assert_eq!(f.e.auths().len(), 1);
     assert_eq!(f.e.auths()[0].0, f.a);
 }
-// 검증: 서명한 만기와 시장 만기의 일치 및 현금 자산 동결의 적용을 확인한다.
+// [유형: 실제 계약 혼합 통합]
+// 검증 대상: 서명한 만기와 시장 만기의 일치 및 현금 자산 동결의 적용을 확인한다.
+// 사전 조건: 서명한 만기·마켓 만기와 현금 SAC 승인 상태를 바꿀 수 있는 환경을 준비한다.
+// 실행: 만기 불일치와 현금 동결 상태에서 개시를 시도한다.
+// 기대 결과: 잘못된 만기나 전송 불가 현금으로 포지션이 남지 않는다.
 #[test]
 fn signed_maturity_and_asset_freeze_are_enforced() {
     let f = F::new();
@@ -367,7 +388,11 @@ fn signed_maturity_and_asset_freeze_are_enforced() {
         .is_err());
     assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
 }
-// 검증: 발생 이자 상환에 지급자뿐 아니라 대여자 동의가 필요한지 확인한다.
+// [유형: 실제 계약 혼합 통합 · 권한]
+// 검증 대상: 발생 이자 상환에 지급자뿐 아니라 대여자 동의가 필요한지 확인한다.
+// 사전 조건: 만기 전 활성 채무와 경과 이자 할인 상환을 준비한다.
+// 실행: 대여자 동의 없는 호출과 필요한 공동 승인을 갖춘 호출을 비교한다.
+// 기대 결과: 할인 상환에는 지급자 외에 고정 대여자의 동의도 필요하다.
 #[test]
 fn accrued_repayment_requires_lender_consent() {
     let f = F::new();
@@ -383,7 +408,11 @@ fn accrued_repayment_requires_lender_consent() {
     assert!(auth.iter().any(|(a, _)| a == &f.b));
     assert_eq!(f.market().amount_due(&f.a), 0);
 }
-// 검증: 양측이 승인한 계산 시각 이후 원장이 진행해도 정확한 승인 트리와 금액이 유지된다.
+// [유형: 전체 WASM 통합 · 권한]
+// 검증 대상: 양측이 승인한 계산 시각 이후 원장이 진행해도 정확한 승인 트리와 금액이 유지된다.
+// 사전 조건: 전체 WASM 환경에서 양측이 특정 as_of와 정산·토큰 전송 금액에 서명한다.
+// 실행: 원장 시각을 진행한 뒤 동일한 승인 트리로 repay_accrued_at을 실행한다.
+// 기대 결과: 실행 시각이 바뀌어도 합의한 계산 시각·정산 금액은 유지되고 필요한 양측 승인으로 상환된다.
 #[test]
 fn agreed_accrual_time_keeps_exact_authorization_valid_across_ledgers() {
     let f = F::wasm();
@@ -440,6 +469,11 @@ fn agreed_accrual_time_keeps_exact_authorization_valid_across_ledgers() {
     assert_eq!(token::Client::new(&f.e, &f.cash).balance(&f.a), 99997);
 }
 
+// [유형: 전체 WASM 통합]
+// 검증 대상: 합의한 계산 시각이 개시 전·미래이면 거부하고 만기·상환 완료 포지션에도 할인 상환을 허용하지 않는다.
+// 사전 조건: 전체 WASM의 활성 포지션과 개시 시각·만기를 준비한다.
+// 실행: 개시 전·미래 as_of를 지정하고 만기 도달·상환 완료 뒤에도 할인 상환을 시도한다.
+// 기대 결과: 각 시각·상태 경계를 벗어난 요청을 거부한다.
 #[test]
 fn agreed_accrual_time_rejects_future_preopen_maturity_and_repaid_positions() {
     let f = F::wasm();
@@ -453,7 +487,11 @@ fn agreed_accrual_time_rejects_future_preopen_maturity_and_repaid_positions() {
     f.market().repay(&f.a, &f.a);
     assert!(f.market().try_repay_accrued_at(&f.a, &f.a, &2000).is_err());
 }
-// 검증: 청구권자·대리인의 부도 권한과 통지 기간 종료 후 공개 호출 경계를 검사한다.
+// [유형: 실제 계약 혼합 통합 · 권한]
+// 검증 대상: 청구권자·대리인의 부도 권한과 통지 기간 종료 후 공개 호출 경계를 검사한다.
+// 사전 조건: 청구권자·일반 참여자·대리인을 가진 미상환 포지션을 준비한다.
+// 실행: 만기 전, 통지 기간 중, 위임 후, 통지 종료 시점의 부도 선언을 비교한다.
+// 기대 결과: 만기 전 선언은 막고 통지 중에는 청구권자·대리인만, 종료 후에는 일반 선언자도 허용한다.
 #[test]
 fn claimant_and_delegated_default_and_public_notice_boundary() {
     let f = F::new();
@@ -473,7 +511,11 @@ fn claimant_and_delegated_default_and_public_notice_boundary() {
     MaturityControllerClient::new(&f.e, &f.controller)
         .declare_default(&f.m, &f.a, &f.third, &f.third);
 }
-// 검증: 만기와 공개 부도 선언의 통지 종료 직전·정확한 경계를 확인한다.
+// [유형: 전체 WASM 통합]
+// 검증 대상: 만기와 공개 부도 선언의 통지 종료 직전·정확한 경계를 확인한다.
+// 사전 조건: 전체 WASM 환경에서 만기와 통지 종료 시각을 읽는다.
+// 실행: 각 경계 1초 전과 정확한 경계에서 부도 선언을 시도한다.
+// 기대 결과: 경계 이전 거부와 경계 도달 후 허용을 구분한다.
 #[test]
 fn maturity_and_public_notice_exact_second_boundaries() {
     let f = F::wasm();
@@ -503,7 +545,11 @@ fn maturity_and_public_notice_exact_second_boundaries() {
     assert!(f.market().position(&f.a).unwrap().default_at.is_some());
 }
 
-// 검증: 우선 청산 기간 종료 1초 전에는 제3자를 막고 정확한 종료 시점에는 허용한다.
+// [유형: 전체 WASM 통합]
+// 검증 대상: 우선 청산 기간 종료 1초 전에는 제3자를 막고 정확한 종료 시점에는 허용한다.
+// 사전 조건: 전체 WASM 포지션을 부도 처리하고 대여자 우선 기간을 준비한다.
+// 실행: 우선 기간 종료 1초 전과 정확한 종료 시점에 제3자가 청산한다.
+// 기대 결과: 조기 시도는 상태를 보존하며 실패하고 기간 종료 뒤에는 허용된다.
 #[test]
 fn third_party_liquidation_priority_exact_second_boundary() {
     let f = F::wasm();
@@ -527,7 +573,11 @@ fn third_party_liquidation_priority_exact_second_boundary() {
     assert_eq!(f.market().amount_due(&f.a), 0);
 }
 
-// 검증: 상환 완료 후 추가 조기 상환과 만기 부도 선언이 거부되고 현금이 보존된다.
+// [유형: 전체 WASM 통합]
+// 검증 대상: 상환 완료 후 추가 조기 상환과 만기 부도 선언이 거부되고 현금이 보존된다.
+// 사전 조건: 전체 WASM 포지션을 전액 상환한다.
+// 실행: 추가 할인 상환을 시도하고 만기 도달 뒤 부도도 선언한다.
+// 기대 결과: 이미 닫힌 채무에 추가 수납·부도·할당 변경이 생기지 않는다.
 #[test]
 fn repaid_position_rejects_accrued_repayment_and_maturity_default() {
     let f = F::wasm();
@@ -546,7 +596,11 @@ fn repaid_position_rejects_accrued_repayment_and_maturity_default() {
     assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
 }
 
-// 검증: 전체 WASM 환경에서 만기 상환·담보 반환·전체 지분 환매와 가상 자산 반올림을 확인한다.
+// [유형: 전체 WASM 통합 · 회계·반올림]
+// 검증 대상: 전체 WASM 환경에서 만기 상환·담보 반환·전체 지분 환매와 가상 자산 반올림을 확인한다.
+// 사전 조건: 전체 WASM 포지션을 만기까지 진행한다.
+// 실행: P2를 상환하고 담보를 인출한 뒤 대여자의 전 지분을 환매한다.
+// 기대 결과: 채무·할당이 해제되고 실제 지분 환산의 가상 자산 반올림 잔액까지 일치한다.
 #[test]
 fn matured_repayment_returns_collateral_and_redeems_all_lender_shares() {
     let f = F::wasm();
@@ -576,7 +630,11 @@ fn matured_repayment_returns_collateral_and_redeems_all_lender_shares() {
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.a), 1_000_000);
 }
 
-// 검증: 청구권자 우선 기간, 시간별 청산 기준, 제3자 할인과 수령 담보량을 확인한다.
+// [유형: 실제 계약 혼합 통합]
+// 검증 대상: 청구권자 우선 기간, 시간별 청산 기준, 제3자 할인과 수령 담보량을 확인한다.
+// 사전 조건: 만기 부도 포지션과 제3자 청산인을 준비한다.
+// 실행: 우선 기간 중 청산을 거부하고 사다리 시작·중간·끝과 이후 할인 청산을 확인한다.
+// 기대 결과: 임계값은 9,200→4,600→0이며 제3자에게 설정한 할인에 맞는 담보를 지급한다.
 #[test]
 fn claimant_priority_and_third_party_discount() {
     let f = F::new();
@@ -597,7 +655,11 @@ fn claimant_priority_and_third_party_discount() {
     assert_eq!(f.market().amount_due(&f.a), 0);
     assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
 }
-// 검증: 수령 승인 철회 시 청산과 현금 지급이 롤백되고 복구 후 무할인 청산되는지 확인한다.
+// [유형: 실제 계약 혼합 통합 · 실패·롤백]
+// 검증 대상: 수령 승인 철회 시 청산과 현금 지급이 롤백되고 복구 후 무할인 청산되는지 확인한다.
+// 사전 조건: 청구권자의 담보 수령 승인을 철회한 부도 포지션을 준비한다.
+// 실행: 무할인 청산을 시도한 뒤 승인을 복원해 재시도한다.
+// 기대 결과: 수령 실패 시 현금·채무를 보존하고 복원 후에는 지급액과 같은 가치의 담보를 받는다.
 #[test]
 fn claimant_liquidates_without_discount_and_recipient_failure_is_atomic() {
     let f = F::new();
@@ -615,7 +677,11 @@ fn claimant_liquidates_without_discount_and_recipient_failure_is_atomic() {
     f.market().liquidate(&f.a, &f.b, &f.b, &9090, &f.b);
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.b), 9090);
 }
-// 검증: 담보 회수 후 부족분 보충으로 정상화하고 다시 부족해진 경우 조기 부도까지 진행한다.
+// [유형: 실제 계약 혼합 통합]
+// 검증 대상: 담보 회수 후 부족분 보충으로 정상화하고 다시 부족해진 경우 조기 부도까지 진행한다.
+// 사전 조건: 활성 담보를 발행자가 회수해 증거금 부족을 만든다.
+// 실행: 보충해 치유한 경우와 다시 부족해진 채 치유 기한이 지난 경우를 실행한다.
+// 기대 결과: 정상 보충은 치유 표시를 지우며 미치유 상태에서만 조기 부도가 가능하다.
 #[test]
 fn clawback_cure_top_up_and_early_default() {
     let f = F::new();
@@ -635,7 +701,11 @@ fn clawback_cure_top_up_and_early_default() {
     MaturityControllerClient::new(&f.e, &f.controller).declare_default(&f.m, &f.a, &f.b, &f.b);
     assert_eq!(f.market().amount_due(&f.a), 9003);
 }
-// 검증: 직접 기부로 부족분을 해소하고 전액 회수 후 담보 소진 채권을 정산한다.
+// [유형: 실제 계약 혼합 통합]
+// 검증 대상: 직접 기부로 부족분을 해소하고 전액 회수 후 담보 소진 채권을 정산한다.
+// 사전 조건: 활성 포지션에서 담보 회수·직접 토큰 전송 경로를 준비한다.
+// 실행: 직접 전송한 담보로 부족을 해소한 뒤 전액 회수·부도·담보 소진 정산을 수행한다.
+// 기대 결과: 치유된 포지션은 조기 부도되지 않고 실제 담보 0인 부도 포지션만 잔여 채권을 손실 정산한다.
 #[test]
 fn direct_donation_clears_cure_and_full_clawback_settles_loss() {
     let f = F::new();
@@ -655,7 +725,11 @@ fn direct_donation_clears_cure_and_full_clawback_settles_loss() {
     f.market().settle_exhausted(&f.a);
     assert_eq!(f.market().amount_due(&f.a), 0);
 }
-// 검증: 가격 환산과 여러 기간·금리의 ACT/360 단리 계산을 기준값과 비교한다.
+// [유형: 실제 계약 혼합 통합]
+// 검증 대상: 가격 환산과 여러 기간·금리의 ACT/360 단리 계산을 기준값과 비교한다.
+// 사전 조건: 고정 어댑터와 네 기간·다섯 금리 조합을 준비한다.
+// 실행: 담보·지분 가격과 독립 정수 계산의 ACT/360 상환액을 비교한다.
+// 기대 결과: 가격 환산과 이자 올림 결과가 참조값에 일치한다.
 #[test]
 fn price_and_act360_reference_cases() {
     let f = F::new();
@@ -687,7 +761,53 @@ impl F {
         CollateralVaultFactoryClient::new(&self.e, &self.vf).deploy(owner, asset)
     }
 }
-// 검증: 재담보 깊이 3과 상위 만기 제한을 확인하고 4단계 생성을 거부한다.
+// [유형: 전체 WASM · 대여자 자격 정책]
+// 사전 조건: 대여자의 기초 담보 승인을 철회하되 현금 승인은 유지한다.
+// 실행: 새 시장 생성·현금 공급·대출·상환·지분 환매를 실행한다.
+// 기대 결과: 담보 승인 없이 대여할 수 있고 차입자·실제 담보 수령자의 담보 자격은 여전히 필요하다.
+#[test]
+fn lender_without_collateral_approval_can_create_fund_and_redeem() {
+    let f = F::wasm();
+    let collateral = token::StellarAssetClient::new(&f.e, &f.coll);
+    collateral.set_authorized(&f.b, &false);
+    let mut params = f.market().config().params;
+    params.rate_bps = 0;
+    let factory = MarketFactoryClient::new(&f.e, &f.factory);
+    // 현금 자격도 없으면 시장 생성은 여전히 거부된다.
+    let cash = token::StellarAssetClient::new(&f.e, &f.cash);
+    cash.set_authorized(&f.b, &false);
+    assert!(factory.try_create_market(&params).is_err());
+    cash.set_authorized(&f.b, &true);
+    let (market, lv) = f.create(&params);
+    assert!(factory.can_receive(&lv, &f.b));
+    assert!(!factory.can_receive(&f.coll, &f.b));
+    // 다른 비승인 수령자에게까지 지분 수령을 허용하지 않는다.
+    collateral.set_authorized(&f.third, &false);
+    assert!(!factory.can_receive(&lv, &f.third));
+    let lender_vault = LendingClient::new(&f.e, &lv);
+    lender_vault.deposit(&20000, &f.b, &f.b, &f.b);
+    let router = RepoRouterClient::new(&f.e, &f.router);
+    collateral.set_authorized(&f.a, &false);
+    assert!(router
+        .try_open(&f.a, &market, &10000, &10000, &8000, &params.maturity)
+        .is_err());
+    collateral.set_authorized(&f.a, &true);
+    router.open(&f.a, &market, &10000, &10000, &8000, &params.maturity);
+    let m = radius_repo_market::RepoMarketClient::new(&f.e, &market);
+    m.repay(&f.a, &f.a);
+    let before = token::Client::new(&f.e, &f.cash).balance(&f.b);
+    lender_vault.withdraw(&20000, &f.b, &f.b, &f.b);
+    assert_eq!(
+        token::Client::new(&f.e, &f.cash).balance(&f.b),
+        before + 20000
+    );
+    assert!(!collateral.authorized(&f.b));
+}
+// [유형: 실제 계약 혼합 통합]
+// 검증 대상: 재담보 깊이 3과 상위 만기 제한을 확인하고 4단계 생성을 거부한다.
+// 사전 조건: 기존 마켓의 지분을 담보로 상위 마켓을 만드는 조건을 준비한다.
+// 실행: 상위 만기 제한과 연속 마켓의 깊이 한도를 검사한다.
+// 기대 결과: 상위 만기는 하위보다 늦을 수 없고 4단계는 거부된다.
 #[test]
 fn three_depth_limit_and_maturity_order_are_enforced() {
     let f = F::new();
@@ -712,7 +832,11 @@ fn three_depth_limit_and_maturity_order_are_enforced() {
         .try_create_market(&p)
         .is_err());
 }
-// 검증: 중간 시장 청산으로 지분과 청구권자 자격이 이전되며 최하단 원담보가 보존되는지 확인한다.
+// [유형: 실제 계약 혼합 통합]
+// 검증 대상: 중간 시장 청산으로 지분과 청구권자 자격이 이전되며 최하단 원담보가 보존되는지 확인한다.
+// 사전 조건: 기초 마켓 LV1 지분으로 상위 M2를 개시한다.
+// 실행: 중간 보유자의 부도·청산으로 위 대여자가 LV1 지분을 인수한다.
+// 기대 결과: 기초 담보와 아래 채무는 그대로이고 새 지분 보유자는 아래 마켓의 부도 선언 권리를 가진다.
 #[test]
 fn step_in_transfers_actual_claim_and_default_right_without_moving_base_collateral() {
     let f = F::new();
@@ -739,7 +863,11 @@ fn step_in_transfers_actual_claim_and_default_right_without_moving_base_collater
     MaturityControllerClient::new(&f.e, &f.controller)
         .declare_default(&f.m, &f.a, &f.third, &f.third);
 }
-// 검증: 한 시장 부도·청산 후에도 같은 볼트의 다른 시장 배정분과 상환이 유지되는지 확인한다.
+// [유형: 실제 계약 혼합 통합]
+// 검증 대상: 한 시장 부도·청산 후에도 같은 볼트의 다른 시장 배정분과 상환이 유지되는지 확인한다.
+// 사전 조건: 동일 소유자·자산 볼트에 서로 다른 두 마켓의 할당을 만든다.
+// 실행: 한 마켓을 부도·청산한 뒤 다른 마켓을 상환하고 자유 담보를 인출한다.
+// 기대 결과: 한 거래의 부도가 다른 거래의 할당·채무 종료를 막지 않는다.
 #[test]
 fn another_market_allocation_and_repayment_survive_default() {
     let f = F::new();
@@ -760,7 +888,11 @@ fn another_market_allocation_and_repayment_survive_default() {
     assert_eq!(c.allocation(&m5), 0);
     c.withdraw(&10910);
 }
-// 검증: 관리자·대리인 권한, SAC 승인 철회, 팩토리 출처에 따른 지분 수령 정책을 검사한다.
+// [유형: 실제 계약 혼합 통합 · 권한]
+// 검증 대상: 관리자·대리인 권한, SAC 승인 철회, 팩토리 출처에 따른 지분 수령 정책을 검사한다.
+// 사전 조건: Registry 관리자·참여자·대리인과 정식 팩토리 지분 볼트를 준비한다.
+// 실행: 무권한 설정, 위임 부여·철회, 기초 승인 철회와 지분 수령 정책을 검사한다.
+// 기대 결과: 권한 없는 설정은 막고 일반 주소와 정식 지분 담보 볼트의 수령 정책을 구분한다.
 #[test]
 fn registry_authority_revocation_delegates_and_canonical_vault_policy() {
     let f = F::new();
@@ -792,7 +924,11 @@ fn registry_authority_revocation_delegates_and_canonical_vault_policy() {
     }]);
     r.pause_openings(&true);
 }
-// 검증: 담보 동결 중 현금 상환과 배정 해제는 가능하지만 실제 담보 출금은 실패하는지 확인한다.
+// [유형: 실제 계약 혼합 통합]
+// 검증 대상: 담보 동결 중 현금 상환과 배정 해제는 가능하지만 실제 담보 출금은 실패하는지 확인한다.
+// 사전 조건: 포지션 개시 뒤 담보 볼트와 보유자의 WTGXX 승인을 철회한다.
+// 실행: 현금으로 전액 상환하고 해제된 담보를 인출하려 한다.
+// 기대 결과: 현금 상환·장부 해제는 성공하지만 실제 동결 담보 전송은 실패한다.
 #[test]
 fn frozen_collateral_still_allows_cash_repayment_and_release() {
     let f = F::new();
@@ -806,11 +942,12 @@ fn frozen_collateral_still_allows_cash_repayment_and_release() {
         .is_err());
 }
 
-// 설계 P-5 대조용 재현: 상위 repo 상환·해제는 되지만, 기초 SAC 자격을 잃은
-// 보유자에게 지분을 반환할 때 LV.transfer의 진입 자격 검사가 퇴장까지 차단한다.
-// 이 테스트의 통과는 현재 차단 동작의 재현이며 P-5 충족을 뜻하지 않는다.
+// [유형: 대여자 지분 반환 회귀 · 전체 WASM]
+// 사전 조건: 전체 WASM에서 LV 지분 재담보 후 보유자의 기초 WTGXX 승인을 철회하고 신규 개시도 중지한다.
+// 실행: 기초 담보 자격 철회·pause 상태에서 상위 채무를 상환하고 자유 지분을 원래 대여자에게 반환한다.
+// 기대 결과: 현금 자격을 유지한 고정 대여자는 기초 담보 자격 없이도 자기 LV 지분을 돌려받는다.
 #[test]
-fn review_revoked_holder_can_repay_but_share_return_is_blocked() {
+fn review_revoked_holder_can_repay_and_receive_own_lender_shares() {
     let f = F::wasm();
     f.open();
     let mut params = f.market().config().params;
@@ -839,18 +976,18 @@ fn review_revoked_holder_can_repay_but_share_return_is_blocked() {
     assert_eq!(cv.unencumbered(), 10000);
     let shares = token::Client::new(&f.e, &f.lv);
     let owner_before = shares.balance(&f.b);
-    assert!(cv.try_withdraw(&10000).is_err());
-    assert_eq!(cv.unencumbered(), 10000);
-    assert_eq!(shares.balance(&share_vault), 10000);
-    assert_eq!(shares.balance(&f.b), owner_before);
-    // WTGXX를 이동하지 않고도 기초 SAC 자격 복원만으로 지분 인출이 다시 가능해진다.
-    token::StellarAssetClient::new(&f.e, &f.coll).set_authorized(&f.b, &true);
     cv.withdraw(&10000);
+    assert_eq!(cv.unencumbered(), 0);
+    assert_eq!(shares.balance(&share_vault), 0);
     assert_eq!(shares.balance(&f.b), owner_before + 10000);
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.cv), 10000);
 }
 
-// 검증: 9종 실제 WASM으로 개시·상환·부도·청산을 실행하고 호출별 자원 측정값을 출력한다.
+// [유형: 전체 WASM 통합]
+// 검증 대상: 9종 실제 WASM으로 개시·상환·부도·청산을 실행하고 호출별 자원 측정값을 출력한다.
+// 사전 조건: 공용 계약을 포함한 기본 9종을 모두 실제 WASM으로 등록한다.
+// 실행: 정상 개시·상환과 별도 포지션의 만기 부도·청산을 실행하고 자원을 출력한다.
+// 기대 결과: 실제 연동 동작을 검증하며 출력 비용은 로컬 측정이다. 공개 네트워크 검증으로 보지 않는다.
 #[test]
 fn all_nine_wasm_contracts_open_repay_and_default_liquidate() {
     let f = F::wasm();
@@ -871,7 +1008,11 @@ fn all_nine_wasm_contracts_open_repay_and_default_liquidate() {
     std::println!("ALL_WASM_LIQUIDATE {:?}", liquidation);
 }
 
-// 검증: 3단계 포지션을 실제로 열고 원담보 토큰이 최하단 볼트에만 남는지 확인한다.
+// [유형: 실제 계약 혼합 통합]
+// 검증 대상: 3단계 포지션을 실제로 열고 원담보 토큰이 최하단 볼트에만 남는지 확인한다.
+// 사전 조건: 기초 SAC와 두 단계의 LV 지분 담보 볼트를 준비한다.
+// 실행: 서로 이른 만기로 세 포지션을 실제 개시한다.
+// 기대 결과: 위 단계에는 지분만 이동하고 원담보는 최하단 볼트에 유지된다.
 #[test]
 fn three_actual_open_positions_keep_original_tokens_at_the_bottom() {
     let f = F::new();
@@ -903,7 +1044,11 @@ fn three_actual_open_positions_keep_original_tokens_at_the_bottom() {
     assert!(radius_repo_market::RepoMarketClient::new(&f.e, &m2).amount_due(&f.b) > 0);
     assert!(radius_repo_market::RepoMarketClient::new(&f.e, &m3).amount_due(&f.third) > 0);
 }
-// 검증: 시장 생성·볼트 배포·지급·부도 처리 등 권한이 필요한 호출을 승인 없이 실행하면 거부되는지 검사한다.
+// [유형: 실제 계약 혼합 통합 · 권한]
+// 검증 대상: 시장 생성·볼트 배포·지급·부도 처리 등 권한이 필요한 호출을 승인 없이 실행하면 거부되는지 검사한다.
+// 사전 조건: 시장·볼트·지급·정산·부도 API를 호출할 환경에서 승인 대역을 제거한다.
+// 실행: 권한이 필요한 진입점을 직접 호출한다.
+// 기대 결과: 각 진입점이 필요한 주체의 승인 없이 상태를 바꾸지 못한다.
 #[test]
 fn all_new_privileged_entries_reject_missing_authority() {
     let f = F::new();
@@ -921,7 +1066,11 @@ fn all_new_privileged_entries_reject_missing_authority() {
         .try_pay_out(&f.a, &100, &101)
         .is_err());
 }
-// 검증: 만료된 시장과 등록되지 않은 담보 출처로 개시·생성할 수 없는지 검사한다.
+// [유형: 실제 계약 혼합 통합]
+// 검증 대상: 만료된 시장과 등록되지 않은 담보 출처로 개시·생성할 수 없는지 검사한다.
+// 사전 조건: 만료된 조건과 미등록 담보 출처를 준비한다.
+// 실행: 새 마켓 생성과 포지션 개시를 시도한다.
+// 기대 결과: 시간 또는 출처 검사를 우회할 수 없다.
 #[test]
 fn expired_markets_and_unregistered_sources_cannot_open_or_create() {
     let f = F::new();
@@ -935,7 +1084,11 @@ fn expired_markets_and_unregistered_sources_cannot_open_or_create() {
         .try_open(&f.a, &f.m, &10000, &10000, &9000, &(1000 + 30 * DAY))
         .is_err());
 }
-// 검증: 부도·청산이 Radius 관리자 서명 없이 진행되며 신규 개시 중지에 막히지 않는지 확인한다.
+// [유형: 실제 계약 혼합 통합 · 권한]
+// 검증 대상: 부도·청산이 Radius 관리자 서명 없이 진행되며 신규 개시 중지에 막히지 않는지 확인한다.
+// 사전 조건: 포지션을 개시한 뒤 신규 개시를 중지한다.
+// 실행: 참여자가 부도를 선언하고 청산을 진행한다.
+// 기대 결과: Radius 관리자 서명이나 신규 개시 허용 없이도 만기·청산 규칙에 따라 종료할 수 있다.
 #[test]
 fn default_and_liquidation_never_require_radius_signature_or_obey_openings_pause() {
     let f = F::new();
@@ -947,7 +1100,11 @@ fn default_and_liquidation_never_require_radius_signature_or_obey_openings_pause
     assert!(!auth.iter().any(|(a, _)| a == &f.admin));
     assert_eq!(f.market().amount_due(&f.a), 0);
 }
-// 검증: 여러 수치 조합에서 계산의 반올림과 단조성 속성이 유지되는지 확인한다.
+// [유형: 속성·상태 전이 · 회계·반올림]
+// 검증 대상: 여러 수치 조합에서 계산의 반올림과 단조성 속성이 유지되는지 확인한다.
+// 사전 조건: 다양한 원금·금리·시간과 분수 입력을 반복 생성한다.
+// 실행: 발생 이자와 내림 환산의 참조 관계·시간 단조성을 비교한다.
+// 기대 결과: 이자가 시간 경과로 감소하지 않고 내림 결과가 입력 범위를 벗어나지 않는다.
 #[test]
 fn arithmetic_property_sequences_preserve_rounding_and_monotonicity() {
     let f = F::new();
@@ -971,7 +1128,11 @@ fn arithmetic_property_sequences_preserve_rounding_and_monotonicity() {
     }
 }
 
-// 검증: 큰 기부로 지분 가격이 오른 경우에도 압류 지분 수량을 과다 올림하지 않는지 검사한다.
+// [유형: 실제 계약 혼합 통합 · 회계·반올림]
+// 검증 대상: 큰 기부로 지분 가격이 오른 경우에도 압류 지분 수량을 과다 올림하지 않는지 검사한다.
+// 사전 조건: 현금 볼트에 큰 금액을 직접 기부해 지분 1개의 가치를 높인다.
+// 실행: 작은 현금 가치들을 압류 지분 수량으로 역환산한다.
+// 기대 결과: 0주가 필요한 경우를 포함해 지급 가치보다 큰 지분을 올림 지급하지 않는다.
 #[test]
 fn share_seizure_conversion_rounds_down_even_after_large_donation() {
     let f = F::new();
@@ -985,7 +1146,10 @@ fn share_seizure_conversion_rounds_down_even_after_large_donation() {
     }
 }
 
-// 기본 WASM이 별도 고정 어댑터인지, 외부 피드 갱신 없이 같은 평가를 유지하는지 확인한다.
+// [유형: 전체 WASM 통합]
+// 사전 조건: 전체 WASM 환경에서 전용 FixedPriceAdapter와 지정 SAC 목록을 준비한다.
+// 실행: 0·일반값·최대값 평가, 미등록 자산·음수 거부, 장기 시간 경과 뒤 평가를 수행한다.
+// 기대 결과: 1:1 평가가 유지되고 외부 피드 갱신 없이 동작하며 목록·수량 검사를 통과해야 한다.
 #[test]
 fn fixed_adapter_wasm_is_immutable_one_to_one_and_rejects_unknown_assets() {
     use radius_fixed_price_adapter::FixedPriceAdapterClient;
@@ -1007,6 +1171,11 @@ fn fixed_adapter_wasm_is_immutable_one_to_one_and_rejects_unknown_assets() {
     assert_eq!(adapter.quote(&f.coll, &f.cash, &12345), 12345);
 }
 
+// [유형: 전체 WASM 통합]
+// 검증 대상: 지분은 직하위 볼트의 자산 환산값으로만 평가하고 지급 지분 수량을 과다 올림하지 않는다.
+// 사전 조건: 전체 WASM의 실제 LV 지분과 현금 기부로 바뀐 지분 가치를 준비한다.
+// 실행: 어댑터 평가를 직하위 convert_to_assets와 비교하고 역환산한다.
+// 기대 결과: 지분 가치는 직하위 볼트 환산값이며 지급하는 지분을 과다 올림하지 않는다.
 #[test]
 fn fixed_adapter_values_only_the_immediate_lending_vault() {
     use radius_fixed_price_adapter::FixedPriceAdapterClient;
@@ -1027,6 +1196,11 @@ fn fixed_adapter_values_only_the_immediate_lending_vault() {
     }
 }
 
+// [유형: 네이티브 생성자 단위]
+// 검증 대상: 같은 SAC 주소를 중복 지정한 고정 어댑터 배포를 거부한다.
+// 사전 조건: 전용 FixedPriceAdapter의 자산 목록에 같은 SAC를 두 번 넣는다.
+// 실행: 생성자를 실행한다.
+// 기대 결과: 중복 설정은 배포 시 실패한다. should_panic이므로 거부되어야 통과한다.
 #[test]
 #[should_panic]
 fn fixed_adapter_rejects_duplicate_assets() {
@@ -1043,6 +1217,11 @@ fn fixed_adapter_rejects_duplicate_assets() {
     );
 }
 
+// [유형: 네이티브 생성자 단위]
+// 검증 대상: 평가 대상 SAC 목록이 빈 고정 어댑터 배포를 거부한다.
+// 사전 조건: 전용 FixedPriceAdapter의 자산 목록을 비운다.
+// 실행: 생성자를 실행한다.
+// 기대 결과: 지원 자산 없는 정책은 배포 시 거부된다.
 #[test]
 #[should_panic]
 fn fixed_adapter_rejects_empty_policy() {
@@ -1056,8 +1235,9 @@ fn fixed_adapter_rejects_empty_policy() {
     );
 }
 
-// SEP-40 mutable feed is a test-only dependency; never a production oracle.
+// 값을 변경할 수 있는 SEP-40 대역은 테스트 전용이며 운영 오라클이 아니다.
 #[soroban_sdk::contract]
+// 가격·시각·메타데이터를 임의 변경하는 시험용 SEP-40 피드다. 실제 외부 가격 지원을 뜻하지 않는다.
 struct MockFeed;
 #[soroban_sdk::contractimpl]
 impl MockFeed {
@@ -1132,7 +1312,11 @@ fn feed_of(f: &F) -> Address {
         _ => panic!("expected oracle"),
     }
 }
-// 검증: 고정 가격 모드가 설정된 명시적 비율로 환산하는지 확인한다.
+// [유형: 별도 가격 정책 회귀]
+// 검증 대상: 고정 가격 모드가 설정된 명시적 비율로 환산하는지 확인한다.
+// 사전 조건: 별도 기존 PriceAdapter에 담보·현금 2:1 정책을 설정한다.
+// 실행: 설정 조회와 양방향 수량 환산을 실행한다.
+// 기대 결과: 설정이 그대로 유지되고 지정 비율과 내림 방식으로 환산된다.
 #[test]
 fn unified_fixed_mode_uses_immutable_explicit_ratios() {
     let f = F::new();
@@ -1155,7 +1339,11 @@ fn unified_fixed_mode_uses_immutable_explicit_ratios() {
     assert_eq!(c.quote(&f.coll, &f.cash, &100), 200);
     assert_eq!(c.amount_for_value(&f.coll, &f.cash, &101), 50);
 }
-// 검증: 담보·현금 양쪽 오라클 가격과 지분의 기초 현금 환산을 함께 확인한다.
+// [유형: 별도 가격 정책 회귀]
+// 검증 대상: 담보·현금 양쪽 오라클 가격과 지분의 기초 현금 환산을 함께 확인한다.
+// 사전 조건: 가격을 제어할 수 있는 SEP-40 피드 대역과 실제 지분 볼트를 준비한다.
+// 실행: 담보·현금 양쪽 가격을 반영해 기초 담보와 지분을 평가한다.
+// 기대 결과: 직하위 현금 수량을 거쳐 지정 피드 비율로 환산한다. 실제 외부 가격 지원 검증은 아니다.
 #[test]
 fn oracle_mode_prices_both_sides_and_resolves_share_underlying() {
     use radius_price_adapter::{OracleAsset, PriceData};
@@ -1175,7 +1363,11 @@ fn oracle_mode_prices_both_sides_and_resolves_share_underlying() {
     f.open();
     assert_eq!(f.market().amount_due(&f.a), 9090);
 }
-// 검증: 누락·0·음수·미래·오래된 가격을 고정값으로 대체하지 않고 거부하는지 확인한다.
+// [유형: 별도 가격 정책 회귀]
+// 검증 대상: 누락·0·음수·미래·오래된 가격을 고정값으로 대체하지 않고 거부하는지 확인한다.
+// 사전 조건: 피드 대역의 가격·시각을 임의 상태로 바꿀 수 있게 한다.
+// 실행: 누락·0·음수·미래·유효기간 초과 가격을 각각 평가한다.
+// 기대 결과: 모두 거부하며 고정 가격으로 자동 대체하지 않는다.
 #[test]
 fn missing_zero_negative_future_and_stale_prices_fail_without_fixed_fallback() {
     use radius_price_adapter::{OracleAsset, PriceData};
@@ -1220,7 +1412,11 @@ fn missing_zero_negative_future_and_stale_prices_fail_without_fixed_fallback() {
     );
     assert_eq!(c.quote(&f.coll, &f.cash, &100), 200);
 }
-// 검증: 피드의 정밀도나 기준 자산이 배포 설정과 달라지면 거부하는지 검사한다.
+// [유형: 별도 가격 정책 회귀]
+// 검증 대상: 피드의 정밀도나 기준 자산이 배포 설정과 달라지면 거부하는지 검사한다.
+// 사전 조건: 배포 시 피드의 정밀도와 기준 통화를 고정한다.
+// 실행: 피드 대역의 정밀도·기준 통화를 변경한 뒤 평가한다.
+// 기대 결과: 배포 정책과 다른 메타데이터를 수용하지 않는다.
 #[test]
 fn oracle_precision_or_base_change_is_rejected() {
     use radius_price_adapter::OracleAsset;
@@ -1238,7 +1434,11 @@ fn oracle_precision_or_base_change_is_rejected() {
     );
     assert!(c.try_quote(&f.coll, &f.cash, &100).is_err());
 }
-// 검증: 가격이 만료되면 신규 대출은 막되 가격 조회 없는 현금 상환과 자유 담보 인출은 유지한다.
+// [유형: 별도 가격 정책 회귀]
+// 검증 대상: 가격이 만료되면 신규 대출은 막되 가격 조회 없는 현금 상환과 자유 담보 인출은 유지한다.
+// 사전 조건: 포지션 개시 후 피드의 가격 유효기간을 넘긴다.
+// 실행: 신규 개시와 기존 채무의 현금 상환·자유 담보 인출을 비교한다.
+// 기대 결과: 새 신용 제공은 막지만 가격 조회가 없는 종료 경로는 유지한다.
 #[test]
 fn stale_oracle_blocks_new_credit_but_cash_repayment_and_free_exit_work() {
     let f = F::oracle();
@@ -1257,7 +1457,11 @@ fn stale_oracle_blocks_new_credit_but_cash_repayment_and_free_exit_work() {
     assert!(f.market().position(&f.a).is_none());
     assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
 }
-// 검증: 오라클 만료 중 만기 부도 선언은 가능하지만 가격이 필요한 청산은 실패하는지 확인한다.
+// [유형: 별도 가격 정책 회귀]
+// 검증 대상: 오라클 만료 중 만기 부도 선언은 가능하지만 가격이 필요한 청산은 실패하는지 확인한다.
+// 사전 조건: 가격이 만료된 포지션을 만기까지 진행한다.
+// 실행: 만기 부도를 선언하고 이어 청산을 시도한다.
+// 기대 결과: 만기 미상환 판단은 가능하지만 유효 가격이 필요한 청산은 실패한다.
 #[test]
 fn expired_oracle_does_not_prevent_maturity_default_but_does_block_liquidation() {
     let f = F::oracle();
@@ -1270,7 +1474,11 @@ fn expired_oracle_does_not_prevent_maturity_default_but_does_block_liquidation()
         .is_err());
     assert_eq!(f.market().amount_due(&f.a), 9090);
 }
-// 검증: 지원하지 않는 피드 매핑과 수치 범위를 넘는 중간 계산을 거부한다.
+// [유형: 별도 가격 정책 회귀]
+// 검증 대상: 지원하지 않는 피드 매핑과 수치 범위를 넘는 중간 계산을 거부한다.
+// 사전 조건: 미매핑 자산과 큰 고정 가격·수량 조합을 준비한다.
+// 실행: 지원하지 않는 환산과 수치 범위를 넘는 계산을 실행한다.
+// 기대 결과: 미지원·오버플로 입력을 잘린 값으로 처리하지 않고 실패한다.
 #[test]
 fn unsupported_feed_mapping_and_large_intermediates_fail_closed() {
     let f = F::oracle();
@@ -1300,7 +1508,11 @@ fn unsupported_feed_mapping_and_large_intermediates_fail_closed() {
         .is_err());
 }
 
-// 검증: 빈 고정 가격 목록을 사용하는 배포를 거부한다.
+// [유형: 별도 가격 정책 회귀]
+// 검증 대상: 빈 고정 가격 목록을 사용하는 배포를 거부한다.
+// 사전 조건: 기존 PriceAdapter의 Fixed 목록을 비운다.
+// 실행: 계약을 배포한다.
+// 기대 결과: 생성자가 정책을 거부한다.
 #[test]
 #[should_panic]
 fn empty_fixed_policy_is_rejected_at_deployment() {
@@ -1314,7 +1526,11 @@ fn empty_fixed_policy_is_rejected_at_deployment() {
         },),
     );
 }
-// 검증: 같은 자산의 중복 고정 가격 설정을 사용하는 배포를 거부한다.
+// [유형: 별도 가격 정책 회귀]
+// 검증 대상: 같은 자산의 중복 고정 가격 설정을 사용하는 배포를 거부한다.
+// 사전 조건: 기존 PriceAdapter의 Fixed 목록에 같은 자산을 다른 가격으로 중복 지정한다.
+// 실행: 계약을 배포한다.
+// 기대 결과: 모호한 가격 정책을 생성자에서 거부한다.
 #[test]
 #[should_panic]
 fn duplicate_fixed_asset_is_rejected_at_deployment() {
@@ -1340,10 +1556,13 @@ fn duplicate_fixed_asset_is_rejected_at_deployment() {
 #[path = "provider_tests.rs"]
 mod provider_tests;
 
-// 연간 일수 기준이 개시·발생 이자·조기 부도 정산 모두에 적용되는지 검증한다.
+// [유형: 실제 계약 혼합 통합]
+// 사전 조건: 360일 기준의 마켓과 정상·조기 부도 흐름을 준비한다.
+// 실행: 개시 P2와 경과 이자·조기 부도 정산을 같은 일수 기준으로 비교한다.
+// 기대 결과: 고정된 ACT/360 분모가 모든 계산 경로에 일관되게 적용된다.
 #[test]
 fn agreed_year_basis_applies_to_open_repayment_and_early_default() {
-    for basis in [360u32, 365, 366] {
+    for basis in [360u32] {
         for early_default in [false, true] {
             let f = F::new();
             let mut params = f.market().config().params;
@@ -1394,29 +1613,31 @@ fn agreed_year_basis_applies_to_open_repayment_and_early_default() {
     }
 }
 
+// [유형: 전체 WASM · 이자 기준 거부]
+// 검증 대상: Factory와 직접 배포한 Market 모두 ACT/360만 허용한다.
+// 실행: 0·365·366·400·최대값으로 생성과 직접 초기화를 시도한다.
+// 기대 결과: Factory 우회 여부와 관계없이 잘못된 기준은 거부된다.
 #[test]
-fn year_basis_rejects_zero_and_supports_custom_denominators() {
-    let f = F::new();
-    let mut params = f.market().config().params;
-    params.year_basis_days = 0;
-    assert!(MarketFactoryClient::new(&f.e, &f.factory)
-        .try_create_market(&params)
-        .is_err());
-    for basis in [360u32, 365, 366, 400, u32::MAX] {
-        for seconds in [0, 1, DAY, 30 * DAY, 366 * DAY] {
-            let principal = 123456789i128;
-            let numerator = principal * 1200 * seconds as i128;
-            let denominator = 10000 * basis as i128 * DAY as i128;
-            let expected = principal + (numerator + denominator - 1) / denominator;
-            assert_eq!(
-                radius_repo_types::accrued(&f.e, principal, 1200, seconds, basis),
-                expected
-            );
-        }
+fn year_basis_rejects_every_non_360_configuration() {
+    let f = F::wasm();
+    for basis in [0u32, 365, 366, 400, u32::MAX] {
+        let mut config = f.market().config();
+        config.params.year_basis_days = basis;
+        assert!(MarketFactoryClient::new(&f.e, &f.factory)
+            .try_create_market(&config.params)
+            .is_err());
+        let rejected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            f.e.register(MARKET, (config,));
+        }));
+        assert!(rejected.is_err());
     }
 }
 
-// Batch tests use the actual router WASM and factory-deployed contracts.
+// [유형: 전체 WASM 통합]
+// 검증 대상: 실제 WASM 배치에서 개시·상환·인출을 실행하고 정상 종료 상태를 확인한다.
+// 사전 조건: 실제 Router WASM과 팩토리 배포 계약을 연결한다.
+// 실행: 배치 개시와 이어지는 상환·인출을 실행한다.
+// 기대 결과: 허용된 호출 조합으로 거래가 종료되고 잔고·채무·할당이 맞는다.
 #[test]
 fn batch_open_repay_withdraw_wasm() {
     use radius_repo_router::BatchAction::*;
@@ -1440,6 +1661,11 @@ fn batch_open_repay_withdraw_wasm() {
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.a), 1_000_000);
 }
 
+// [유형: 전체 WASM 통합 · 실패·롤백]
+// 검증 대상: 최종 건전성 실패와 포지션 없는 잠금은 배치의 앞선 상태 변경까지 되돌린다.
+// 사전 조건: 최종 LTV 실패 배치와 포지션을 만들지 않는 잠금 배치를 준비한다.
+// 실행: 각 배치를 실행한다.
+// 기대 결과: 미완성 포지션이나 고립된 할당을 남기지 않고 앞선 변경도 취소한다.
 #[test]
 fn batch_final_failure_and_orphan_lock_roll_back() {
     use radius_repo_router::BatchAction::*;
@@ -1461,6 +1687,11 @@ fn batch_final_failure_and_orphan_lock_roll_back() {
     }
 }
 
+// [유형: 전체 WASM 통합 · 실패·롤백]
+// 검증 대상: 같은 배치의 마지막 인출이 실패하면 앞서 수행한 상환과 담보 해제도 취소한다.
+// 사전 조건: 활성 포지션에서 마지막 인출이 실패하는 상환 배치를 준비한다.
+// 실행: 상환·해제 뒤 잘못된 인출을 같은 배치에서 실행한다.
+// 기대 결과: 마지막 실패가 앞선 상환과 담보 해제까지 되돌린다.
 #[test]
 fn batch_late_withdraw_failure_rolls_back_repayment() {
     use radius_repo_router::BatchAction::*;
@@ -1478,6 +1709,11 @@ fn batch_late_withdraw_failure_rolls_back_repayment() {
     assert_eq!(token::Client::new(&f.e, &f.cash).balance(&f.a), cash_before);
 }
 
+// [유형: 전체 WASM 통합 · 권한]
+// 검증 대상: 배치의 보유자 승인이 없거나 허용 개수를 벗어나면 실행하지 않는다.
+// 사전 조건: 빈 배치·개수 초과 배치와 잘못된 금액의 승인 트리를 준비한다.
+// 실행: 해당 입력으로 batch를 실행한다.
+// 기대 결과: 길이·정확한 함수 인자·보유자 권한 검사를 통과해야만 실행된다.
 #[test]
 fn batch_requires_exact_holder_authorization_and_bounds() {
     use radius_repo_router::BatchAction::*;
@@ -1486,7 +1722,7 @@ fn batch_requires_exact_holder_authorization_and_bounds() {
     let actions = soroban_sdk::vec![&f.e, Deposit(f.m.clone(), 1)];
     f.e.mock_auths(&[]);
     assert!(r.try_batch(&f.a, &actions).is_err());
-    // A signature for another amount does not authorize this batch.
+    // 다른 수량으로 서명한 승인 트리는 이 배치를 실행할 권한이 없다.
     r.mock_auths(&[MockAuth {
         address: &f.a,
         invoke: &MockAuthInvoke {
@@ -1516,6 +1752,11 @@ fn batch_requires_exact_holder_authorization_and_bounds() {
         .is_err());
 }
 
+// [유형: 전체 WASM 통합]
+// 검증 대상: 신규 개시 중지 중에도 부분 치유와 상환·퇴장은 허용하고 치유 기한을 보존한다.
+// 사전 조건: 증거금 부족 포지션에서 신규 개시를 중지한다.
+// 실행: 부분 보충과 종료 경로를 배치로 실행한다.
+// 기대 결과: 부분 치유를 허용하며 필요한 치유 기한은 보존하고 상환·퇴장을 막지 않는다.
 #[test]
 fn batch_partial_cure_and_exit_remain_available_when_paused() {
     use radius_repo_router::BatchAction::*;
@@ -1539,6 +1780,11 @@ fn batch_partial_cure_and_exit_remain_available_when_paused() {
     assert_eq!(f.market().amount_due(&f.a), 0);
 }
 
+// [유형: 전체 WASM 통합 · 권한]
+// 검증 대상: 함수·인자·하위 호출을 정확히 포함한 보유자 승인 트리로 배치가 성공한다.
+// 사전 조건: 보유자가 배치와 필요한 하위 호출 전체를 정확한 인자로 승인한다.
+// 실행: 그 승인 트리만 허용한 상태에서 배치를 실행한다.
+// 기대 결과: 추가 임의 권한 없이 서명한 호출 트리로 성공한다.
 #[test]
 fn batch_exact_auth_tree_succeeds() {
     use radius_repo_router::BatchAction::*;
@@ -1568,6 +1814,11 @@ fn batch_exact_auth_tree_succeeds() {
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.cv), 10);
 }
 
+// [유형: 전체 WASM 통합]
+// 검증 대상: 배치에 명시하지 않았어도 같은 담보 볼트를 공유하는 마켓의 할당과 증거금 상태를 확인한다.
+// 사전 조건: 두 마켓이 같은 담보 볼트를 공유하고 외부 회수로 둘 다 영향을 받게 한다.
+// 실행: 입력에는 한 마켓만 포함한 배치를 실행한다.
+// 기대 결과: 공유 볼트의 다른 할당도 추적·동기화해 필요한 증거금 확인을 빠뜨리지 않는다.
 #[test]
 fn batch_tracks_other_markets_sharing_the_vault() {
     use radius_repo_router::BatchAction::*;
@@ -1589,7 +1840,7 @@ fn batch_tracks_other_markets_sharing_the_vault() {
         ],
     );
     token::StellarAssetClient::new(&f.e, &f.coll).clawback(&f.cv, &2000);
-    // Only M1 appears in the input, but synchronization also reduces M2.
+    // 입력에 M1만 있어도 공유 볼트 동기화는 M2 할당도 줄이므로 함께 확인한다.
     r.batch(&f.a, &soroban_sdk::vec![&f.e, Deposit(f.m.clone(), 1)]);
     assert!(f.market().position(&f.a).unwrap().cure_until.is_some());
     assert!(radius_repo_market::RepoMarketClient::new(&f.e, &other)
@@ -1598,3 +1849,7 @@ fn batch_tracks_other_markets_sharing_the_vault() {
         .cure_until
         .is_some());
 }
+
+// 전체 WASM 시나리오를 권한·회계·롤백·거래 흐름별로 따로 실행할 수 있게 분리한다.
+#[path = "wasm_scenarios.rs"]
+mod wasm_scenarios;

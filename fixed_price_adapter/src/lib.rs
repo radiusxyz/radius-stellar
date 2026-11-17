@@ -110,3 +110,6 @@ impl FixedPriceAdapter {
         }
     }
 }
+
+#[cfg(test)]
+mod test;

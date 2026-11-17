@@ -235,3 +235,6 @@ impl RepoRouter {
         m.check_margin(&holder);
     }
 }
+
+#[cfg(test)]
+mod test;

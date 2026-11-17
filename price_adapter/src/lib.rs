@@ -369,3 +369,6 @@ impl PriceAdapter {
         }
     }
 }
+
+#[cfg(test)]
+mod test;

@@ -1,0 +1,238 @@
+//! [유형: Factory 단위·WASM 배포] 실제 MarketFactory 정책과 배포 결과를 검증한다.
+//! Registry는 자격·pause 제어용 Mock이고, 생성되는 Market/LendingVault는 실제 WASM이다.
+//! 실행: cargo test --manifest-path market_factory/Cargo.toml --locked --offline
+use super::*;
+use soroban_sdk::{
+    contract, contractimpl,
+    testutils::{Address as _, Ledger},
+};
+
+const MARKET: &[u8] = include_bytes!("../../artifacts/radius_repo_market.wasm");
+const VAULT: &[u8] = include_bytes!("../../artifacts/radius_lending_vault.wasm");
+
+#[contract]
+// pause와 자격 결과만 제어한다. 생성된 Market/LendingVault는 대역이 아니라 실제 WASM이다.
+struct RegistryMock;
+#[contractimpl]
+impl RegistryMock {
+    pub fn policy(e: Env, paused: bool, eligible: bool) {
+        e.storage().instance().set(&"paused", &paused);
+        e.storage().instance().set(&"eligible", &eligible);
+    }
+    pub fn openings_paused(e: Env) -> bool {
+        e.storage().instance().get(&"paused").unwrap_or(false)
+    }
+    pub fn is_eligible(e: Env, _who: Address, _asset: Address) -> bool {
+        e.storage().instance().get(&"eligible").unwrap_or(true)
+    }
+}
+// 실제 Factory, 두 배포용 WASM 해시, 테스트 SAC와 기본 생성 조건을 함께 준비한다.
+struct F {
+    e: Env,
+    factory: Address,
+    registry: Address,
+    params: MarketParams,
+}
+impl F {
+    fn new() -> Self {
+        let mut e = Env::default();
+        e.set_config(soroban_sdk::testutils::EnvTestConfig {
+            capture_snapshot_at_drop: false,
+        });
+        e.mock_all_auths();
+        e.ledger().set_timestamp(100);
+        let registry = e.register(RegistryMock, ());
+        let collateral = e
+            .register_stellar_asset_contract_v2(Address::generate(&e))
+            .address();
+        let cash = e
+            .register_stellar_asset_contract_v2(Address::generate(&e))
+            .address();
+        let adapter = Address::generate(&e);
+        let mh = e.deployer().upload_contract_wasm(MARKET);
+        let vh = e.deployer().upload_contract_wasm(VAULT);
+        let factory = e.register(
+            MarketFactory,
+            (
+                registry.clone(),
+                registry.clone(),
+                registry.clone(),
+                registry.clone(),
+                adapter.clone(),
+                mh,
+                vh,
+                soroban_sdk::vec![&e, collateral.clone()],
+                3u32,
+            ),
+        );
+        let params = MarketParams {
+            lender: Address::generate(&e),
+            collateral,
+            cash,
+            adapter,
+            maturity: 1000,
+            rate_bps: 1200,
+            year_basis_days: 360,
+            borrow_ltv: 9200,
+            liquidation_ltv: 9500,
+            max_discount: 200,
+            notice: 10,
+            ladder: 10,
+            cure: 10,
+            priority: 10,
+            min_principal: 1,
+        };
+        Self {
+            e,
+            factory,
+            registry,
+            params,
+        }
+    }
+    fn client(&self) -> MarketFactoryClient<'_> {
+        MarketFactoryClient::new(&self.e, &self.factory)
+    }
+}
+
+// [유형: 배포·출처]
+// 검증 대상: Market/LV를 원자적으로 배포하고 지분 출처·깊이·불변 설정을 등록한다.
+// 사전 조건: 실제 MarketFactory와 Market/LendingVault WASM 해시를 준비한다.
+// 실행: 조건으로 마켓·현금 볼트를 배포하고 같은 조건을 다시 요청한다.
+// 기대 결과: 쌍의 주소·설정·지분 출처·깊이가 등록되고 동일 조건의 중복 배포는 거부된다.
+#[test]
+fn deploys_real_wasm_pair_and_registers_provenance() {
+    let f = F::new();
+    let (market, vault) = f.client().create_market(&f.params);
+    let info = f.client().market_info(&market).unwrap();
+    assert_eq!(info.lending_vault, vault);
+    assert_eq!(info.collateral, f.params.collateral);
+    assert_eq!(f.client().depth_of(&market), 1);
+    assert_eq!(f.client().share_market(&vault), Some(market.clone()));
+    let cfg = f.client().asset_config(&vault).unwrap();
+    assert_eq!(cfg.kind, AssetKind::LendingShare);
+    assert_eq!(cfg.base_asset, f.params.collateral);
+    let c = MarketClient::new(&f.e, &market).config();
+    assert_eq!(c.params, f.params);
+    assert_eq!(c.lending_vault, vault);
+    assert_eq!(
+        f.client().try_create_market(&f.params),
+        Err(Ok(Error::AlreadyCreated.into()))
+    );
+}
+
+// [유형: 권한]
+// 검증 대상: 고정 대여자의 승인이 없으면 계약 배포를 시작하지 않는다.
+// 사전 조건: 정상 생성 파라미터에서 승인 대역을 비운다.
+// 실행: 대여자 승인 없이 create_market을 호출한다.
+// 기대 결과: 실제 WASM 배포를 시작하기 전에 요청이 거부된다.
+#[test]
+fn missing_lender_authorization_rejects_creation() {
+    let f = F::new();
+    f.e.mock_auths(&[]);
+    assert!(f.client().try_create_market(&f.params).is_err());
+}
+
+// [유형: 진입 정책]
+// 검증 대상: pause와 자격 거부를 구분하고 정책 복원 후 정상 생성된다.
+// 사전 조건: 자격·pause를 제어하는 Registry Mock을 연결한다.
+// 실행: pause, 자격 거부, 정책 복원 상태에서 마켓 생성을 시도한다.
+// 기대 결과: 각 거부 원인을 구분하고 정책 복원 후 같은 정상 조건으로 생성할 수 있다.
+#[test]
+fn pause_and_issuer_eligibility_gate_new_markets() {
+    let f = F::new();
+    let r = RegistryMockClient::new(&f.e, &f.registry);
+    r.policy(&true, &true);
+    assert_eq!(
+        f.client().try_create_market(&f.params),
+        Err(Ok(Error::Paused.into()))
+    );
+    r.policy(&false, &false);
+    assert_eq!(
+        f.client().try_create_market(&f.params),
+        Err(Ok(Error::Ineligible.into()))
+    );
+    r.policy(&false, &true);
+    f.client().create_market(&f.params);
+}
+
+// [유형: 파라미터 경계]
+// 검증 대상: 금리·LTV·할인·기간·원금·어댑터의 잘못된 설정을 각각 거부한다.
+// 사전 조건: 정상 마켓 파라미터의 복사본들을 준비한다.
+// 실행: 금리·LTV·할인·연간 일수·치유 기간·최소 원금·어댑터를 각각 잘못 지정한다.
+// 기대 결과: 각 설정은 InvalidConfig로 거부되고 정상 배포 주소를 선점하지 않는다.
+#[test]
+fn invalid_parameter_matrix_rejects_before_deployment() {
+    let f = F::new();
+    for case in 0..9 {
+        let mut p = f.params.clone();
+        match case {
+            0 => p.borrow_ltv = 0,
+            1 => p.liquidation_ltv = 10001,
+            2 => p.borrow_ltv = p.liquidation_ltv + 1,
+            3 => p.rate_bps = 10001,
+            4 => p.max_discount = 10000,
+            5 => p.year_basis_days = 0,
+            6 => p.cure = 0,
+            7 => p.min_principal = 0,
+            _ => p.adapter = Address::generate(&f.e),
+        }
+        assert_eq!(
+            f.client().try_create_market(&p),
+            Err(Ok(Error::InvalidConfig.into()))
+        );
+    }
+    // 거부된 호출들이 정상 조건의 결정적 배포 주소를 선점하지 않았음을 확인한다.
+    f.client().create_market(&f.params);
+}
+
+// [유형: 재담보 경계]
+// 검증 대상: 직하위보다 늦은 만기와 4단계 생성은 거부하고 3단계까지 허용한다.
+// 사전 조건: 기초 마켓의 지분으로 다음 마켓을 만드는 체인을 준비한다.
+// 실행: 하위보다 늦은 만기, 정상 2·3단계, 4단계 생성을 순서대로 시도한다.
+// 기대 결과: 상위 만기 제한과 최대 깊이 3을 강제한다.
+#[test]
+fn lower_maturity_and_three_level_depth_limits_are_enforced() {
+    let f = F::new();
+    let (_, lv1) = f.client().create_market(&f.params);
+    let mut p = f.params.clone();
+    p.collateral = lv1;
+    p.maturity += 1;
+    assert_eq!(
+        f.client().try_create_market(&p),
+        Err(Ok(Error::Maturity.into()))
+    );
+    p.maturity -= 2;
+    let (_, lv2) = f.client().create_market(&p);
+    p.collateral = lv2;
+    p.maturity -= 1;
+    let (m3, lv3) = f.client().create_market(&p);
+    assert_eq!(f.client().depth_of(&m3), 3);
+    p.collateral = lv3;
+    p.maturity -= 1;
+    assert_eq!(
+        f.client().try_create_market(&p),
+        Err(Ok(Error::Depth.into()))
+    );
+}
+
+// [유형: 자산 출처]
+// 검증 대상: 미등록 담보와 SAC가 아닌 현금 주소를 거부한다.
+// 사전 조건: 정상 Factory 조건에서 담보·현금 주소만 바꾼다.
+// 실행: 미등록 담보와 SAC가 아닌 계약을 현금으로 지정한다.
+// 기대 결과: 둘 다 UnsupportedAsset으로 거부된다.
+#[test]
+fn unsupported_collateral_and_non_sac_cash_are_rejected() {
+    let f = F::new();
+    let mut p = f.params.clone();
+    p.collateral = Address::generate(&f.e);
+    assert_eq!(
+        f.client().try_create_market(&p),
+        Err(Ok(Error::UnsupportedAsset.into()))
+    );
+    p = f.params.clone();
+    p.cash = f.registry.clone();
+    assert_eq!(
+        f.client().try_create_market(&p),
+        Err(Ok(Error::UnsupportedAsset.into()))
+    );
+}

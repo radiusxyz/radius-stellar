@@ -50,7 +50,7 @@ Vault 직접 권한: DebtVault → SAC.transfer(Vault, 차입자, 원금)
   이자 할인·손실의 정당성 및 만기/부도 판단은 반드시 고정 Market이 검사해야 한다.
 - Vault는 Market에 콜백하지 않는다. 임의 Market 교체, 관리자 인출, 업그레이드 함수가 없다.
 - 지분 이전/발행은 can_receive를 검사한다. 현금 환매·상환에는 별도 자격 게이트가 없다.
-  단, CollateralVault의 자유 지분을 자기 지갑으로 반환할 때도 지분 transfer 검사가 적용되는 결함이 있다(R-1).
+  고정 대여자는 현금 SAC 자격으로 자기 시장의 LV 지분을 수령할 수 있으며, 기초 담보 SAC 승인은 요구하지 않는다.
 - SAC 승인/동결은 별개이며 실제 전송에서 적용된다. direct deposit에는 사전 allowance가 불필요하다.
 
 ## CollateralVault와 인터페이스 차이
@@ -81,24 +81,26 @@ Factory의 compute_address는 원문의 vault_address와 같은 역할이다.
 | 회수·공유 볼트 격리 | 일치 | 자유 잔고 우선 차감, 잔여 부족분 비례 배분, 시장별 할당 압류·해제, 다른 시장에 교차 부도 없음 |
 | 가격 | 일치 | 전용 FixedPriceAdapter, 지정 SAC 1:1·직하위 LV 지분 평가 |
 | 자격 철회 후 상위 repo 상환·해제 | 일치 | Registry pause·기초 담보 자격 철회 중에도 현금 상환과 release 성공 |
-| 자격 철회 후 자유 LV 지분 인출 | **불일치 · 미수정** | CollateralVault.withdraw → LV.transfer → receipt → Factory.can_receive에서 기초 SAC 자격을 다시 검사하여 반환 실패 |
+| 자격 철회 후 자유 LV 지분 인출 | **수정 전 불일치** | 아래 R-1 과거 기록 참고. 현재 고정 대여자는 현금 자격으로 자기 LV 지분을 반환받을 수 있음 |
 
 재실행 결과: 프로토콜 98개(통합 59개 포함), 콘솔 9개 통과. 프로토콜 테스트 1개는 아래 불일치의 현재 동작을 재현하는 검사이며 설계 적합성 통과로 집계하지 않는다. 계약 Rust 소스와 기존 WASM 해시가 이전 빌드와 일치함을 확인한 뒤 해당 WASM으로 재실행했다.
 
-### R-1 · 자격 철회 후 재담보 지분 반환 차단
+### R-1 · 자격 철회 후 재담보 지분 반환 차단 — 과거 재현 기록
+
+> 아래는 수정 전 기록이다. 2026-11-17 변경으로 고정 대여자에게 자기 LV 지분을 반환하는 사례는 허용되며, 현재 테스트는 반환 성공을 확인한다.
 
 - 중요도: 높음. 설계 4.2절, 6.1절 P-5의 퇴장 보장과 충돌한다.
 - 재현: B가 LV1 지분 10,000으로 M2를 개시 → B의 기초 WTGXX SAC 승인 철회 → 신규 개시 pause → B가 M2 전액 상환 → 할당 해제 성공 → 자유 LV1 지분 인출 실패.
 - 실패 후 지분은 B의 CollateralVault에 그대로 있고, 기초 WTGXX는 A의 볼트에 그대로다.
 - B의 WTGXX 자격만 복원하면 같은 LV1 지분 인출이 성공한다. 이 인출은 WTGXX SAC를 전송하는 작업이 아니므로, 기초 담보 SAC의 네트워크 전송 제한과 구분해야 한다.
 - 원인: `lending_vault/src/lib.rs`의 `transfer`가 모든 수령에 `receipt`를 적용한다. `market_factory/src/lib.rs`의 `can_receive`는 지분 보유자의 기초 SAC 승인이 false이면 자기 지갑으로의 반환도 거부한다.
-- 재현 테스트: `review_revoked_holder_can_repay_but_share_return_is_blocked`. 현재 차단과 원상태 보존을 확인하는 테스트이며, 통과가 설계 충족을 뜻하지 않는다.
+- 재현 테스트: `review_revoked_holder_can_repay_and_receive_own_lender_shares` (현재는 반환 성공을 검증). 수정 전 테스트는 차단과 원상태 보존을 확인했다.
 - 보완 방향: 팩토리 출처가 확인된 지분 CollateralVault에서 해당 소유자로 반환하는 경로를 구분하고, 실제 자유 잔고 인출에만 예외를 적용해야 한다. 신규 지분 수령·청산 수령의 자격 검사와 할당 압류 제한은 유지해야 한다.
 - 이번 재검증에서는 계약 동작을 바꾸지 않았다. 위 반환 예외는 별도 구현·권한·실패 경로 검증이 필요하다.
 
 ### 설계보다 확장되거나 추가 확인이 필요한 부분
 
-- `RepoRouter.batch`, `year_basis_days`, `repay_accrued_at`은 기존 확장이다. 기본 개시 경로와 불변 조건을 대체하지 않는다.
+- `RepoRouter.batch`, `repay_accrued_at`은 기존 확장이다. `year_basis_days`는 현재 360만 허용한다. 기본 개시 경로와 불변 조건을 대체하지 않는다.
 - `repay_accrued_at`은 payer와 고정 lender가 계산 시각까지 승인하는 경로이며, 양측이 동의한 과거 시각의 이자 할인도 허용한다.
 - `LendingVault`의 실제 Rust 계약명은 `DebtVault`다. OpenZeppelin 원본을 그대로 배포하는 것이 아니라 고정 대여자·채권 회계·수령 정책을 추가한 계약이다.
 - `liquidation_ltv`는 저장·범위 검사되지만 현재 사다리 계산에는 사용하지 않는다. 설계 4.3절에 따라 사다리는 `borrow_ltv`에서 0으로 감소한다. 두 파라미터의 목적은 설계에서 명확하게 구분할 필요가 있다.
@@ -129,3 +131,12 @@ cargo test --manifest-path integration_tests/Cargo.toml --locked --offline
 cargo test --manifest-path lending_vault/Cargo.toml --locked --offline
 cargo test --manifest-path collateral_vault/Cargo.toml --locked --offline
 ```
+
+
+## 2026-11-17 대여자 자격 정책 변경
+
+- 아래 과거 검증 기록과 달리, 현재 고정 대여자의 마켓 생성에는 현금 SAC 자격만 요구한다.
+- 해당 대여자는 기초 담보 승인 없이 자기 마켓의 LV 지분을 수령할 수 있다. Factory가 지분별 고정 대여자·현금 주소를 별도 persistent 키로 기록하고 조회 시 TTL을 연장한다.
+- R-1의 원래 대여자 반환 사례는 성공하도록 변경했다. 다른 수령자의 모든 퇴장 경로까지 해결했다는 의미는 아니다.
+- 차입자의 담보 자격, 일반 지분 수령자 정책, 실제 담보를 받는 청산 수령자의 자격은 유지한다.
+- 기존 배포에는 새 등록 키가 없으므로 변경된 Factory를 새로 배포해야 한다.

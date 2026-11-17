@@ -37,7 +37,7 @@ pub struct MarketParams {
     pub maturity: u64,
     // 연 단리 금리: 10,000bps = 100%
     pub rate_bps: u32,
-    // 합의된 연간 일수 분모: 360, 365 등 양의 정수. 시장 생성 후 고정.
+    // ACT/360 고정. 인터페이스 호환을 위해 필드는 유지하되 360만 허용한다.
     pub year_basis_days: u32,
     // 개시·보충 검사에 사용하는 차입 LTV: 10,000분율
     pub borrow_ltv: u32,
@@ -155,9 +155,9 @@ pub fn mul_div(e: &Env, x: i128, n: i128, d: i128, up: bool) -> i128 {
         v
     }
 }
-// 합의된 연간 일수 기준 단리로 원금 + 경과 이자를 계산한다. 수취할 이자는 최소 단위로 올림한다.
+// ACT/360 기준 단리로 원금 + 경과 이자를 계산한다. 수취할 이자는 최소 단위로 올림한다.
 pub fn accrued(e: &Env, principal: i128, rate: u32, seconds: u64, year_basis_days: u32) -> i128 {
-    require(e, year_basis_days > 0, Error::InvalidConfig);
+    require(e, year_basis_days == 360, Error::InvalidConfig);
     let n = (rate as i128)
         .checked_mul(seconds as i128)
         .unwrap_or_else(|| panic_with_error!(e, Error::Overflow));
@@ -273,3 +273,6 @@ pub struct VaultAllocation {
     pub market: Address,
     pub amount: i128,
 }
+
+#[cfg(test)]
+mod test;

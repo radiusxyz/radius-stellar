@@ -10,6 +10,7 @@ mod vault {
     soroban_sdk::contractimport!(file = "../artifacts/radius_collateral_vault.wasm");
 }
 #[contract]
+// 실제 배포된 담보 볼트에 제공할 자산·마켓 출처 조회용 Mock이다.
 struct Registry;
 #[contractimpl]
 impl Registry {
@@ -35,6 +36,7 @@ impl Registry {
     }
 }
 #[contract]
+// 배포된 볼트의 잠금을 호출하는 대역이며 실제 프로토콜의 최종 건전성 판단은 하지 않는다.
 struct Router;
 #[contractimpl]
 impl Router {
@@ -43,6 +45,7 @@ impl Router {
         vault::Client::new(&env, &vault).lock(&market, &amount);
     }
 }
+// 실제 Factory와 배포용 담보 볼트 WASM을 준비한다. 주변 출처 조회·Router는 Mock을 사용한다.
 fn setup() -> (Env, Address, Address, Address, Address, Address) {
     let env = Env::default();
     env.mock_all_auths();
@@ -61,7 +64,11 @@ fn setup() -> (Env, Address, Address, Address, Address, Address) {
     );
     (env, owner, asset, router, registry, factory)
 }
-// 검증: 예상 볼트 주소에 미리 SAC 승인을 부여하고 정확한 소유자 승인으로 배포한다.
+// [유형: Factory 단위·담보 볼트 WASM 배포 · 권한]
+// 검증 대상: 예상 볼트 주소에 미리 SAC 승인을 부여하고 정확한 소유자 승인으로 배포한다.
+// 사전 조건: 예상 볼트 주소를 계산해 미리 SAC 보유 승인을 설정한다.
+// 실행: 정확한 소유자 승인 트리로 실제 담보 볼트 WASM을 배포한다.
+// 기대 결과: 예상 주소와 배포 주소가 일치하고 팩토리 출처가 올바르게 등록된다.
 #[test]
 fn predicted_address_authorized_before_deploy_and_exact_owner_auth() {
     let (env, owner, asset, router, registry, factory) = setup();
@@ -100,7 +107,11 @@ fn predicted_address_authorized_before_deploy_and_exact_owner_auth() {
     assert!(f.try_deploy(&owner, &asset).is_err());
     assert_eq!(f.vault_of(&owner, &asset), Some(deployed));
 }
-// 검증: 소유자 또는 생성자에 필요한 승인이 없으면 볼트 배포를 거부한다.
+// [유형: Factory 단위·담보 볼트 WASM 배포 · 권한]
+// 검증 대상: 소유자 또는 생성자에 필요한 승인이 없으면 볼트 배포를 거부한다.
+// 사전 조건: 배포 가능한 팩토리·SAC와 소유자를 준비한다.
+// 실행: 소유자 승인 또는 하위 생성자 승인이 빠진 트리로 배포한다.
+// 기대 결과: 필요한 승인 일부만으로는 볼트를 생성할 수 없다.
 #[test]
 fn missing_owner_or_missing_constructor_auth_cannot_deploy() {
     let (env, owner, asset, _, _, factory) = setup();
@@ -121,7 +132,11 @@ fn missing_owner_or_missing_constructor_auth_cannot_deploy() {
         .is_err());
     assert_eq!(f.vault_of(&owner, &asset), None);
 }
-// 검증: 지원하지 않는 자산으로 배포하면 볼트 생성과 팩토리 등록이 모두 롤백되는지 확인한다.
+// [유형: Factory 단위·담보 볼트 WASM 배포]
+// 검증 대상: 지원하지 않는 자산으로 배포하면 볼트 생성과 팩토리 등록이 모두 롤백되는지 확인한다.
+// 사전 조건: 팩토리에 지원되지 않는 자산 주소를 지정한다.
+// 실행: 해당 자산으로 볼트 배포를 요청한다.
+// 기대 결과: 생성자 실패가 배포와 소유자·자산 매핑을 함께 취소한다.
 #[test]
 fn unsupported_asset_rolls_back_deployment_and_factory_mapping() {
     let (env, owner, _, _, _, factory) = setup();
@@ -133,7 +148,11 @@ fn unsupported_asset_rolls_back_deployment_and_factory_mapping() {
     assert_eq!(f.vault_of(&owner, &asset), None);
     assert!(!f.compute_address(&owner, &asset).exists());
 }
-// 검증: 소유자·자산 조합별 예상 주소가 결정적이며 서로 구분되는지 확인한다.
+// [유형: Factory 단위·담보 볼트 WASM 배포]
+// 검증 대상: 소유자·자산 조합별 예상 주소가 결정적이며 서로 구분되는지 확인한다.
+// 사전 조건: 같은 팩토리에서 소유자와 자산 조합을 준비한다.
+// 실행: 동일 조합 및 소유자나 자산을 하나만 바꾼 조합의 주소를 계산한다.
+// 기대 결과: 동일 조합은 같은 주소이고 다른 소유자·자산은 서로 다른 주소다.
 #[test]
 fn deterministic_addresses_separate_holders_and_assets() {
     let (env, owner, asset, _, _, factory) = setup();
@@ -148,7 +167,11 @@ fn deterministic_addresses_separate_holders_and_assets() {
     );
 }
 
-// 검증: WASM 볼트의 10개 시장 배정과 clawback 동기화 자원 사용량을 측정한다.
+// [유형: Factory 단위·담보 볼트 WASM 배포]
+// 검증 대상: WASM 볼트의 10개 시장 배정과 clawback 동기화 자원 사용량을 측정한다.
+// 사전 조건: 실제 WASM 볼트에 1,000을 예치하고 10개 마켓에 100씩 잠근다.
+// 실행: 333을 회수하고 동기화 자원 측정값을 출력한다.
+// 기대 결과: 자유 잔고 0, 총액과 할당 합계 667을 확인한다. 출력값은 로컬 측정이며 네트워크 한도 비교는 아니다.
 #[test]
 fn wasm_ten_allocation_clawback_resource_measurement() {
     extern crate std;

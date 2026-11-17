@@ -9,6 +9,7 @@ use soroban_sdk::{
 };
 
 #[contract]
+// 자산 출처·마켓 등록·지분 수령 허용을 제어하는 Mock이다. 실제 MarketFactory 전체 구현은 아니다.
 struct Registry;
 #[contractimpl]
 impl Registry {
@@ -35,6 +36,7 @@ impl Registry {
     }
 }
 #[contract]
+// 실제 Router가 아니라 예치·잠금·최종 실패를 조합해 원자성과 호출 권한을 시험하는 대역이다.
 struct Router;
 #[contractimpl]
 impl Router {
@@ -62,6 +64,7 @@ impl Router {
     }
 }
 #[contract]
+// 볼트에 직접 release/seize를 요청하는 Mock 마켓이다. liquidate는 현금 전송 후 압류 실패를 재현한다.
 struct Market;
 #[contractimpl]
 impl Market {
@@ -90,6 +93,7 @@ impl Market {
     }
 }
 
+// 테스트 공통 환경. owner는 담보 소유자, m1/m5는 동일 볼트를 공유하는 서로 다른 마켓이다.
 struct Fixture {
     env: Env,
     owner: Address,
@@ -101,6 +105,7 @@ struct Fixture {
     m5: Address,
 }
 impl Fixture {
+    // 실제 CollateralVault와 승인·동결·회수가 가능한 테스트 SAC를 등록하고 주변 계약은 Mock으로 연결한다.
     fn new() -> Self {
         let mut env = Env::default();
         env.set_config(soroban_sdk::testutils::EnvTestConfig {
@@ -160,11 +165,13 @@ impl Fixture {
     fn lock(&self, market: &Address, amount: i128) {
         RouterClient::new(&self.env, &self.router).lock(&self.vault, market, &self.owner, &amount);
     }
+    // 300 예치 후 M1에 100, M5에 150을 잠근다. 이후 총액 300·자유 잔고 50이 기본 상태다.
     fn fund(&self) {
         self.client().deposit(&300);
         self.lock(&self.m1, 100);
         self.lock(&self.m5, 150);
     }
+    // 모든 할당이 양수이고 자유 잔고+할당 합계=장부 총액=실제 잔고이며 할당 수가 10 이하인지 검사한다.
     fn assert_invariants(&self) {
         let c = self.client();
         let sum: i128 = c
@@ -182,7 +189,11 @@ impl Fixture {
     }
 }
 
-// 검증: 시장별 배정분이 분리되어 해제가 자기 시장에만 영향을 주는지 확인한다.
+// [유형: 계약 단위 · Mock 의존성]
+// 검증 대상: 시장별 배정분이 분리되어 해제가 자기 시장에만 영향을 주는지 확인한다.
+// 사전 조건: 담보 300 중 M1에 100, M5에 150을 잠가 자유 잔고 50을 만든다.
+// 실행: M1이 자기 할당만 해제한다.
+// 기대 결과: M1 할당은 0, 자유 잔고는 150이 되고 M5 할당 150은 그대로 남는다.
 #[test]
 fn allocations_are_isolated_and_release_only_affects_own_market() {
     let f = Fixture::new();
@@ -196,7 +207,11 @@ fn allocations_are_isolated_and_release_only_affects_own_market() {
     f.assert_invariants();
 }
 
-// 검증: 시장 권한으로 다른 시장의 담보나 자기 배정 한도 초과 수량을 압류할 수 없는지 확인한다.
+// [유형: 계약 단위 · Mock 의존성]
+// 검증 대상: 시장 권한으로 다른 시장의 담보나 자기 배정 한도 초과 수량을 압류할 수 없는지 확인한다.
+// 사전 조건: M1과 M5가 같은 볼트의 서로 다른 할당을 가진다.
+// 실행: M1의 타 마켓 압류·해제, 한도 초과 압류, 외부 직접 호출을 시도한 뒤 자기 할당에서 91을 압류한다.
+// 기대 결과: 잘못된 요청은 거부되고 M1 잔여 9와 M5 할당 150 및 전체 장부가 보존된다.
 #[test]
 fn controller_cannot_take_other_market_or_exceed_allocation() {
     let f = Fixture::new();
@@ -216,7 +231,11 @@ fn controller_cannot_take_other_market_or_exceed_allocation() {
     f.assert_invariants();
 }
 
-// 검증: 회수 손실을 자유 잔액부터 차감한 뒤 비례 배분하며 재동기화가 추가 손실을 만들지 않는지 확인한다.
+// [유형: 계약 단위 · Mock 의존성]
+// 검증 대상: 회수 손실을 자유 잔액부터 차감한 뒤 비례 배분하며 재동기화가 추가 손실을 만들지 않는지 확인한다.
+// 사전 조건: 자유 잔고 50과 할당 100·150이 있는 볼트를 준비한다.
+// 실행: 발행자가 80을 회수한 뒤 sync_balance를 두 번 실행한다.
+// 기대 결과: 자유 잔고를 먼저 소진하고 할당은 88·132가 되며 두 번째 동기화는 손실을 다시 반영하지 않는다.
 #[test]
 fn clawback_free_first_then_pro_rata_and_sync_idempotent() {
     let f = Fixture::new();
@@ -231,7 +250,11 @@ fn clawback_free_first_then_pro_rata_and_sync_idempotent() {
     f.assert_invariants();
 }
 
-// 검증: 직접 기부와 전액 회수 후 자유 잔액·배정분·실제 잔고의 정합성을 확인한다.
+// [유형: 계약 단위 · Mock 의존성 · 회계·반올림]
+// 검증 대상: 직접 기부와 전액 회수 후 자유 잔액·배정분·실제 잔고의 정합성을 확인한다.
+// 사전 조건: 총액 300의 볼트에 자유 잔고와 두 마켓 할당이 있다.
+// 실행: 7을 직접 전송해 잉여를 반영한 뒤 총액 307을 전부 회수한다.
+// 기대 결과: 잉여는 자유 잔고에 더해지고 전액 회수 후 총액·자유 잔고·할당이 모두 0이 된다.
 #[test]
 fn donations_and_full_clawback_preserve_exact_accounting() {
     let f = Fixture::new();
@@ -247,7 +270,11 @@ fn donations_and_full_clawback_preserve_exact_accounting() {
     MarketClient::new(&f.env, &f.m1).release(&f.vault, &f.m1);
 }
 
-// 검증: 손실 배분 반올림 동률을 시장 순서로 결정하고 잔여 최소 단위가 유실되지 않는지 확인한다.
+// [유형: 계약 단위 · Mock 의존성 · 회계·반올림]
+// 검증 대상: 손실 배분 반올림 동률을 시장 순서로 결정하고 잔여 최소 단위가 유실되지 않는지 확인한다.
+// 사전 조건: 총액 3 중 두 마켓에 각각 1씩 할당한다.
+// 실행: 발행자가 2를 회수해 비례 손실의 반올림 동률을 만든다.
+// 기대 결과: 주소 순서로 손실을 배분하고 남은 총액 1이 장부에서 유실되지 않는다.
 #[test]
 fn rounding_ties_use_market_order_and_do_not_create_dust() {
     let f = Fixture::new();
@@ -261,7 +288,11 @@ fn rounding_ties_use_market_order_and_do_not_create_dust() {
     f.assert_invariants();
 }
 
-// 검증: 11번째 활성 배정을 거부하고 해제된 슬롯은 새 시장에 재사용할 수 있는지 검사한다.
+// [유형: 계약 단위 · Mock 의존성]
+// 검증 대상: 11번째 활성 배정을 거부하고 해제된 슬롯은 새 시장에 재사용할 수 있는지 검사한다.
+// 사전 조건: 자유 담보와 등록 마켓 11개를 준비한다.
+// 실행: 10개에 잠금을 설정한 뒤 11번째 잠금을 시도하고 기존 슬롯 하나를 해제해 재시도한다.
+// 기대 결과: 11번째 활성 할당은 거부되지만 해제된 슬롯은 다시 사용할 수 있다.
 #[test]
 fn eleven_active_allocations_fail_and_released_slot_is_reusable() {
     let f = Fixture::new();
@@ -283,7 +314,11 @@ fn eleven_active_allocations_fail_and_released_slot_is_reusable() {
     f.assert_invariants();
 }
 
-// 검증: 등록되지 않거나 지원하지 않는 시장·자산을 거부한다.
+// [유형: 계약 단위 · Mock 의존성]
+// 검증 대상: 등록되지 않거나 지원하지 않는 시장·자산을 거부한다.
+// 사전 조건: 등록된 담보와 정상 볼트를 준비한다.
+// 실행: 미등록 마켓, 다른 자산을 받는 마켓, 계약이 아닌 주소에 잠금을 요청한다.
+// 기대 결과: 모든 잘못된 연결이 거부되고 회계 불변식이 유지된다.
 #[test]
 fn unsupported_markets_and_assets_are_rejected() {
     let f = Fixture::new();
@@ -299,7 +334,11 @@ fn unsupported_markets_and_assets_are_rejected() {
     f.assert_invariants();
 }
 
-// 검증: 예치와 Router 호출에 필요한 정확한 승인 트리가 요구되는지 검사한다.
+// [유형: 계약 단위 · Mock 의존성 · 권한]
+// 검증 대상: 예치와 Router 호출에 필요한 정확한 승인 트리가 요구되는지 검사한다.
+// 사전 조건: 기본 승인 대역을 비워 정확한 호출 트리만 허용한다.
+// 실행: 서명 없음·하위 전송 누락·Router 우회 잠금을 시도한 뒤 올바른 예치·잠금 트리를 제공한다.
+// 기대 결과: 불완전한 승인은 거부되고 정확한 소유자 승인과 고정 Router 호출로만 성공한다.
 #[test]
 fn exact_deposit_auth_and_router_call_tree_are_required() {
     let f = Fixture::new();
@@ -364,7 +403,11 @@ fn exact_deposit_auth_and_router_call_tree_are_required() {
     f.assert_invariants();
 }
 
-// 검증: Router의 마지막 검사 실패가 예치·담보 잠금·포지션을 되돌리는지 확인한다.
+// [유형: 계약 단위 · Mock 의존성 · 실패·롤백]
+// 검증 대상: Router의 마지막 검사 실패가 예치·담보 잠금·포지션을 되돌리는지 확인한다.
+// 사전 조건: 잔고가 있지만 아직 예치하지 않은 소유자와 최종 검사 실패용 Mock Router를 준비한다.
+// 실행: 예치·잠금·모의 포지션 기록 후 마지막 검사에서 실패시킨다.
+// 기대 결과: 볼트 잔고·할당·모의 포지션은 0으로 돌아가고 소유자의 토큰은 그대로 남는다.
 #[test]
 fn router_final_failure_reverts_deposit_lock_and_position() {
     let f = Fixture::new();
@@ -380,7 +423,11 @@ fn router_final_failure_reverts_deposit_lock_and_position() {
     f.assert_invariants();
 }
 
-// 검증: 담보 전송 실패 시 현금 지급과 장부 변경도 되돌아가는지 확인한다.
+// [유형: 계약 단위 · Mock 의존성 · 실패·롤백]
+// 검증 대상: 담보 전송 실패 시 현금 지급과 장부 변경도 되돌아가는지 확인한다.
+// 사전 조건: 정상 할당과 현금 100을 가진 청산인, 담보 미승인 수령자를 준비한다.
+// 실행: 현금 91 지급 후 미승인 수령자에게 담보 압류 전송을 시도한다.
+// 기대 결과: 뒤의 담보 전송 실패가 앞의 현금 지급까지 취소해 현금과 할당이 보존된다.
 #[test]
 fn failed_collateral_transfer_reverts_cash_payment_and_accounting() {
     let f = Fixture::new();
@@ -402,7 +449,11 @@ fn failed_collateral_transfer_reverts_cash_payment_and_accounting() {
     f.assert_invariants();
 }
 
-// 검증: 동결 상태에서 장부 해제는 가능하고 승인 복구 후에만 실제 출금이 가능한지 확인한다.
+// [유형: 계약 단위 · Mock 의존성]
+// 검증 대상: 동결 상태에서 장부 해제는 가능하고 승인 복구 후에만 실제 출금이 가능한지 확인한다.
+// 사전 조건: 담보를 잠근 뒤 발행자가 볼트의 보유 승인을 철회한다.
+// 실행: 마켓 할당을 해제하고 인출을 시도한 뒤 승인을 복원해 다시 인출한다.
+// 기대 결과: 장부 해제는 가능하지만 동결 중 전송은 실패하고 복원 후 인출해도 다른 마켓 할당은 유지된다.
 #[test]
 fn frozen_collateral_can_be_released_but_only_withdrawn_after_restore() {
     let f = Fixture::new();
@@ -419,7 +470,11 @@ fn frozen_collateral_can_be_released_but_only_withdrawn_after_restore() {
     f.assert_invariants();
 }
 
-// 검증: 출금 전 외부 손실을 동기화하고 잘못된 수량이나 잠긴 담보 인출을 거부한다.
+// [유형: 계약 단위 · Mock 의존성]
+// 검증 대상: 출금 전 외부 손실을 동기화하고 잘못된 수량이나 잠긴 담보 인출을 거부한다.
+// 사전 조건: 자유 잔고 50과 두 할당을 만든다.
+// 실행: 0·음수·자유 잔고 초과 인출을 시도하고 외부 회수 후 다시 인출·명시적 동기화한다.
+// 기대 결과: 잘못된 인출은 거부되고 실패한 호출의 동기화도 취소되며 별도 sync로 실제 손실을 반영한다.
 #[test]
 fn withdraw_syncs_external_loss_and_rejects_invalid_or_locked_amounts() {
     let f = Fixture::new();
@@ -429,13 +484,17 @@ fn withdraw_syncs_external_loss_and_rejects_invalid_or_locked_amounts() {
     }
     token::StellarAssetClient::new(&f.env, &f.asset).clawback(&f.vault, &60);
     assert!(f.client().try_withdraw(&1).is_err());
-    // Failed withdraw rolls back the sync too; an explicit sync then reconciles.
+    // 실패한 인출은 내부 동기화도 되돌린다. 별도 sync_balance를 호출해 회수 손실을 확정 반영한다.
     f.client().sync_balance();
     assert_eq!(f.client().unencumbered(), 0);
     f.assert_invariants();
 }
 
-// 검증: 별도 관리자 승인 없이 회계·인스턴스의 TTL을 연장할 수 있는지 확인한다.
+// [유형: TTL · 무권한 유지관리]
+// 검증 대상: 별도 관리자 승인 없이 회계·인스턴스의 TTL을 연장할 수 있는지 확인한다.
+// 사전 조건: 회계 항목을 만든 뒤 원장을 420,000개 진행해 TTL을 낮춘다.
+// 실행: 모든 승인 대역을 제거하고 keep_alive를 호출한다.
+// 기대 결과: 관리자 서명 없이 회계·인스턴스 TTL이 연장되고 마켓 할당은 변하지 않는다.
 #[test]
 fn permissionless_keeper_extends_accounting_and_instance_ttl() {
     use soroban_sdk::testutils::storage::{Instance, Persistent};
@@ -457,10 +516,14 @@ fn permissionless_keeper_extends_accounting_and_instance_ttl() {
     assert_eq!(f.client().allocation(&f.m1), 100);
 }
 
-// 검증: 무작위 동작 시퀀스에서 동기화 후 실제 잔고·장부 합계·배정 불변식이 유지되는지 검사한다.
+// [유형: 속성·상태 전이]
+// 검증 대상: 무작위 동작 시퀀스에서 동기화 후 실제 잔고·장부 합계·배정 불변식이 유지되는지 검사한다.
+// 사전 조건: 서로 다른 고정 시드 1,000개에 대해 볼트와 두 할당을 새로 만든다.
+// 실행: 각 시드에서 기부·회수·예치·인출·추가 잠금 중 12개 동작을 수행하고 매번 동기화한다.
+// 기대 결과: 자유 잔고+할당 합계=장부 총액=실제 잔고가 유지되고 재동기화는 추가 변화를 만들지 않는다.
 #[test]
 fn randomized_sequences_preserve_i1_and_i2_after_each_sync() {
-    // 1,000 reproducible independent sequences, 12 state transitions each.
+    // 재현 가능한 시드 1,000개마다 독립 환경을 만들고 12번의 상태 변경을 검사한다.
     for seed in 1..=1000u64 {
         let f = Fixture::new();
         f.client().deposit(&1000);
@@ -502,6 +565,7 @@ fn randomized_sequences_preserve_i1_and_i2_after_each_sync() {
 }
 
 #[contract]
+// SAC가 아닌 지분 토큰 대역. 지분 경로가 SAC 전용 승인 함수를 잘못 호출하지 않는지 확인한다.
 struct ShareToken;
 #[contractimpl]
 impl ShareToken {
@@ -525,7 +589,11 @@ impl ShareToken {
         }
     }
 }
-// 검증: 지분 토큰의 출처와 수령 정책을 검사하며 지분 자체를 SAC로 오인하지 않는지 확인한다.
+// [유형: 계약 단위 · Mock 의존성 · 권한]
+// 검증 대상: 지분 토큰의 출처와 수령 정책을 검사하며 지분 자체를 SAC로 오인하지 않는지 확인한다.
+// 사전 조건: SAC가 아닌 Mock 지분 토큰을 등록해 별도 담보 볼트에 예치·잠금한다.
+// 실행: 미승인 지분 수령자 압류를 거부한 뒤 수령 정책을 허용해 압류·인출한다.
+// 기대 결과: 지분은 등록 출처와 수령 정책으로 처리되고 해당 볼트에 기초 SAC가 이동하지 않는다.
 #[test]
 fn lending_shares_use_registered_provenance_and_recipient_policy_not_sac_auth() {
     let f = Fixture::new();
@@ -564,7 +632,11 @@ fn lending_shares_use_registered_provenance_and_recipient_policy_not_sac_auth() 
     c.withdraw(&10);
     assert_eq!(c.total_assets(), 40);
 }
-// 검증: 회계 상태가 사라지면 기존 자산을 0으로 재초기화하지 않고 실패하는지 확인한다.
+// [유형: 계약 단위 · Mock 의존성 · 회계·반올림]
+// 검증 대상: 회계 상태가 사라지면 기존 자산을 0으로 재초기화하지 않고 실패하는지 확인한다.
+// 사전 조건: 실제 자산 300을 보관한 볼트의 회계 키만 테스트에서 강제로 제거한다.
+// 실행: 자유 잔고 조회·동기화·인출을 시도한다.
+// 기대 결과: 자산을 0으로 재초기화하지 않고 실패하며 실제 토큰 300은 볼트에 남는다.
 #[test]
 fn missing_accounting_fails_closed_instead_of_reinitializing_balances() {
     let f = Fixture::new();

@@ -83,3 +83,6 @@ impl MaturityController {
         DefaultDeclared { market, holder, by }.publish(&e);
     }
 }
+
+#[cfg(test)]
+mod test;

@@ -21,6 +21,7 @@ enum Key {
     MaxDepth,
     Asset(Address),
     Market(Address),
+    ShareLender(Address),
 }
 #[contractevent]
 pub struct MarketCreated {
@@ -126,6 +127,18 @@ impl MarketFactory {
             None => return false,
         };
         let r = RegistryClient::new(&e, &addr(&e, Key::Registry));
+        // 고정 대여자는 담보 보유 승인 없이도 자기 시장의 현금 청구권을 받을 수 있다.
+        // Market을 재호출하지 않고 등록 정보를 읽어 청산 중 재진입을 피한다.
+        if cfg.kind == AssetKind::LendingShare {
+            let k = Key::ShareLender(asset.clone());
+            if let Some((lender, cash)) = e.storage().persistent().get::<_, (Address, Address)>(&k)
+            {
+                e.storage().persistent().extend_ttl(&k, 100_000, 500_000);
+                if recipient == lender && r.is_eligible(&lender, &cash) {
+                    return true;
+                }
+            }
+        }
         if r.is_eligible(&recipient, &cfg.base_asset) {
             return true;
         }
@@ -159,12 +172,11 @@ impl MarketFactory {
             params.cash.executable() == Some(Executable::StellarAsset),
             Error::UnsupportedAsset,
         );
-        // [3: Ineligible] 대여자가 기초 담보 SAC와 현금 SAC 양쪽의 보유 자격을 갖춰야 한다.
-        // DV 지분 담보도 원래 기초 담보의 자격을 검사한다. 잔고·allowance 검사는 아니다.
+        // [3: Ineligible] 대여자는 현금 SAC 보유 자격만 요구한다.
+        // 담보 SAC 보유 승인은 요구하지 않으며, 실제 담보 수령 시 별도로 검사한다.
         require(
             &e,
-            r.is_eligible(&params.lender, &collateral.base_asset)
-                && r.is_eligible(&params.lender, &params.cash),
+            r.is_eligible(&params.lender, &params.cash),
             Error::Ineligible,
         );
         let depth = collateral.depth + 1;
@@ -184,8 +196,8 @@ impl MarketFactory {
                 // 청산 할인은 100% 미만, 연 금리는 100% 이하로 제한한다. 0은 허용한다.
                 && params.max_discount < 10000
                 && params.rate_bps <= 10000
-                // 연간 일수 분모·청산 기준 하락 기간·보충 유예·최소 원금은 양수여야 한다.
-                && params.year_basis_days > 0
+                // 연간 일수 기준은 360으로 고정하며 청산 기준 하락 기간·보충 유예·최소 원금은 양수여야 한다.
+                && params.year_basis_days == 360
                 && params.ladder > 0
                 && params.cure > 0
                 && params.min_principal > 0,
@@ -276,6 +288,11 @@ impl MarketFactory {
         let k = ("share_market", lv.clone());
         e.storage().persistent().set(&k, &market);
         e.storage().persistent().extend_ttl(&k, 100_000, 500_000);
+        let k = Key::ShareLender(lv.clone());
+        e.storage()
+            .persistent()
+            .set(&k, &(params.lender.clone(), params.cash.clone()));
+        e.storage().persistent().extend_ttl(&k, 100_000, 500_000);
         MarketCreated {
             market: market.clone(),
             lender: params.lender,
@@ -296,3 +313,6 @@ impl MarketFactory {
         e.storage().persistent().get(&k)
     }
 }
+
+#[cfg(test)]
+mod test;

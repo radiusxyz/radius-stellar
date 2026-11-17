@@ -3,7 +3,6 @@
 // 한 소유자의 한 자산을 보관하고 자유 담보와 시장별 배정분을 관리한다.
 // SAC 또는 등록된 DebtVault 지분을 받으며, 실제 전송은 토큰 컨트랙트의 제한을 따른다.
 
-
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
     panic_with_error, token, Address, Env, Executable, Symbol, Vec, U256,

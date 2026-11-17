@@ -7,6 +7,7 @@ use radius_price_adapter::{providers::*, FeedBinding, OracleAsset, OracleConfig}
 use soroban_sdk::{contract, contractimpl, vec, Bytes, BytesN, String, Symbol, I256, U256};
 
 #[contract]
+// 공급자별 서로 다른 ABI 응답을 재현하는 대역이다. 외부 Mainnet/Testnet 피드에 접근하지 않는다.
 struct ProvidersMock;
 #[contractimpl]
 impl ProvidersMock {
@@ -129,7 +130,11 @@ fn provider_config(f: &F, backend: OracleBackend) -> AdapterConfig {
         }),
     }
 }
-// 검증: 로컬 공급자 대역으로 ABI별 가격 정밀도와 시각 단위 변환을 확인한다.
+// [유형: 외부 오라클 대역 회귀]
+// 검증 대상: 로컬 공급자 대역으로 ABI별 가격 정밀도와 시각 단위 변환을 확인한다.
+// 사전 조건: 제공자별 서로 다른 가격 정밀도·시각 형식의 로컬 피드 대역을 준비한다.
+// 실행: 각 backend로 같은 의미의 가격을 읽어 환산한다.
+// 기대 결과: ABI별 응답을 동일한 정밀도·초 단위 시각으로 정규화한다.
 #[test]
 fn band_dia_chainlink_redstone_wire_formats_normalize_prices_and_time() {
     let f = F::new();
@@ -149,7 +154,11 @@ fn band_dia_chainlink_redstone_wire_formats_normalize_prices_and_time() {
         f.e.ledger().set_timestamp(1000);
     }
 }
-// 검증: 읽기 시에도 오라클 설정의 네트워크와 실행 네트워크가 일치해야 한다.
+// [유형: 외부 오라클 대역 회귀]
+// 검증 대상: 읽기 시에도 오라클 설정의 네트워크와 실행 네트워크가 일치해야 한다.
+// 사전 조건: 배포 설정에 실행 네트워크 ID를 고정한다.
+// 실행: 정상 네트워크 및 다른 네트워크 ID에서 가격을 읽는다.
+// 기대 결과: 실행 네트워크가 정책과 다르면 평가를 거부한다.
 #[test]
 fn provider_policy_is_bound_to_network_at_read_time() {
     let f = F::new();
@@ -160,7 +169,11 @@ fn provider_policy_is_bound_to_network_at_read_time() {
         .try_quote(&f.coll, &f.cash, &100)
         .is_err());
 }
-// 검증: 공급자 백엔드와 맞지 않는 피드 식별자를 배포 시 거부한다.
+// [유형: 외부 오라클 대역 회귀]
+// 검증 대상: 공급자 백엔드와 맞지 않는 피드 식별자를 배포 시 거부한다.
+// 사전 조건: 선택한 backend와 다른 제공자의 피드 식별자를 조합한다.
+// 실행: 오라클 어댑터를 배포한다.
+// 기대 결과: ABI·식별자 조합이 맞지 않는 정책은 생성자에서 거부한다.
 #[test]
 #[should_panic]
 fn mixed_provider_identifier_is_rejected_at_deployment() {
@@ -181,6 +194,7 @@ fn mixed_provider_identifier_is_rejected_at_deployment() {
 // Verifier mock accepts only byte-for-byte fixture bytes stored at construction.
 // This tests the trust boundary and parser, not the provider's cryptography.
 #[contract]
+// Pyth 검증 결과·반환 피드를 조작하는 대역이다. 실제 서명 암호학이나 공급자 운영 상태 검증은 아니다.
 struct VerifierMock;
 #[contractimpl]
 impl VerifierMock {
@@ -238,10 +252,14 @@ fn pyth_adapter(f: &F, stamp: u64, channel: u8) -> (Address, Bytes) {
             ],
         }),
     };
-    // Exercise the actual adapter WASM and SDK parser.
+    // 실제 어댑터 WASM과 SDK 파서를 실행하되 서명 검증 결과는 대역으로 제공한다.
     (e.register(ADAPTER, (cfg,)), bytes)
 }
-// 검증: Pyth verifier 대역을 통해 검증 후 캐시 저장, 미검증·재전송·만료 데이터 거부를 확인한다.
+// [유형: 외부 오라클 대역 회귀]
+// 검증 대상: Pyth verifier 대역을 통해 검증 후 캐시 저장, 미검증·재전송·만료 데이터 거부를 확인한다.
+// 사전 조건: 실제 어댑터 WASM·SDK 파서와 검증 결과를 제어하는 Pyth verifier 대역을 준비한다.
+// 실행: 검증된 업데이트, 검증 실패, 재전송·오래된 업데이트를 제출한다.
+// 기대 결과: 검증·시각 조건을 통과한 새 데이터만 캐시에 반영한다. 대역을 사용하므로 실제 서명 암호학 검증을 뜻하지 않는다.
 #[test]
 fn pyth_verifies_then_caches_and_rejects_unsigned_replayed_or_stale_updates() {
     let f = F::new();
@@ -257,7 +275,11 @@ fn pyth_verifies_then_caches_and_rejects_unsigned_replayed_or_stale_updates() {
     f.e.ledger().set_timestamp(1301);
     assert!(c.try_quote(&f.coll, &f.cash, &100).is_err());
 }
-// 검증: 잘못된 Pyth 채널과 미래·오래된 피드 시각을 거부한다.
+// [유형: 외부 오라클 대역 회귀]
+// 검증 대상: 잘못된 Pyth 채널과 미래·오래된 피드 시각을 거부한다.
+// 사전 조건: Pyth 채널과 피드 시각을 제어하는 대역을 준비한다.
+// 실행: 다른 채널·미래 시각·만료된 피드를 제출한다.
+// 기대 결과: 지정 채널과 시각 정책을 벗어난 업데이트는 반영하지 않는다.
 #[test]
 fn pyth_rejects_wrong_channel_future_and_stale_feed_time() {
     let f = F::new();
@@ -269,7 +291,11 @@ fn pyth_rejects_wrong_channel_future_and_stale_feed_time() {
     }
 }
 
-// 검증: 같은 Pyth 피드에 중복 매핑된 자산들이 캐시를 한 번만 갱신하는지 확인한다.
+// [유형: 외부 오라클 대역 회귀]
+// 검증 대상: 같은 Pyth 피드에 중복 매핑된 자산들이 캐시를 한 번만 갱신하는지 확인한다.
+// 사전 조건: 여러 자산이 같은 Pyth 피드 ID를 참조하는 정책을 준비한다.
+// 실행: 피드 한 개를 포함한 업데이트를 제출한다.
+// 기대 결과: 같은 피드는 캐시를 한 번만 갱신한다.
 #[test]
 fn pyth_duplicate_feed_bindings_update_one_cache_entry() {
     let f = F::new();

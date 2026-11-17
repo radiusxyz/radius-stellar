@@ -65,3 +65,80 @@ node scripts/console/testnet-flows.mjs
 - 기존 콘솔 상태는 자동 마이그레이션하지 않는다. 신규 배포 시 `CONSOLE_DIRECTORY`와 `CONSOLE_DEPLOYMENT_NAMESPACE`를 지정한다.
 - [구현 구조·호출 흐름](../docs/protocol-implementation.ko.html)을 참고한다.
 - `scripts/console/testnet-flows.mjs`의 새 상태는 `out/testnet-flows-fixed-v1`이다. 과거 v2 실거래 기록은 보존한다.
+
+## 문서 요구사항별 Cargo 테스트 유형
+
+각 테스트의 바로 위 한국어 `[유형: ...]` 주석에서 실행 환경과 검증 목적을 확인한다.
+`MockAuth`는 승인 대역이며 실제 지갑 서명을 검증하는 도구가 아니다.
+
+| 유형 | 실행 명령 | 확인하는 내용 |
+| --- | --- | --- |
+| 모든 계약별 단위·연동 | `make test-unit` | 기본 9종 계약, 공통 계산, 별도 가격 어댑터의 개별 테스트 전체 |
+| Mock 호출 검사 | `make test-mock` | 실제 RepoRouter가 Mock 의존 계약의 필수 검사·예치·잠금·개시를 정해진 순서로 호출하는지, 조건부 생략·실패 전파 |
+| 전체 WASM 통합 | `make test-wasm` | 공용 계약까지 WASM으로 연결한 거래·권한·회계·롤백·재담보·승계·치유 |
+| 권한 | `make test-auth` | WASM 무권한 진입 거부와 기존 정확한 보유자 승인 트리 검증 |
+| 회계 | `make test-accounting` | P1/P2, 현금+채권 장부값, 지분 공급량, 부분 청산·잔여 할당 |
+| 실패·롤백 | `make test-rollback` | 개시 6개 실패 지점 및 청산금 수납 후 담보 전송 실패의 업무 상태 복원 |
+| 지분 반환 회귀 | `make test-regression` | 기초 담보 승인 철회 후에도 현금 자격을 가진 고정 대여자가 자기 LV 지분을 반환받는지 검증 |
+| 속성·상태 전이 | `make test-properties` | 볼트 1,000개 무작위 시퀀스의 I-1/I-2와 계산 반올림·단조성 |
+| 전체 검증 | `make protocol-test` | WASM 빌드, 단위·Mock·통합·기존 오라클 회귀·Python 설정 검사, JSON·HTML 보고서 생성 |
+
+전체 WASM 테스트의 신규 코드는 `integration_tests/src/wasm_scenarios.rs`,
+Mock 검사 코드는 `repo_router/src/test.rs`에 있다. 기존 혼합 통합 테스트는
+`integration_tests/src/test.rs`, 오라클 대역 회귀는 `provider_tests.rs`에서 구분한다.
+
+한 번 빌드한 뒤 같은 WASM을 사용해 특정 유형만 빠르게 실행하려면 다음 명령을 사용한다.
+계약 소스를 수정했다면 먼저 다시 빌드한다.
+
+```sh
+make protocol-build
+
+# Mock 검사 호출·순서·실패 전파
+CARGO_TARGET_DIR=collateral_vault/target cargo test --manifest-path repo_router/Cargo.toml --locked --offline
+
+# 실제 전체 WASM 거래 흐름·권한·회계·롤백
+CARGO_TARGET_DIR=collateral_vault/target cargo test --manifest-path integration_tests/Cargo.toml --locked --offline wasm_scenarios
+
+# 아래 필터 중 하나를 wasm_scenarios 대신 사용하면 세부 유형만 실행된다.
+# wasm_scenarios::authority / wasm_scenarios::accounting / wasm_scenarios::rollback / wasm_scenarios::scenarios
+```
+
+`make test-unit`도 일부 Factory·표준 볼트 테스트에서 WASM을 사용하므로 먼저 빌드한다.
+`make test-mock`은 실제 자산 회계를 검증하지 않는다. 전체 WASM도 로컬 SDK 원장 검증이며 공개 네트워크 거래를 제출하지 않는다.
+롤백 비교는 업무 잔고·지분·채권·포지션·할당을 대상으로 하며 TTL·실행 비용 자체의 동일성은 주장하지 않는다.
+고정 대여자의 지분 반환 테스트 통과를 모든 수령자에 대한 설계 P-5 충족으로 해석하지 않는다.
+
+### 2026-11-16 계약별 test.rs 보완
+
+모든 기본 계약과 공통 타입·별도 가격 어댑터에 `src/test.rs`와 `#[cfg(test)] mod test`가 연결되어 있다.
+계약별로 아래 명령을 사용할 수 있다. 실행 전에 `make protocol-build`로 WASM을 준비한다.
+
+| 경로 | 개별 테스트 수 | 주된 검증 |
+| --- | ---: | --- |
+| `collateral_vault` | 16 | 할당 격리·회수·롤백·TTL·상태 전이 |
+| `collateral_vault_factory` | 5 | 결정적 주소·소유자 승인·배포 실패 복원 |
+| `lending_vault` | 13 | 현금·채권·지분·수령 정책·표준 WASM 인터페이스 |
+| `repo_router` | 8 | Mock 검사 호출 순서·실패 전파·보충 경로 |
+| `market_factory` | 6 | 실제 Market/LV WASM 배포·출처·중복·조건·깊이·만기 |
+| `maturity_controller` | 6 | 만기·통지 경계·대리 권한·미치유/치유 재확인 |
+| `participant_registry` | 5 | 실제 SAC 자격·지분 출처·관리자/참여자 승인·대리인 TTL |
+| `fixed_price_adapter` | 5 | SAC 1:1·지분 환산·미등록 자산·음수·잘못된 정책 거부 |
+| `repo_market` | 6 | P1/P2·상환·치유 기한·사다리·권한·포지션별 TTL |
+| `repo_types` | 6 | 독립 ACT/360·365 계산·반올림·입력·오버플로 |
+| `price_adapter` | 2 | 기본 배포와 분리된 고정 비율 계산·정책 보존 회귀 |
+
+```sh
+# 해당 계약만 실행하려면 경로만 바꾼다.
+CARGO_TARGET_DIR=collateral_vault/target cargo test --manifest-path market_factory/Cargo.toml --locked --offline
+CARGO_TARGET_DIR=collateral_vault/target cargo test --manifest-path maturity_controller/Cargo.toml --locked --offline
+
+# 개별 테스트를 모두 실행: 통합 묶음은 별도다.
+make test-unit
+
+# 전체 계약별 테스트 + 67개 통합 테스트 + Python 설정 검사 + 보고서
+make protocol-test
+```
+
+테스트 수는 현재 소스 기준이며, 새 테스트를 추가하면 실행 결과를 우선한다.
+전체 검증은 실행된 테스트가 0개인 크레이트를 실패로 처리하여 모듈 연결 누락을 발견한다.
+Mock으로 정책만 검증한 결과를 실제 토큰 회계 또는 공개 네트워크 검증으로 해석하지 않는다.

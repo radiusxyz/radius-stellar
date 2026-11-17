@@ -90,3 +90,6 @@ impl ParticipantRegistry {
         e.storage().persistent().get(&k).unwrap_or(false)
     }
 }
+
+#[cfg(test)]
+mod test;

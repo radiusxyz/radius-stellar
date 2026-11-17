@@ -17,6 +17,11 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTRACTS = ['collateral_vault', 'collateral_vault_factory', 'lending_vault',
              'participant_registry', 'fixed_price_adapter', 'repo_router',
              'repo_market', 'market_factory', 'maturity_controller']
+# 모든 기본 계약과 공통 계산·별도 가격 어댑터·통합 크레이트를 빠짐없이 실행한다.
+TEST_SUITES = ['repo_types', 'collateral_vault', 'collateral_vault_factory',
+               'lending_vault', 'participant_registry', 'fixed_price_adapter',
+               'price_adapter', 'repo_router', 'repo_market', 'market_factory',
+               'maturity_controller', 'integration_tests']
 
 def run(args, log, env):
     """명령을 실행하고 전체 로그를 저장한다. 실패하면 검증을 즉시 중단한다."""
@@ -49,18 +54,21 @@ def main():
         run(['bash', 'scripts/build_protocol.sh'], out / 'build.log', env)
     suites = []
     resources = {}
-    # 3. Vault 단위 테스트와 프로토콜 통합 테스트를 순서대로 실행한다.
-    # 통합 테스트가 Registry·Router·Market 등 다른 컨트랙트까지 연결해 검증한다.
-    for name in ['collateral_vault', 'collateral_vault_factory', 'lending_vault', 'integration_tests']:
+    # 3. 계약별 단위·Mock 호출 검사 → 실제 계약/WASM 통합 검증 순서로 실행한다.
+    # 통합 묶음은 알려진 결함 재현도 포함하므로 통과 수와 설계 적합성을 구분한다.
+    for name in TEST_SUITES:
         # --locked: Cargo.lock 변경 금지 / --offline: 네트워크 없이 캐시 사용
         # --nocapture: 테스트의 출력도 로그에 포함하여 자원 측정값을 수집
         text = run(['cargo', 'test', '--manifest-path', f'{name}/Cargo.toml',
                     '--locked', '--offline', '--', '--nocapture'], out / f'{name}.log', env)
         # 단위 테스트·문서 테스트 등의 결과 줄에서 통과 개수를 합산한다.
         # 실패한 명령은 run()에서 중단되므로 여기까지 온 묶음의 failed는 0이다.
-        # 출력 형식이 달라져 정규식이 일치하지 않으면 현재 구현은 0개로 집계한다.
+        # 테스트 모듈 연결 누락이나 출력 파싱 실패를 조용히 성공으로 처리하지 않는다.
         matches = re.findall(r'test result: ok\. (\d+) passed; (\d+) failed', text)
-        suites.append({'name': name, 'passed': sum(int(x[0]) for x in matches), 'failed': 0})
+        passed = sum(int(x[0]) for x in matches)
+        if passed == 0:
+            raise SystemExit(f'{name}: 실행된 테스트가 없습니다. #[cfg(test)] mod test 연결과 테스트 결과를 확인하세요.')
+        suites.append({'name': name, 'passed': passed, 'failed': 0})
         # 전체 WASM 테스트가 출력한 OPEN·REPAY·DEFAULT·LIQUIDATE별
         # CPU 명령어, 메모리, 원장 읽기·쓰기 등의 수치를 추출한다.
         # SDK 로컬 측정값이며 실제 네트워크 수수료나 현재 한도를 조회하지 않는다.
