@@ -88,6 +88,13 @@ impl F {
         let market = e.register(
             RepoMarket,
             (MarketConfig {
+                protocol_policy: ProtocolPolicy {
+                    fee_bps: 0,
+                    fee_recipient: None,
+                    max_rehypothecation_depth: 3,
+                    revision: 0,
+                },
+                min_debt: 1,
                 params: MarketParams {
                     lender,
                     collateral: dependencies.clone(),

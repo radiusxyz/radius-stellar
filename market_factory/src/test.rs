@@ -48,7 +48,30 @@ impl F {
         let cash = e
             .register_stellar_asset_contract_v2(Address::generate(&e))
             .address();
-        let adapter = Address::generate(&e);
+        let adapter = registry.clone();
+        let pc = e.register(
+            radius_protocol_config::ProtocolConfig,
+            (Address::generate(&e), 3u32),
+        );
+        let config = radius_protocol_config::ProtocolConfigClient::new(&e, &pc);
+        config.set_lending_asset(
+            &cash,
+            &LendingPolicy {
+                min_debt: 1,
+                day_count_basis: 360,
+            },
+        );
+        config.set_collateral(
+            &collateral,
+            &CollateralProfile {
+                collateral_vault_factory: registry.clone(),
+                participants: registry.clone(),
+                price_adapter: adapter.clone(),
+            },
+        );
+        for d in 1..=3 {
+            config.set_borrow_ltv(&collateral, &d, &9200);
+        }
         let mh = e.deployer().upload_contract_wasm(MARKET);
         let vh = e.deployer().upload_contract_wasm(VAULT);
         let factory = e.register(
@@ -58,11 +81,10 @@ impl F {
                 registry.clone(),
                 registry.clone(),
                 registry.clone(),
-                adapter.clone(),
+                pc.clone(),
                 mh,
                 vh,
                 soroban_sdk::vec![&e, collateral.clone()],
-                3u32,
             ),
         );
         let params = MarketParams {
@@ -102,7 +124,9 @@ impl F {
 #[test]
 fn deploys_real_wasm_pair_and_registers_provenance() {
     let f = F::new();
-    let (market, vault) = f.client().create_market(&f.params);
+    let (market, vault) = f
+        .client()
+        .create_market(&radius_repo_types::MarketRequest::from(&f.params));
     let info = f.client().market_info(&market).unwrap();
     assert_eq!(info.lending_vault, vault);
     assert_eq!(info.collateral, f.params.collateral);
@@ -115,7 +139,8 @@ fn deploys_real_wasm_pair_and_registers_provenance() {
     assert_eq!(c.params, f.params);
     assert_eq!(c.lending_vault, vault);
     assert_eq!(
-        f.client().try_create_market(&f.params),
+        f.client()
+            .try_create_market(&radius_repo_types::MarketRequest::from(&f.params)),
         Err(Ok(Error::AlreadyCreated.into()))
     );
 }
@@ -129,7 +154,10 @@ fn deploys_real_wasm_pair_and_registers_provenance() {
 fn missing_lender_authorization_rejects_creation() {
     let f = F::new();
     f.e.mock_auths(&[]);
-    assert!(f.client().try_create_market(&f.params).is_err());
+    assert!(f
+        .client()
+        .try_create_market(&radius_repo_types::MarketRequest::from(&f.params))
+        .is_err());
 }
 
 // [유형: 진입 정책]
@@ -143,16 +171,19 @@ fn pause_and_issuer_eligibility_gate_new_markets() {
     let r = RegistryMockClient::new(&f.e, &f.registry);
     r.policy(&true, &true);
     assert_eq!(
-        f.client().try_create_market(&f.params),
+        f.client()
+            .try_create_market(&radius_repo_types::MarketRequest::from(&f.params)),
         Err(Ok(Error::Paused.into()))
     );
     r.policy(&false, &false);
     assert_eq!(
-        f.client().try_create_market(&f.params),
+        f.client()
+            .try_create_market(&radius_repo_types::MarketRequest::from(&f.params)),
         Err(Ok(Error::Ineligible.into()))
     );
     r.policy(&false, &true);
-    f.client().create_market(&f.params);
+    f.client()
+        .create_market(&radius_repo_types::MarketRequest::from(&f.params));
 }
 
 // [유형: 파라미터 경계]
@@ -163,26 +194,25 @@ fn pause_and_issuer_eligibility_gate_new_markets() {
 #[test]
 fn invalid_parameter_matrix_rejects_before_deployment() {
     let f = F::new();
-    for case in 0..9 {
+    for case in 0..6 {
         let mut p = f.params.clone();
         match case {
-            0 => p.borrow_ltv = 0,
+            0 => p.liquidation_ltv = 9000,
             1 => p.liquidation_ltv = 10001,
-            2 => p.borrow_ltv = p.liquidation_ltv + 1,
+            2 => p.max_discount = 10000,
             3 => p.rate_bps = 10001,
-            4 => p.max_discount = 10000,
-            5 => p.year_basis_days = 0,
-            6 => p.cure = 0,
-            7 => p.min_principal = 0,
-            _ => p.adapter = Address::generate(&f.e),
+            4 => p.cure = 0,
+            _ => p.min_principal = 0,
         }
         assert_eq!(
-            f.client().try_create_market(&p),
+            f.client()
+                .try_create_market(&radius_repo_types::MarketRequest::from(&p)),
             Err(Ok(Error::InvalidConfig.into()))
         );
     }
     // 거부된 호출들이 정상 조건의 결정적 배포 주소를 선점하지 않았음을 확인한다.
-    f.client().create_market(&f.params);
+    f.client()
+        .create_market(&radius_repo_types::MarketRequest::from(&f.params));
 }
 
 // [유형: 재담보 경계]
@@ -193,24 +223,32 @@ fn invalid_parameter_matrix_rejects_before_deployment() {
 #[test]
 fn lower_maturity_and_three_level_depth_limits_are_enforced() {
     let f = F::new();
-    let (_, lv1) = f.client().create_market(&f.params);
+    let (_, lv1) = f
+        .client()
+        .create_market(&radius_repo_types::MarketRequest::from(&f.params));
     let mut p = f.params.clone();
     p.collateral = lv1;
     p.maturity += 1;
     assert_eq!(
-        f.client().try_create_market(&p),
+        f.client()
+            .try_create_market(&radius_repo_types::MarketRequest::from(&p)),
         Err(Ok(Error::Maturity.into()))
     );
     p.maturity -= 2;
-    let (_, lv2) = f.client().create_market(&p);
+    let (_, lv2) = f
+        .client()
+        .create_market(&radius_repo_types::MarketRequest::from(&p));
     p.collateral = lv2;
     p.maturity -= 1;
-    let (m3, lv3) = f.client().create_market(&p);
+    let (m3, lv3) = f
+        .client()
+        .create_market(&radius_repo_types::MarketRequest::from(&p));
     assert_eq!(f.client().depth_of(&m3), 3);
     p.collateral = lv3;
     p.maturity -= 1;
     assert_eq!(
-        f.client().try_create_market(&p),
+        f.client()
+            .try_create_market(&radius_repo_types::MarketRequest::from(&p)),
         Err(Ok(Error::Depth.into()))
     );
 }
@@ -226,13 +264,15 @@ fn unsupported_collateral_and_non_sac_cash_are_rejected() {
     let mut p = f.params.clone();
     p.collateral = Address::generate(&f.e);
     assert_eq!(
-        f.client().try_create_market(&p),
+        f.client()
+            .try_create_market(&radius_repo_types::MarketRequest::from(&p)),
         Err(Ok(Error::UnsupportedAsset.into()))
     );
     p = f.params.clone();
     p.cash = f.registry.clone();
     assert_eq!(
-        f.client().try_create_market(&p),
+        f.client()
+            .try_create_market(&radius_repo_types::MarketRequest::from(&p)),
         Err(Ok(Error::UnsupportedAsset.into()))
     );
 }

@@ -26,7 +26,7 @@ mock Testnet 배포·실거래 검증은 `console/` 스크립트와 [구현·호
 ```sh
 CARGO_TARGET_DIR=collateral_vault/target cargo test \
   --manifest-path integration_tests/Cargo.toml --locked --offline \
-  all_nine_wasm_contracts_open_repay_and_default_liquidate -- --nocapture
+  all_ten_wasm_contracts_open_repay_and_default_liquidate -- --nocapture
 ```
 
 이는 테스트 원장 안에서 예치·대출·상환·부도·청산을 검증합니다.
@@ -142,3 +142,7 @@ make protocol-test
 테스트 수는 현재 소스 기준이며, 새 테스트를 추가하면 실행 결과를 우선한다.
 전체 검증은 실행된 테스트가 0개인 크레이트를 실패로 처리하여 모듈 연결 누락을 발견한다.
 Mock으로 정책만 검증한 결과를 실제 토큰 회계 또는 공개 네트워크 검증으로 해석하지 않는다.
+
+## V1 저장소 Keeper
+
+`storage_keeper.mjs`는 등록한 코드·인스턴스·persistent 키의 TTL을 점검하고, `--execute`에서 복원·연장합니다. [설정 및 실행 안내](../config/maintenance/README.md)를 참고하세요. `make test-storage-keeper`로 단위·대역 테스트를 실행합니다.

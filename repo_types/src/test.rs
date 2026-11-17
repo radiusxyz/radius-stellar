@@ -24,15 +24,15 @@ fn mul_div_rounding_and_large_intermediates_match_integer_reference() {
     );
 }
 
-// [유형: ACT/360 참조 계산]
+// [유형: ACT/360·ACT/365 Fixed 참조 계산]
 // 검증 대상: 기간·금리별 상환액과 초 단위 경과 이자를 독립적으로 계산한다.
-// 사전 조건: 360일 기준, 네 기간, 다섯 금리 및 0초·1초 경계를 준비한다.
+// 사전 조건: 360·365일 기준, 네 기간, 다섯 금리 및 0초·1초 경계를 준비한다.
 // 실행: 독립 계산한 원금+올림 이자와 accrued 결과를 비교한다.
 // 기대 결과: 각 조합에서 기준값과 일치하고 0초에는 이자가 없으며 소액의 양수 이자는 올림한다.
 #[test]
 fn accrual_matches_independent_reference_for_rates_tenors_and_day_bases() {
     let e = Env::default();
-    for basis in [360i128] {
+    for basis in [360i128, 365] {
         for days in [1i128, 7, 30, 365] {
             for rate in [0u32, 1, 100, 1200, 10000] {
                 let principal = 123456789;
@@ -94,11 +94,11 @@ fn overflowing_deadline_is_rejected() {
     time_add(&Env::default(), u64::MAX, 1);
 }
 
-// ACT/365 입력은 ACT/360 고정 정책에 따라 계산 전에 거부한다.
+// 지원하지 않는 366일 기준은 계산 전에 거부한다.
 #[test]
 #[should_panic]
-fn non_360_day_basis_is_rejected() {
-    accrued(&Env::default(), 100, 100, 86400, 365);
+fn unsupported_day_basis_is_rejected() {
+    accrued(&Env::default(), 100, 100, 86400, 366);
 }
 
 // Ethereum repo-market/src/vault/libraries/InterestMath.sol의 debt/_interest 참조식.

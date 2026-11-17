@@ -22,6 +22,54 @@ pub struct AssetConfig {
     // 재담보 깊이: 기초 자산은 0, 첫 시장·지분은 1
     pub depth: u32,
 }
+// 생성자가 지정하는 거래 조건. 어댑터·LTV·일수 기준은 ProtocolConfig에서 공급한다.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MarketRequest {
+    pub lender: Address,
+    pub collateral: Address,
+    pub cash: Address,
+    pub maturity: u64,
+    pub rate_bps: u32,
+    pub liquidation_ltv: u32,
+    pub max_discount: u32,
+    pub notice: u64,
+    pub ladder: u64,
+    pub cure: u64,
+    pub priority: u64,
+    // 기존 최소 지급 원금 정책은 최소 잔여 채무와 구분해 유지한다.
+    pub min_principal: i128,
+}
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CollateralProfile {
+    pub collateral_vault_factory: Address,
+    pub price_adapter: Address,
+    pub participants: Address,
+    // TODO: nav_floor — NAV API 연동 이후 별도 설계한다. 현재 저장·검사하지 않는다.
+}
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LendingPolicy {
+    // 현금 토큰 최소 단위로 표시한 최소 채무. USD 소수점 없는 숫자가 아니다.
+    pub min_debt: i128,
+    pub day_count_basis: u32,
+}
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProtocolPolicy {
+    pub fee_bps: u32,
+    pub fee_recipient: Option<Address>,
+    pub max_rehypothecation_depth: u32,
+    pub revision: u64,
+}
+#[contractclient(name = "ProtocolConfigClient")]
+pub trait ProtocolConfiguration {
+    fn policy(e: Env) -> ProtocolPolicy;
+    fn lending_policy(e: Env, asset: Address) -> Option<LendingPolicy>;
+    fn collateral_profile(e: Env, collateral: Address) -> Option<CollateralProfile>;
+    fn borrow_ltv(e: Env, collateral: Address, depth: u32) -> Option<u32>;
+}
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MarketParams {
@@ -37,7 +85,7 @@ pub struct MarketParams {
     pub maturity: u64,
     // 연 단리 금리: 10,000bps = 100%
     pub rate_bps: u32,
-    // ACT/360 고정. 인터페이스 호환을 위해 필드는 유지하되 360만 허용한다.
+    // ProtocolConfig에서 선택한 360 또는 365를 시장 생성 시 고정한다.
     pub year_basis_days: u32,
     // 개시·보충 검사에 사용하는 차입 LTV: 10,000분율
     pub borrow_ltv: u32,
@@ -56,9 +104,30 @@ pub struct MarketParams {
     // 허용할 최소 대출 원금: 현금 최소 단위
     pub min_principal: i128,
 }
+impl From<&MarketParams> for MarketRequest {
+    fn from(p: &MarketParams) -> Self {
+        Self {
+            lender: p.lender.clone(),
+            collateral: p.collateral.clone(),
+            cash: p.cash.clone(),
+            maturity: p.maturity,
+            rate_bps: p.rate_bps,
+            liquidation_ltv: p.liquidation_ltv,
+            max_discount: p.max_discount,
+            notice: p.notice,
+            ladder: p.ladder,
+            cure: p.cure,
+            priority: p.priority,
+            min_principal: p.min_principal,
+        }
+    }
+}
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MarketConfig {
+    // 생성 시점의 정책 증빙. 이후 Config 변경은 이 시장의 조건을 바꾸지 않는다.
+    pub protocol_policy: ProtocolPolicy,
+    pub min_debt: i128,
     pub params: MarketParams,
     pub lending_vault: Address,
     pub router: Address,
@@ -155,9 +224,13 @@ pub fn mul_div(e: &Env, x: i128, n: i128, d: i128, up: bool) -> i128 {
         v
     }
 }
-// ACT/360 기준 단리로 원금 + 경과 이자를 계산한다. 수취할 이자는 최소 단위로 올림한다.
+// ACT/360 또는 ACT/365 Fixed 기준 단리로 원금 + 경과 이자를 계산한다. 수취할 이자는 최소 단위로 올림한다.
 pub fn accrued(e: &Env, principal: i128, rate: u32, seconds: u64, year_basis_days: u32) -> i128 {
-    require(e, year_basis_days == 360, Error::InvalidConfig);
+    require(
+        e,
+        matches!(year_basis_days, 360 | 365),
+        Error::InvalidConfig,
+    );
     let n = (rate as i128)
         .checked_mul(seconds as i128)
         .unwrap_or_else(|| panic_with_error!(e, Error::Overflow));

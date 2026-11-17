@@ -1,0 +1,47 @@
+# ProtocolConfig
+
+관리자 승인으로 공통·자산별 정책을 저장합니다. MarketFactory가 시장 생성 시 조회하고 MarketConfig에 값을 고정합니다.
+
+- 공통: `fee_bps`, `fee_recipient`, `max_rehypothecation_depth`(1~3), 설정 `revision`
+- 대출 SAC별: `min_debt`(토큰 최소 단위), `day_count_basis`(360 또는 365: ACT/365 Fixed)
+- 기초 담보 SAC별: `CollateralProfile { collateral_vault_factory, price_adapter, participants }`
+- 기초 담보·깊이별: `borrow_ltv`(bps). 운영값은 관리자가 명시적으로 등록합니다.
+- `nav_floor`는 TODO 주석만 있으며 저장·검사·NAV API 호출을 하지 않습니다.
+
+## 배포 연결
+
+1. ProtocolConfig를 관리자와 최대 깊이로 배포합니다.
+2. 실제 SAC, FixedPriceAdapter, ParticipantRegistry, CollateralVaultFactory 주소를 등록합니다.
+3. 현금 정책과 깊이별 LTV를 등록합니다.
+4. MarketFactory 생성자에 ProtocolConfig 주소를 전달합니다. 기존 `adapter`, `max_depth` 인자는 제거했습니다.
+5. `create_market(MarketRequest)`가 Config를 조회해 Market과 LendingVault를 배포합니다.
+
+MarketRequest에는 대여자·담보·현금·만기·금리·청산 조건·최소 원금을 전달합니다. 어댑터·차입 LTV·연간 기준 일수는 호출자가 지정하지 않습니다. 기존 MarketParams는 조회된 정책을 포함한 최종 시장 조건입니다. API가 변경되었으므로 기존 배포 주소를 그대로 업그레이드하는 방식은 지원하지 않습니다.
+
+Factory의 기초 담보 등록 목록도 유지합니다. Profile의 Registry·VaultFactory는 현재 Factory에 연결된 주소와 같아야 합니다. FixedPriceAdapter의 지원 자산 목록은 별도로 설정하며, 가격 평가는 실제 대출 시 수행합니다. 생성 중 quote 호출은 Adapter가 Factory를 다시 조회하므로 사용하지 않습니다.
+
+설정 변경·삭제는 이후 시장 생성에 적용됩니다. 이미 생성된 시장의 어댑터·LTV·최소 채무 등은 변경되지 않습니다. 정책 revision도 배포 주소 계산에 포함하므로 설정 변경 뒤 같은 요청으로 별도 시장을 생성할 수 있습니다.
+
+## 현재 적용 범위
+
+- `min_debt`: 개시 채무 P2 하한을 검사합니다. 기존 최소 지급 원금 `min_principal`도 유지합니다.
+- 자발적 부분 상환은 아직 지원하지 않습니다. 부분 청산 잔액에 대한 새 dust 정책은 적용하지 않습니다.
+- 수수료는 설정 저장만 지원합니다. 수수료 값과 무관하게 배포를 허용하며, 실제 차감·분배는 테스트넷 검증 이후 구현합니다.
+- 최대 깊이는 기존 구현 한도인 3까지 지원합니다.
+- instance·persistent 접근 시 TTL을 연장합니다. `keep_alive(asset)`와 [V1 Keeper](../config/maintenance/README.md)로 미사용 정책도 관리할 수 있습니다. 실제 배포 목록과 주기 실행 설정은 별도입니다.
+
+## 테스트
+
+```sh
+# 관리자 권한·자산 정책·오류·정책 삭제·수수료 설정·TTL: 단위 8개
+make test-protocol-config
+
+# 최신 WASM 빌드 후 Config와 Factory 배포·TTL 연동 5개
+make protocol-build
+CARGO_TARGET_DIR=collateral_vault/target cargo test --manifest-path integration_tests/Cargo.toml --locked --offline protocol_config_
+
+# 전체 회귀 검증과 보고서 갱신
+make protocol-test
+```
+
+테스트에는 한국어로 검증 목적과 기대 결과를 설명했습니다. Soroban 테스트 환경 실행 검증이며 Testnet/Mainnet 배포 검증은 아닙니다.

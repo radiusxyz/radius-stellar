@@ -15,6 +15,7 @@ soroban-sdk = "=29.0.1"
 radius-repo-types = { path = "../repo_types" }
 
 [dev-dependencies]
+radius-protocol-config = { path = "../protocol_config" }
 radius-fixed-price-adapter = { path = "../fixed_price_adapter" }
 radius-participant-registry = { path = "../participant_registry" }
 radius-price-adapter = { path = "../price_adapter" }

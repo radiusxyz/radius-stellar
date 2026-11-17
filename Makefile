@@ -13,7 +13,7 @@ build: protocol-build
 test: protocol-test
 
 fmt clean:
-	@for contract in collateral_vault collateral_vault_factory lending_vault participant_registry fixed_price_adapter price_adapter repo_router repo_market market_factory maturity_controller repo_types integration_tests; do \
+	@for contract in protocol_config collateral_vault collateral_vault_factory lending_vault participant_registry fixed_price_adapter price_adapter repo_router repo_market market_factory maturity_controller repo_types integration_tests; do \
 		cargo $@ --manifest-path "$$contract/Cargo.toml" || exit $$?; \
 	done
 
@@ -28,7 +28,7 @@ protocol-report:
 
 # 모든 계약과 공통 계산의 개별 테스트. Factory/LendingVault 일부는 실제 WASM도 사용한다.
 test-unit: protocol-build
-	@for contract in repo_types collateral_vault collateral_vault_factory lending_vault participant_registry fixed_price_adapter price_adapter repo_router repo_market market_factory maturity_controller; do \
+	@for contract in protocol_config repo_types collateral_vault collateral_vault_factory lending_vault participant_registry fixed_price_adapter price_adapter repo_router repo_market market_factory maturity_controller; do \
 		cargo test --manifest-path "$$contract/Cargo.toml" --locked --offline || exit $$?; \
 	done
 
@@ -61,3 +61,13 @@ test-regression: protocol-build
 test-properties: protocol-build
 	cargo test --manifest-path collateral_vault/Cargo.toml --locked --offline randomized_sequences
 	cargo test --manifest-path integration_tests/Cargo.toml --locked --offline arithmetic_property_sequences
+
+.PHONY: test-protocol-config
+# ProtocolConfig 권한·설정·TTL 단위 검증
+test-protocol-config:
+	cargo test --manifest-path protocol_config/Cargo.toml --locked --offline
+
+.PHONY: test-storage-keeper
+# TTL 유지 계약과 오프체인 복원·연장·실패 보고 흐름 검증
+test-storage-keeper: test-protocol-config
+	node --test scripts/storage_keeper.test.mjs

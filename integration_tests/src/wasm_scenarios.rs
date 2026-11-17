@@ -141,7 +141,7 @@ mod authority {
             .try_open(&f.a, &f.m, &10000, &10000, &9000, &(1000 + 30 * DAY))
             .is_err());
         assert!(MarketFactoryClient::new(&f.e, &f.factory)
-            .try_create_market(&params)
+            .try_create_market(&radius_repo_types::MarketRequest::from(&params))
             .is_err());
         assert!(f.market().try_mark_default(&f.a, &f.b).is_err());
         assert_eq!(snapshot(&f), before);
@@ -267,7 +267,7 @@ mod scenarios {
         params.collateral = lv3;
         params.maturity -= DAY;
         assert_eq!(
-            factory.try_create_market(&params),
+            factory.try_create_market(&radius_repo_types::MarketRequest::from(&params)),
             Err(Ok(radius_repo_types::Error::Depth.into()))
         );
     }

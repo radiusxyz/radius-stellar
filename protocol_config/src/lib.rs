@@ -1,0 +1,209 @@
+#![no_std]
+//! 프로토콜 공통·자산별 설정 저장소. MarketFactory는 생성 시 조회한 값을 시장에 고정한다.
+//! 자산 이동·수수료 정산·NAV 조회는 수행하지 않는다.
+use radius_repo_types::{CollateralProfile, LendingPolicy, ProtocolPolicy};
+use soroban_sdk::{
+    contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, Address,
+    Env, Executable,
+};
+const THRESHOLD: u32 = 100_000;
+const EXTEND: u32 = 500_000;
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum Error {
+    /// 설정값 또는 연결 주소가 유효하지 않음.
+    InvalidConfig = 1,
+    /// 등록하려는 자산이 실제 SAC가 아님.
+    UnsupportedAsset = 2,
+    /// 필요한 자산 정책이 등록되지 않음.
+    NotListed = 3,
+    /// 설정 버전(revision)이 u64 최댓값을 초과함.
+    Overflow = 4,
+}
+#[contracttype]
+#[derive(Clone)]
+// ProtocolConfig 저장소에서 어떤 데이터를 저장하고 찾을지 구분하는 이름.
+enum Key {
+    Admin,
+    Policy,
+    Lending(Address),
+    Collateral(Address),
+    Ltv(Address, u32),
+}
+#[contractevent]
+pub struct ConfigChanged {
+    pub revision: u64,
+}
+#[contract]
+pub struct ProtocolConfig;
+// V1: 접근 시 TTL 연장. 미사용 키·코드의 주기적 연장과 복원은 storage_keeper.mjs가 담당
+fn bump(e: &Env) {
+    e.storage().instance().extend_ttl(THRESHOLD, EXTEND);
+}
+fn admin(e: &Env) {
+    let a: Address = e.storage().instance().get(&Key::Admin).unwrap();
+    a.require_auth();
+}
+fn valid(e: &Env, b: bool) {
+    if !b {
+        panic_with_error!(e, Error::InvalidConfig);
+    }
+}
+fn sac(e: &Env, a: &Address) {
+    if a.executable() != Some(Executable::StellarAsset) {
+        panic_with_error!(e, Error::UnsupportedAsset);
+    }
+}
+fn contract_address(e: &Env, a: &Address) {
+    valid(e, matches!(a.executable(), Some(Executable::Wasm(_))));
+}
+fn read<T: soroban_sdk::TryFromVal<Env, soroban_sdk::Val>>(e: &Env, k: &Key) -> Option<T> {
+    bump(e);
+    if e.storage().persistent().has(k) {
+        e.storage().persistent().extend_ttl(k, THRESHOLD, EXTEND);
+    }
+    e.storage().persistent().get(k)
+}
+fn changed(e: &Env) {
+    let mut p: ProtocolPolicy = e.storage().instance().get(&Key::Policy).unwrap();
+    p.revision = p
+        .revision
+        .checked_add(1)
+        .unwrap_or_else(|| panic_with_error!(e, Error::Overflow));
+    e.storage().instance().set(&Key::Policy, &p);
+    bump(e);
+    ConfigChanged {
+        revision: p.revision,
+    }
+    .publish(e);
+}
+#[contractimpl]
+impl ProtocolConfig {
+    // 누구나 등록 자산의 정책·모든 단계 LTV를 연장할 수 있다. 값·버전·권한은 변경하지 않음
+    pub fn keep_alive(e: Env, asset: Address) {
+        let lending = Self::lending_policy(e.clone(), asset.clone());
+        let collateral = Self::collateral_profile(e.clone(), asset.clone());
+        if lending.is_none() && collateral.is_none() {
+            panic_with_error!(&e, Error::NotListed);
+        }
+        for depth in 1..=3 {
+            let _: Option<u32> = read(&e, &Key::Ltv(asset.clone(), depth));
+        }
+    }
+    // 관리자 서명으로 초기화한다. 운영 LTV·자산 목록은 자동으로 만들지 않는다.
+    pub fn __constructor(e: Env, admin_address: Address, max_depth: u32) {
+        admin_address.require_auth();
+        valid(&e, max_depth > 0 && max_depth <= 3);
+        e.storage().instance().set(&Key::Admin, &admin_address);
+        e.storage().instance().set(
+            &Key::Policy,
+            &ProtocolPolicy {
+                fee_bps: 0,
+                fee_recipient: None,
+                max_rehypothecation_depth: max_depth,
+                revision: 0,
+            },
+        );
+        bump(&e);
+    }
+    pub fn policy(e: Env) -> ProtocolPolicy {
+        bump(&e);
+        e.storage().instance().get(&Key::Policy).unwrap()
+    }
+    // Future TODO: 수수료는 설정만 저장하며, 실제 차감·분배는 테스트넷 검증 이후 구현한다.
+    pub fn set_fee(e: Env, fee_bps: u32, recipient: Option<Address>) {
+        admin(&e);
+        valid(
+            &e,
+            fee_bps <= 10_000 && (fee_bps == 0 || recipient.is_some()),
+        );
+        let mut p = Self::policy(e.clone());
+        p.fee_bps = fee_bps;
+        p.fee_recipient = recipient;
+        e.storage().instance().set(&Key::Policy, &p);
+        changed(&e);
+    }
+    pub fn set_max_depth(e: Env, max_depth: u32) {
+        admin(&e);
+        valid(&e, max_depth > 0 && max_depth <= 3);
+        let mut p = Self::policy(e.clone());
+        p.max_rehypothecation_depth = max_depth;
+        e.storage().instance().set(&Key::Policy, &p);
+        changed(&e);
+    }
+    // min_debt는 자산 최소 단위. ACT/360 또는 ACT/365 Fixed를 지원한다.
+    pub fn set_lending_asset(e: Env, asset: Address, policy: LendingPolicy) {
+        admin(&e);
+        sac(&e, &asset);
+        valid(
+            &e,
+            policy.min_debt > 0 && matches!(policy.day_count_basis, 360 | 365),
+        );
+        let k = Key::Lending(asset);
+        e.storage().persistent().set(&k, &policy);
+        e.storage().persistent().extend_ttl(&k, THRESHOLD, EXTEND);
+        changed(&e);
+    }
+    pub fn lending_policy(e: Env, asset: Address) -> Option<LendingPolicy> {
+        read(&e, &Key::Lending(asset))
+    }
+    pub fn remove_lending_asset(e: Env, asset: Address) {
+        admin(&e);
+        let k = Key::Lending(asset);
+        if !e.storage().persistent().has(&k) {
+            panic_with_error!(&e, Error::NotListed);
+        }
+        e.storage().persistent().remove(&k);
+        changed(&e);
+    }
+    // 주소가 WASM 계약인지 검사한다. Factory 연결은 시장 생성 때, 가격 페어는 실제 대출 평가 때 검증한다.
+    pub fn set_collateral(e: Env, asset: Address, profile: CollateralProfile) {
+        admin(&e);
+        sac(&e, &asset);
+        contract_address(&e, &profile.collateral_vault_factory);
+        contract_address(&e, &profile.price_adapter);
+        contract_address(&e, &profile.participants);
+        let k = Key::Collateral(asset);
+        e.storage().persistent().set(&k, &profile);
+        e.storage().persistent().extend_ttl(&k, THRESHOLD, EXTEND);
+        changed(&e);
+    }
+    pub fn collateral_profile(e: Env, asset: Address) -> Option<CollateralProfile> {
+        read(&e, &Key::Collateral(asset))
+    }
+    pub fn remove_collateral(e: Env, asset: Address) {
+        admin(&e);
+        let k = Key::Collateral(asset.clone());
+        if !e.storage().persistent().has(&k) {
+            panic_with_error!(&e, Error::NotListed);
+        }
+        e.storage().persistent().remove(&k);
+        // 재등록 시 이전 담보 정책이 부활하지 않도록 단계별 LTV도 지운다.
+        for depth in 1..=3 {
+            e.storage()
+                .persistent()
+                .remove(&Key::Ltv(asset.clone(), depth));
+        }
+        changed(&e);
+    }
+    pub fn set_borrow_ltv(e: Env, asset: Address, depth: u32, ltv_bps: u32) {
+        admin(&e);
+        valid(
+            &e,
+            depth > 0 && depth <= 3 && ltv_bps > 0 && ltv_bps <= 10_000,
+        );
+        if Self::collateral_profile(e.clone(), asset.clone()).is_none() {
+            panic_with_error!(&e, Error::NotListed);
+        }
+        let k = Key::Ltv(asset, depth);
+        e.storage().persistent().set(&k, &ltv_bps);
+        e.storage().persistent().extend_ttl(&k, THRESHOLD, EXTEND);
+        changed(&e);
+    }
+    pub fn borrow_ltv(e: Env, asset: Address, depth: u32) -> Option<u32> {
+        read(&e, &Key::Ltv(asset, depth))
+    }
+}
+#[cfg(test)]
+mod test;

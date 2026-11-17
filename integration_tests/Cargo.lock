@@ -1311,6 +1311,7 @@ dependencies = [
  "radius-maturity-controller",
  "radius-participant-registry",
  "radius-price-adapter",
+ "radius-protocol-config",
  "radius-repo-market",
  "radius-repo-router",
  "radius-repo-types",
@@ -1354,6 +1355,14 @@ name = "radius-price-adapter"
 version = "0.1.0"
 dependencies = [
  "pyth-lazer-stellar-sdk",
+ "radius-repo-types",
+ "soroban-sdk",
+]
+
+[[package]]
+name = "radius-protocol-config"
+version = "0.1.0"
+dependencies = [
  "radius-repo-types",
  "soroban-sdk",
 ]

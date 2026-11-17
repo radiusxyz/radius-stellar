@@ -24,3 +24,7 @@ __pycache__/
 *.pyc
 
 /artifacts/
+
+# Storage Keeper runtime state
+/config/maintenance/*.lock
+/config/maintenance/*.status.json

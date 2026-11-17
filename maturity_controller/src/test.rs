@@ -105,6 +105,13 @@ impl F {
         let agent = Address::generate(&e);
         ServicesClient::new(&e, &services).setup(
             &MarketConfig {
+                protocol_policy: ProtocolPolicy {
+                    fee_bps: 0,
+                    fee_recipient: None,
+                    max_rehypothecation_depth: 3,
+                    revision: 0,
+                },
+                min_debt: 1,
                 params: MarketParams {
                     lender: claimant.clone(),
                     collateral: services.clone(),

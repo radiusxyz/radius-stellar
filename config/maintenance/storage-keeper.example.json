@@ -1,0 +1,17 @@
+{
+  "rpc_url": "https://soroban-testnet.stellar.org",
+  "network_passphrase": "Test SDF Network ; September 2015",
+  "threshold": 100000,
+  "extend_to": 500000,
+  "contracts": [
+    {
+      "id": "REPLACE_WITH_PROTOCOL_CONFIG_CONTRACT_ID",
+      "wasm_hash": "REPLACE_WITH_DEPLOYED_WASM_SHA256",
+      "lending_assets": ["REPLACE_WITH_CASH_SAC_ID"],
+      "collateral_assets": [
+        {"asset": "REPLACE_WITH_BASE_COLLATERAL_SAC_ID", "depths": [1, 2, 3]}
+      ],
+      "keys_xdr": []
+    }
+  ]
+}

@@ -197,6 +197,13 @@ impl Fixture {
             min_principal: 1,
         };
         MockServicesClient::new(&e, &services).setup(&MarketConfig {
+            protocol_policy: ProtocolPolicy {
+                fee_bps: 0,
+                fee_recipient: None,
+                max_rehypothecation_depth: 3,
+                revision: 0,
+            },
+            min_debt: 1,
             params,
             lending_vault: services.clone(),
             router: router.clone(),

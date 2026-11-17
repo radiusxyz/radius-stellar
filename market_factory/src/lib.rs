@@ -15,10 +15,9 @@ enum Key {
     Registry,
     VaultFactory,
     Controller,
-    Adapter,
+    ProtocolConfig,
     MarketHash,
     VaultHash,
-    MaxDepth,
     Asset(Address),
     Market(Address),
     ShareLender(Address),
@@ -49,15 +48,14 @@ impl MarketFactory {
         registry: Address,
         vault_factory: Address,
         controller: Address,
-        adapter: Address,
+        protocol_config: Address,
         market_hash: BytesN<32>,
         vault_hash: BytesN<32>,
         base_assets: Vec<Address>,
-        max_depth: u32,
     ) {
         require(
             &e,
-            max_depth > 0 && max_depth <= 3 && base_assets.len() > 0 && base_assets.len() <= 16,
+            base_assets.len() > 0 && base_assets.len() <= 16,
             Error::InvalidConfig,
         );
         e.storage().instance().set(&Key::Router, &router);
@@ -66,10 +64,11 @@ impl MarketFactory {
             .instance()
             .set(&Key::VaultFactory, &vault_factory);
         e.storage().instance().set(&Key::Controller, &controller);
-        e.storage().instance().set(&Key::Adapter, &adapter);
+        e.storage()
+            .instance()
+            .set(&Key::ProtocolConfig, &protocol_config);
         e.storage().instance().set(&Key::MarketHash, &market_hash);
         e.storage().instance().set(&Key::VaultHash, &vault_hash);
-        e.storage().instance().set(&Key::MaxDepth, &max_depth);
         for asset in base_assets.iter() {
             require(
                 &e,
@@ -154,10 +153,56 @@ impl MarketFactory {
     }
     // 대여자 승인과 자격을 검사하고 조건으로 주소를 계산해 시장·현금 볼트를 배포한다.
     // 상위 만기가 하위 시장보다 늦거나 깊이 상한을 넘으면 거부하고 지분의 기초 자산 출처를 기록한다.
-    pub fn create_market(e: Env, params: MarketParams) -> (Address, Address) {
-        // [승인] 고정 대여자가 이 시장 조건과 필요한 하위 호출을 승인했는지 검사한다.
-        // 승인이 없으면 Soroban 인증 오류로 중단한다.
-        params.lender.require_auth();
+    pub fn create_market(e: Env, request: MarketRequest) -> (Address, Address) {
+        // 고정 대여자가 생성 요청과 하위 호출을 승인해야 한다.
+        request.lender.require_auth();
+        let asset = Self::asset_config(e.clone(), request.collateral.clone())
+            .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::UnsupportedAsset));
+        let config_client = ProtocolConfigClient::new(&e, &addr(&e, Key::ProtocolConfig));
+        let policy = config_client.policy();
+        // Future TODO: 수수료는 설정만 보관하며 현재 배포·정산에는 적용하지 않는다.
+        let lending = config_client
+            .lending_policy(&request.cash)
+            .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::UnsupportedAsset));
+        let profile = config_client
+            .collateral_profile(&asset.base_asset)
+            .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::UnsupportedAsset));
+        let depth = asset.depth + 1;
+        require(
+            &e,
+            depth <= policy.max_rehypothecation_depth && depth <= 3,
+            Error::Depth,
+        );
+        let ltv = config_client
+            .borrow_ltv(&asset.base_asset, &depth)
+            .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::InvalidConfig));
+        // 현재 Router의 공통 연결과 다른 프로필은 아직 지원하지 않으므로 명시적으로 거부한다.
+        require(
+            &e,
+            profile.participants == addr(&e, Key::Registry)
+                && profile.collateral_vault_factory == addr(&e, Key::VaultFactory)
+                && matches!(lending.day_count_basis, 360 | 365)
+                && lending.min_debt > 0,
+            Error::InvalidConfig,
+        );
+        let params = MarketParams {
+            lender: request.lender,
+            collateral: request.collateral,
+            cash: request.cash,
+            adapter: profile.price_adapter,
+            maturity: request.maturity,
+            rate_bps: request.rate_bps,
+            year_basis_days: lending.day_count_basis,
+            borrow_ltv: ltv,
+            liquidation_ltv: request.liquidation_ltv,
+            max_discount: request.max_discount,
+            notice: request.notice,
+            ladder: request.ladder,
+            cure: request.cure,
+            priority: request.priority,
+            min_principal: request.min_principal,
+        };
+        // 가격 평가는 대출 시 수행한다. 여기서 quote를 호출하면 Adapter → Factory 재진입이 발생한다.
         let registry = addr(&e, Key::Registry);
         let r = RegistryClient::new(&e, &registry);
         // [1: Paused] Registry가 신규 개시를 중지한 상태이면 시장 생성도 거부한다.
@@ -180,15 +225,14 @@ impl MarketFactory {
             Error::Ineligible,
         );
         let depth = collateral.depth + 1;
-        let max: u32 = e.storage().instance().get(&Key::MaxDepth).unwrap();
+        let max = policy.max_rehypothecation_depth;
         // [4: Depth] 새 시장 깊이(담보 깊이 + 1)가 Factory의 최대 재담보 깊이를 넘으면 거부한다.
         require(&e, depth <= max, Error::Depth);
         // [5: InvalidConfig] 아래 시장 조건 중 하나라도 맞지 않으면 생성을 거부한다.
         require(
             &e,
-            // Factory에 고정된 가격 어댑터만 사용하고, 만기는 실행 원장 시각보다 미래여야 한다.
-            params.adapter == addr(&e, Key::Adapter)
-                && params.maturity > e.ledger().timestamp()
+            // 가격 어댑터는 ProtocolConfig에서 읽는다. 만기는 실행 원장 시각보다 미래여야 한다.
+            params.maturity > e.ledger().timestamp()
                 // LTV는 0 < 차입 LTV <= 청산 LTV <= 100%(10,000bps)여야 한다.
                 && params.borrow_ltv > 0
                 && params.borrow_ltv <= params.liquidation_ltv
@@ -196,8 +240,8 @@ impl MarketFactory {
                 // 청산 할인은 100% 미만, 연 금리는 100% 이하로 제한한다. 0은 허용한다.
                 && params.max_discount < 10000
                 && params.rate_bps <= 10000
-                // 연간 일수 기준은 360으로 고정하며 청산 기준 하락 기간·보충 유예·최소 원금은 양수여야 한다.
-                && params.year_basis_days == 360
+                // 연간 일수 기준은 360 또는 365이며 청산 기준 하락 기간·보충 유예·최소 원금은 양수여야 한다.
+                && matches!(params.year_basis_days, 360 | 365)
                 && params.ladder > 0
                 && params.cure > 0
                 && params.min_principal > 0,
@@ -218,7 +262,10 @@ impl MarketFactory {
                 Error::Maturity,
             );
         }
-        let salt: BytesN<32> = e.crypto().sha256(&params.clone().to_xdr(&e)).into();
+        let salt: BytesN<32> = e
+            .crypto()
+            .sha256(&(params.clone(), policy.clone(), lending.min_debt).to_xdr(&e))
+            .into();
         let market = e
             .deployer()
             .with_current_contract(salt.clone())
@@ -236,6 +283,8 @@ impl MarketFactory {
             .with_current_contract(vsalt.clone())
             .deployed_address();
         let config = MarketConfig {
+            protocol_policy: policy.clone(),
+            min_debt: lending.min_debt,
             params: params.clone(),
             lending_vault: lv.clone(),
             router: addr(&e, Key::Router),
@@ -247,7 +296,10 @@ impl MarketFactory {
         };
         let mh: BytesN<32> = e.storage().instance().get(&Key::MarketHash).unwrap();
         let vh: BytesN<32> = e.storage().instance().get(&Key::VaultHash).unwrap();
-        let msalt: BytesN<32> = e.crypto().sha256(&params.clone().to_xdr(&e)).into();
+        let msalt: BytesN<32> = e
+            .crypto()
+            .sha256(&(params.clone(), policy.clone(), lending.min_debt).to_xdr(&e))
+            .into();
         let deployed = e
             .deployer()
             .with_current_contract(msalt)
