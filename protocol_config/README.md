@@ -2,7 +2,7 @@
 
 관리자 승인으로 공통·자산별 정책을 저장합니다. MarketFactory가 시장 생성 시 조회하고 MarketConfig에 값을 고정합니다.
 
-- 공통: `fee_bps`, `fee_recipient`, `max_rehypothecation_depth`(1~3), 설정 `revision`
+- 공통: `max_term`(초), `fee_bps`, `fee_recipient`, `max_rehypothecation_depth`(1~3), 설정 `revision`
 - 대출 SAC별: `min_debt`(토큰 최소 단위), `day_count_basis`(360 또는 365: ACT/365 Fixed)
 - 기초 담보 SAC별: `CollateralProfile { collateral_vault_factory, price_adapter, participants }`
 - 기초 담보·깊이별: `borrow_ltv`(bps). 운영값은 관리자가 명시적으로 등록합니다.
@@ -14,9 +14,9 @@
 2. 실제 SAC, FixedPriceAdapter, ParticipantRegistry, CollateralVaultFactory 주소를 등록합니다.
 3. 현금 정책과 깊이별 LTV를 등록합니다.
 4. MarketFactory 생성자에 ProtocolConfig 주소를 전달합니다. 기존 `adapter`, `max_depth` 인자는 제거했습니다.
-5. `create_market(MarketRequest)`가 Config를 조회해 Market과 LendingVault를 배포합니다.
+5. `create_market(MarketParams)`가 Config를 조회해 Market과 LendingVault를 배포합니다.
 
-MarketRequest에는 대여자·담보·현금·만기·금리·청산 조건·최소 원금을 전달합니다. 어댑터·차입 LTV·연간 기준 일수는 호출자가 지정하지 않습니다. 기존 MarketParams는 조회된 정책을 포함한 최종 시장 조건입니다. API가 변경되었으므로 기존 배포 주소를 그대로 업그레이드하는 방식은 지원하지 않습니다.
+MarketParams에는 `lender`, `collateral`, `asset`, `maturity`, `apr`, `collateral_market`, `designated_borrower`, `grace_period`를 전달합니다. MarketRequest는 Rust 타입 별칭입니다. 어댑터·LTV·일수 기준은 Config에서 조회하여 내부 MarketTerms에 결합합니다. API가 변경되었으므로 기존 배포 주소를 그대로 업그레이드하는 방식은 지원하지 않습니다.
 
 Factory의 기초 담보 등록 목록도 유지합니다. Profile의 Registry·VaultFactory는 현재 Factory에 연결된 주소와 같아야 합니다. FixedPriceAdapter의 지원 자산 목록은 별도로 설정하며, 가격 평가는 실제 대출 시 수행합니다. 생성 중 quote 호출은 Adapter가 Factory를 다시 조회하므로 사용하지 않습니다.
 
@@ -24,7 +24,7 @@ Factory의 기초 담보 등록 목록도 유지합니다. Profile의 Registry·
 
 ## 현재 적용 범위
 
-- `min_debt`: 개시 채무 P2 하한을 검사합니다. 기존 최소 지급 원금 `min_principal`도 유지합니다.
+- `min_debt`: 개시 채무 P2 하한을 검사합니다. 별도 최소 지급 원금 `min_principal`은 제거했습니다.
 - 자발적 부분 상환은 아직 지원하지 않습니다. 부분 청산 잔액에 대한 새 dust 정책은 적용하지 않습니다.
 - 수수료는 설정 저장만 지원합니다. 수수료 값과 무관하게 배포를 허용하며, 실제 차감·분배는 테스트넷 검증 이후 구현합니다.
 - 최대 깊이는 기존 구현 한도인 3까지 지원합니다.
@@ -45,3 +45,9 @@ make protocol-test
 ```
 
 테스트에는 한국어로 검증 목적과 기대 결과를 설명했습니다. Soroban 테스트 환경 실행 검증이며 Testnet/Mainnet 배포 검증은 아닙니다.
+
+## 최대 만기 기간
+
+`set_max_term(seconds)`는 관리자만 호출할 수 있으며 양수만 허용합니다. 기본값 0은 미설정 상태로 신규 시장 생성을 막습니다. 실제 운영 상한은 배포 시 별도로 설정해야 합니다.
+
+Factory는 `현재 시각 < maturity <= 현재 시각 + max_term`을 검사합니다. 상한 변경은 이후 생성에만 적용하며 기존 만기에는 소급하지 않습니다. grace_period는 만기 이후 부도 유예이므로 max_term 계산에 포함하지 않습니다.

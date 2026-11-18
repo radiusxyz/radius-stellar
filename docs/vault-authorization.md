@@ -14,10 +14,10 @@
 | 시장 생성·현금 예치 | 시장의 대여자 |
 | 개시 | 차입자의 Router 호출 트리 서명 |
 | Router → Market.open_position | 고정 Router 직접 호출 권한 + 차입자 승인 |
-| Market → DebtVault.pay_out | 고정 Market 직접 호출 권한 |
+| Market → LendingVault.pay_out | 고정 Market 직접 호출 권한 |
 | 일반 상환 | 지급자 승인; Market이 약정액 검증 |
 | 발생이자 기준 조기 상환 | 지급자 + 시장 대여자 공동 승인; Market에서 검사 |
-| Market → DebtVault.settle | 고정 Market + 실제 현금 지급자 및 하위 token.transfer |
+| Market → LendingVault.settle | 고정 Market + 실제 현금 지급자 및 하위 token.transfer |
 | 담보 lock | 고정 Router + 담보 소유자 |
 | 담보 release/seize | 해당 등록 시장 |
 | 지분 withdraw/redeem | operator 승인; owner와 다르면 지분 allowance도 필요 |
@@ -30,11 +30,11 @@
 
 ```text
 차입자 승인: Router.open → Market.open_position
-Market 직접 권한: Market → DebtVault.pay_out
-Vault 직접 권한: DebtVault → SAC.transfer(Vault, 차입자, 원금)
+Market 직접 권한: Market → LendingVault.pay_out
+Vault 직접 권한: LendingVault → SAC.transfer(Vault, 차입자, 원금)
 ```
 
-## DebtVault
+## LendingVault
 
 - 고정 lender·market·registry·SAC. 시장 하나당 Vault 하나.
 - 대여자만 deposit/mint의 from이 될 수 있다. 별도 operator를 쓰더라도 대여자 승인과
@@ -55,7 +55,7 @@ Vault 직접 권한: DebtVault → SAC.transfer(Vault, 차입자, 원금)
 
 ## CollateralVault와 인터페이스 차이
 
-기존 담보 소유자별 구현·시장별 allocation을 유지한다. 실제 DebtVault 지분의
+기존 담보 소유자별 구현·시장별 allocation을 유지한다. 실제 LendingVault 지분의
 예치·인출을 통합 테스트한다. 원문의 seize(to, amount)는 이 저장소에서
 seize(market, recipient, amount)로 시장을 명시하고 그 주소의 require_auth를 확인한다.
 Factory의 compute_address는 원문의 vault_address와 같은 역할이다.
@@ -102,7 +102,7 @@ Factory의 compute_address는 원문의 vault_address와 같은 역할이다.
 
 - `RepoRouter.batch`, `repay_accrued_at`은 기존 확장이다. `year_basis_days`는 현재 360만 허용한다. 기본 개시 경로와 불변 조건을 대체하지 않는다.
 - `repay_accrued_at`은 payer와 고정 lender가 계산 시각까지 승인하는 경로이며, 양측이 동의한 과거 시각의 이자 할인도 허용한다.
-- `LendingVault`의 실제 Rust 계약명은 `DebtVault`다. OpenZeppelin 원본을 그대로 배포하는 것이 아니라 고정 대여자·채권 회계·수령 정책을 추가한 계약이다.
+- `LendingVault`의 실제 Rust 계약명은 `LendingVault`다. OpenZeppelin 원본을 그대로 배포하는 것이 아니라 고정 대여자·채권 회계·수령 정책을 추가한 계약이다.
 - `liquidation_ltv`는 저장·범위 검사되지만 현재 사다리 계산에는 사용하지 않는다. 설계 4.3절에 따라 사다리는 `borrow_ltv`에서 0으로 감소한다. 두 파라미터의 목적은 설계에서 명확하게 구분할 필요가 있다.
 - 통지·우선·사다리 기간 24시간, 2·3단계 LTV 85%/78%는 파일럿 예시다. 콘솔의 짧은 시험 기간과 동일하다고 보지 않는다.
 - 계약별 90% 라인 커버리지, I-3/I-4 각각 1,000개 무작위 시퀀스, 설계의 가장 무거운 세 흐름·할당 10개의 리소스와 최신 네트워크 한도 비교는 이번 검증에서 완료하지 않았다.

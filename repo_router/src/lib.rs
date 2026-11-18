@@ -30,12 +30,7 @@ fn config(e: &Env, market: &Address, holder: &Address) -> (MarketConfig, Address
         Error::UnknownMarket,
     );
     let r = RegistryClient::new(e, &addr(e, Key::Registry));
-    require(e, !r.openings_paused(), Error::Paused);
-    require(
-        e,
-        r.is_eligible(holder, &record.collateral),
-        Error::Ineligible,
-    );
+    r.can_enter(holder, &record.collateral);
     let v = VaultFactoryClient::new(e, &addr(e, Key::VaultFactory))
         .vault_of(holder, &record.collateral)
         .unwrap_or_else(|| soroban_sdk::panic_with_error!(e, Error::NoCollateral));

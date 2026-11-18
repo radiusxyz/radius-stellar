@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""10종 컨트랙트를 빌드하고 로컬 테스트 결과를 JSON·HTML 보고서로 남긴다.
+"""11종 컨트랙트를 빌드하고 로컬 테스트 결과를 JSON·HTML 보고서로 남긴다.
 
 실행: make protocol-test 또는 python3 scripts/verify_protocol.py
 기존 WASM 재사용: python3 scripts/verify_protocol.py --skip-build
@@ -13,13 +13,13 @@ import argparse, hashlib, json, os, re, subprocess, sys
 
 # 실행한 터미널의 현재 위치와 관계없이 이 파일의 상위 저장소를 기준으로 작업한다.
 ROOT = Path(__file__).resolve().parents[1]
-# 빌드 결과와 해시를 보고서에 기록할 10종 컨트랙트 목록이다.
+# 빌드 결과와 해시를 보고서에 기록할 11종 컨트랙트 목록이다.
 CONTRACTS = ['protocol_config', 'collateral_vault', 'collateral_vault_factory', 'lending_vault',
-             'participant_registry', 'fixed_price_adapter', 'repo_router',
+             'permission_adapter', 'participant_registry', 'fixed_price_adapter', 'repo_router',
              'repo_market', 'market_factory', 'maturity_controller']
 # 모든 기본 계약과 공통 계산·별도 가격 어댑터·통합 크레이트를 빠짐없이 실행한다.
 TEST_SUITES = ['protocol_config', 'repo_types', 'collateral_vault', 'collateral_vault_factory',
-               'lending_vault', 'participant_registry', 'fixed_price_adapter',
+               'lending_vault', 'permission_adapter', 'participant_registry', 'fixed_price_adapter',
                'price_adapter', 'repo_router', 'repo_market', 'market_factory',
                'maturity_controller', 'integration_tests']
 
@@ -49,7 +49,7 @@ def main():
     # WASM 빌드 스크립트는 내부에서 별도의 target/protocol 경로를 설정한다.
     env['CARGO_TARGET_DIR'] = str(ROOT / 'collateral_vault/target')
     if not options.skip_build:
-        # 2. 10종 컨트랙트를 WASM으로 빌드하여 artifacts/에 저장한다.
+        # 2. 11종 컨트랙트를 WASM으로 빌드하여 artifacts/에 저장한다.
         # --skip-build는 기존 WASM을 재사용하므로 소스 변경 후에는 생략하지 않는다.
         run(['bash', 'scripts/build_protocol.sh'], out / 'build.log', env)
     suites = []
@@ -107,7 +107,7 @@ def main():
         artifacts.append({'name': name, 'bytes': p.stat().st_size, 'sha256': hashlib.sha256(p.read_bytes()).hexdigest()})
     # 7. 검증 범위, 통과 수, 산출물·소스 해시, 자원 측정값,
     # 실제 사용한 rustc 버전을 하나의 증빙 데이터로 묶는다.
-    evidence = {'scope': 'local SDK integration, all ten WASM flow included; no network deployment or audit',
+    evidence = {'scope': 'local SDK integration, all eleven WASM flow included; no network deployment or audit',
                 'suites': suites, 'total_passed': sum(s['passed'] for s in suites),
                 'artifacts': artifacts, 'all_wasm_resources': resources, 'source_sha256': hashes,
                 'rustc': subprocess.check_output(['rustc','--version'],cwd=ROOT,text=True).strip()}

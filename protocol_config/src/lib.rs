@@ -99,6 +99,7 @@ impl ProtocolConfig {
         e.storage().instance().set(
             &Key::Policy,
             &ProtocolPolicy {
+                max_term: 0,
                 fee_bps: 0,
                 fee_recipient: None,
                 max_rehypothecation_depth: max_depth,
@@ -121,6 +122,15 @@ impl ProtocolConfig {
         let mut p = Self::policy(e.clone());
         p.fee_bps = fee_bps;
         p.fee_recipient = recipient;
+        e.storage().instance().set(&Key::Policy, &p);
+        changed(&e);
+    }
+    // 최대 만기는 운영자가 명시한다. 기존 시장의 만기에는 소급하지 않는다.
+    pub fn set_max_term(e: Env, max_term: u64) {
+        admin(&e);
+        valid(&e, max_term > 0);
+        let mut p = Self::policy(e.clone());
+        p.max_term = max_term;
         e.storage().instance().set(&Key::Policy, &p);
         changed(&e);
     }

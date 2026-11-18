@@ -31,6 +31,8 @@ pub enum Error {
     UnknownPosition = 10,
     TransferMismatch = 11,
     InvalidSettlement = 12,
+    // 만기 도달 후 신규 현금 공급은 허용하지 않음.
+    Matured = 13,
 }
 #[contractclient(name = "RegistryClient")]
 pub trait Registry {
@@ -41,6 +43,7 @@ pub trait Registry {
 #[derive(Clone)]
 enum Key {
     Lender,
+    Maturity,
     Market,
     Registry,
     Debt,
@@ -149,6 +152,14 @@ fn value(e: &Env, x: i128, up: bool) -> i128 {
 }
 // 입금 자금 출처는 고정 대여자만 허용한다. 대여자·별도 operator 승인과 지분 수령 자격을 검사한다.
 fn enter(e: &Env, receiver: &Address, from: &Address, operator: &Address) {
+    if e.ledger().timestamp()
+        >= e.storage()
+            .instance()
+            .get::<_, u64>(&Key::Maturity)
+            .unwrap()
+    {
+        panic_with_error!(e, Error::Matured)
+    }
     if *from != addr(e, Key::Lender) {
         panic_with_error!(e, Error::LenderOnly)
     }
@@ -181,9 +192,9 @@ fn put_debt(e: &Env, holder: &Address, old: i128, new: i128, paid: i128) {
     .publish(e);
 }
 #[contract]
-pub struct DebtVault;
+pub struct LendingVault;
 #[contractimpl]
-impl DebtVault {
+impl LendingVault {
     // 대여자 승인으로 시장·수령 정책·현금 SAC를 고정하고 청구권 장부와 지분 메타데이터를 초기화한다.
     pub fn __constructor(
         e: Env,
@@ -191,8 +202,13 @@ impl DebtVault {
         asset: Address,
         market: Address,
         registry: Address,
+        maturity: u64,
     ) {
         lender.require_auth();
+        if maturity <= e.ledger().timestamp() {
+            panic_with_error!(&e, Error::Matured)
+        }
+        e.storage().instance().set(&Key::Maturity, &maturity);
         for a in [&market, &registry] {
             if !matches!(a.executable(), Some(Executable::Wasm(_))) {
                 panic_with_error!(&e, Error::InvalidContract)
@@ -216,6 +232,10 @@ impl DebtVault {
         );
     }
     // 시장에 고정된 대여자 주소를 조회한다.
+    pub fn maturity(e: Env) -> u64 {
+        e.storage().instance().extend_ttl(100_000, 500_000);
+        e.storage().instance().get(&Key::Maturity).unwrap()
+    }
     pub fn lender(e: Env) -> Address {
         addr(&e, Key::Lender)
     }
@@ -308,7 +328,7 @@ impl stellar_tokens::fungible::ContractOverrides for RepoVault {}
 impl stellar_tokens::fungible::total_supply::TotalSupplyOverrides for RepoVault {}
 impl stellar_tokens::vault::VaultOverrides for RepoVault {}
 #[contractimpl]
-impl DebtVault {
+impl LendingVault {
     // 보유자의 지분을 OpenZeppelin 소각 경로로 처리한다. 현금을 인출하는 redeem과 다르다.
     pub fn burn(e: Env, from: Address, amount: i128) {
         TotalSupply::burn(&e, &from, amount);
@@ -319,7 +339,7 @@ impl DebtVault {
     }
 }
 #[contractimpl(contracttrait)]
-impl FungibleToken for DebtVault {
+impl FungibleToken for LendingVault {
     type ContractType = RepoVault;
     // 기초 자산과 오프셋에 따라 지분 표시 소수 자릿수를 조회한다.
     fn decimals(e: &Env) -> u32 {
@@ -337,12 +357,12 @@ impl FungibleToken for DebtVault {
     }
 }
 #[contractimpl(contracttrait)]
-impl FungibleTotalSupply for DebtVault {}
+impl FungibleTotalSupply for LendingVault {}
 // OpenZeppelin 기본 Vault는 현금만 평가하므로 여기서는 모든 가격 함수를 현금 + 채권 기준으로 재정의한다.
 // All pricing methods are overridden: OZ's default Vault prices cash only.
 #[contractimpl(contracttrait)]
-impl FungibleVault for DebtVault {
-    // DebtVault가 현금으로 사용하는 기초 SAC 주소를 조회한다.
+impl FungibleVault for LendingVault {
+    // LendingVault가 현금으로 사용하는 기초 SAC 주소를 조회한다.
     fn query_asset(e: &Env) -> Address {
         Vault::query_asset(e)
     }
@@ -376,7 +396,7 @@ impl FungibleVault for DebtVault {
     }
     // 수령 자격과 자산·지분의 정수 범위를 고려한 입금 상한을 계산한다.
     fn max_deposit(e: &Env, receiver: Address) -> i128 {
-        if !eligible(e, &receiver) {
+        if e.ledger().timestamp() >= Self::maturity(e.clone()) || !eligible(e, &receiver) {
             return 0;
         }
         let supply = TotalSupply::total_supply(e);
@@ -386,7 +406,7 @@ impl FungibleVault for DebtVault {
     }
     // 수령 자격과 정수 범위를 고려한 지분 발행 상한을 계산한다.
     fn max_mint(e: &Env, receiver: Address) -> i128 {
-        if !eligible(e, &receiver) {
+        if e.ledger().timestamp() >= Self::maturity(e.clone()) || !eligible(e, &receiver) {
             return 0;
         }
         let supply = TotalSupply::total_supply(e);

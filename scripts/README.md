@@ -26,7 +26,7 @@ mock Testnet 배포·실거래 검증은 `console/` 스크립트와 [구현·호
 ```sh
 CARGO_TARGET_DIR=collateral_vault/target cargo test \
   --manifest-path integration_tests/Cargo.toml --locked --offline \
-  all_ten_wasm_contracts_open_repay_and_default_liquidate -- --nocapture
+  grace_period_boundaries_keep_repayment_available_and_liquidation_disabled -- --nocapture
 ```
 
 이는 테스트 원장 안에서 예치·대출·상환·부도·청산을 검증합니다.

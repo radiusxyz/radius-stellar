@@ -19,6 +19,16 @@ impl RegistryMock {
         e.storage().instance().set(&"paused", &paused);
         e.storage().instance().set(&"eligible", &eligible);
     }
+    // 실제 Registry와 같은 진입 오류를 반환하는 검사 대역이다.
+    pub fn can_enter(e: Env, participant: Address, asset: Address) -> Result<(), Error> {
+        if Self::openings_paused(e.clone()) {
+            return Err(Error::Paused);
+        }
+        if !Self::is_eligible(e, participant, asset) {
+            return Err(Error::Ineligible);
+        }
+        Ok(())
+    }
     pub fn openings_paused(e: Env) -> bool {
         e.storage().instance().get(&"paused").unwrap_or(false)
     }
@@ -31,7 +41,7 @@ struct F {
     e: Env,
     factory: Address,
     registry: Address,
-    params: MarketParams,
+    params: MarketTerms,
 }
 impl F {
     fn new() -> Self {
@@ -54,6 +64,7 @@ impl F {
             (Address::generate(&e), 3u32),
         );
         let config = radius_protocol_config::ProtocolConfigClient::new(&e, &pc);
+        config.set_max_term(&(365 * 86400));
         config.set_lending_asset(
             &cash,
             &LendingPolicy {
@@ -87,22 +98,18 @@ impl F {
                 soroban_sdk::vec![&e, collateral.clone()],
             ),
         );
-        let params = MarketParams {
+        let params = MarketTerms {
+            collateral_market: None,
+            designated_borrower: None,
             lender: Address::generate(&e),
             collateral,
-            cash,
+            asset: cash,
             adapter,
             maturity: 1000,
-            rate_bps: 1200,
+            apr: 1200,
+            grace_period: 0,
             year_basis_days: 360,
             borrow_ltv: 9200,
-            liquidation_ltv: 9500,
-            max_discount: 200,
-            notice: 10,
-            ladder: 10,
-            cure: 10,
-            priority: 10,
-            min_principal: 1,
         };
         Self {
             e,
@@ -189,20 +196,16 @@ fn pause_and_issuer_eligibility_gate_new_markets() {
 // [유형: 파라미터 경계]
 // 검증 대상: 금리·LTV·할인·기간·원금·어댑터의 잘못된 설정을 각각 거부한다.
 // 사전 조건: 정상 마켓 파라미터의 복사본들을 준비한다.
-// 실행: 금리·LTV·할인·연간 일수·치유 기간·최소 원금·어댑터를 각각 잘못 지정한다.
+// 실행: 허용 범위를 넘은 APR과 이미 도달한 만기를 지정한다.
 // 기대 결과: 각 설정은 InvalidConfig로 거부되고 정상 배포 주소를 선점하지 않는다.
 #[test]
 fn invalid_parameter_matrix_rejects_before_deployment() {
     let f = F::new();
-    for case in 0..6 {
+    for case in 0..2 {
         let mut p = f.params.clone();
         match case {
-            0 => p.liquidation_ltv = 9000,
-            1 => p.liquidation_ltv = 10001,
-            2 => p.max_discount = 10000,
-            3 => p.rate_bps = 10001,
-            4 => p.cure = 0,
-            _ => p.min_principal = 0,
+            0 => p.apr = 10001,
+            _ => p.maturity = 100,
         }
         assert_eq!(
             f.client()
@@ -228,6 +231,7 @@ fn lower_maturity_and_three_level_depth_limits_are_enforced() {
         .create_market(&radius_repo_types::MarketRequest::from(&f.params));
     let mut p = f.params.clone();
     p.collateral = lv1;
+    p.collateral_market = f.client().share_market(&p.collateral);
     p.maturity += 1;
     assert_eq!(
         f.client()
@@ -239,12 +243,14 @@ fn lower_maturity_and_three_level_depth_limits_are_enforced() {
         .client()
         .create_market(&radius_repo_types::MarketRequest::from(&p));
     p.collateral = lv2;
+    p.collateral_market = f.client().share_market(&p.collateral);
     p.maturity -= 1;
     let (m3, lv3) = f
         .client()
         .create_market(&radius_repo_types::MarketRequest::from(&p));
     assert_eq!(f.client().depth_of(&m3), 3);
     p.collateral = lv3;
+    p.collateral_market = f.client().share_market(&p.collateral);
     p.maturity -= 1;
     assert_eq!(
         f.client()
@@ -263,13 +269,14 @@ fn unsupported_collateral_and_non_sac_cash_are_rejected() {
     let f = F::new();
     let mut p = f.params.clone();
     p.collateral = Address::generate(&f.e);
+    p.collateral_market = f.client().share_market(&p.collateral);
     assert_eq!(
         f.client()
             .try_create_market(&radius_repo_types::MarketRequest::from(&p)),
         Err(Ok(Error::UnsupportedAsset.into()))
     );
     p = f.params.clone();
-    p.cash = f.registry.clone();
+    p.asset = f.registry.clone();
     assert_eq!(
         f.client()
             .try_create_market(&radius_repo_types::MarketRequest::from(&p)),

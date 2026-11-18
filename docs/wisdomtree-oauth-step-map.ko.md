@@ -43,11 +43,11 @@ OAuth가 쓰이는 지점은 위 요청·상태 조회를 Connect API로 처리�
 3. 서버 인증과 허용 조직 GUID 확인 — **OAuth 필요**. 발급된 자격증명으로 토큰을 얻고 Bearer로 조직 API 조회.
 4. 테스트 지갑 등록·승인과 WTGXX 수령 — **Connect API 사용 시 OAuth 필요**. 지갑 등록·승인, 지원되는 주문 제출·상태/정산 추적에 사용. 온체인 토큰 수령 자체에는 OAuth가 없으며 보유 승인·잔고를 별도로 확인. UI/담당자 지원 경로의 가능 여부는 공급자 확인.
 5. RCASH(USDM1 대체)·Fixed Adapter·Factory 등 별도 Radius 환경 준비 — **OAuth 불필요**. 배포 계정·계약 승인 필요.
-6. MarketFactory.create_market로 시장·DebtVault 생성 — **OAuth 불필요**. 고정 대여자의 온체인 승인 필요.
+6. MarketFactory.create_market로 시장·LendingVault 생성 — **OAuth 불필요**. 고정 대여자의 온체인 승인 필요.
 7. CollateralVault 주소 조회/예측·배포와 발행자 보유 승인 — **조회·배포는 OAuth 불필요 / 승인 관리 API 사용 시에만 조건부 필요**. C 주소 승인 API 지원은 미확정. OAuth만으로 SAC 보유 승인이 생기지 않음.
 8. 대여자 현금·차입자 담보 예치 — **OAuth 불필요**. 당사자 온체인 승인·토큰 잔고·SAC 보유 승인 필요.
 9. Repo 개시와 P2 기준 LTV·현금 지급 확인 — **OAuth 불필요**. 차입자 승인·계약 조건 검사.
-10. 상환 → 담보 release → withdraw, 이후 대여자 환매 — **OAuth 불필요**. 여기서 환매는 Radius DebtVault.redeem/withdraw이며 WisdomTree 펀드 환매 주문과 다름. 이후 WisdomTree 환매 주문을 API로 추가한다면 그 별도 단계에는 OAuth 필요.
+10. 상환 → 담보 release → withdraw, 이후 대여자 환매 — **OAuth 불필요**. 여기서 환매는 Radius LendingVault.redeem/withdraw이며 WisdomTree 펀드 환매 주문과 다름. 이후 WisdomTree 환매 주문을 API로 추가한다면 그 별도 단계에는 OAuth 필요.
 11. 미승인·동결·복원·부도·청산의 실패 및 성공 경로 검증 — **Repo 실행·조회는 OAuth 불필요 / Connect 관리 API를 이용한 시험 준비는 조건부 필요**. 동결·복원은 발행자 권한이며 해당 API 제공 여부 확인 필요. API 자체의 인증 만료·403·지갑 승인 실패 테스트에는 OAuth 연동이 필요.
 12. 후속 확장: 별도 Fund Data Key → 서버 수집 → 온체인 피드 → 새 시장 검증 — **Connect OAuth 불필요 / 별도 Fund Data API Key 필요**. 피드 게시에는 별도 온체인 게시자 서명 필요.
 

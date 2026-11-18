@@ -90,7 +90,7 @@ impl MockServices {
         Some(MarketRecord {
             lending_vault: c.lending_vault,
             collateral: c.params.collateral,
-            cash: c.params.cash,
+            cash: c.params.asset,
             depth: 1,
             maturity: c.params.maturity,
         })
@@ -98,6 +98,16 @@ impl MockServices {
     pub fn config(e: Env) -> MarketConfig {
         record(&e, "config");
         cfg(&e)
+    }
+    // 실제 Registry와 같은 진입 오류를 반환하는 검사 대역이다.
+    pub fn can_enter(e: Env, participant: Address, asset: Address) -> Result<(), Error> {
+        if Self::openings_paused(e.clone()) {
+            return Err(Error::Paused);
+        }
+        if !Self::is_eligible(e, participant, asset) {
+            return Err(Error::Ineligible);
+        }
+        Ok(())
     }
     pub fn openings_paused(e: Env) -> bool {
         record(&e, "pause");
@@ -147,7 +157,7 @@ impl MockServices {
             principal: 50,
             due: 51,
             opened: 100,
-            cure_until: Some(150),
+
             default_at: if defaulted { Some(120) } else { None },
         })
     }
@@ -179,25 +189,22 @@ impl Fixture {
             RepoRouter,
             (services.clone(), services.clone(), services.clone()),
         );
-        let params = MarketParams {
+        let params = MarketTerms {
+            collateral_market: None,
+            designated_borrower: None,
             lender: Address::generate(&e),
             collateral: Address::generate(&e),
-            cash: Address::generate(&e),
+            asset: Address::generate(&e),
             adapter: Address::generate(&e),
             maturity: 200,
-            rate_bps: 100,
+            apr: 100,
+            grace_period: 0,
             year_basis_days: 360,
             borrow_ltv: 9000,
-            liquidation_ltv: 9500,
-            max_discount: 200,
-            notice: 10,
-            ladder: 10,
-            cure: 10,
-            priority: 10,
-            min_principal: 1,
         };
         MockServicesClient::new(&e, &services).setup(&MarketConfig {
             protocol_policy: ProtocolPolicy {
+                max_term: 365 * 86400,
                 fee_bps: 0,
                 fee_recipient: None,
                 max_rehypothecation_depth: 3,

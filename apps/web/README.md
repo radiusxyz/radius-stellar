@@ -1,7 +1,7 @@
 # Radius Testnet 검증 콘솔
 
 실제 Testnet의 mock RCASH·RCOLL과 Repo 프로토콜을 사용하는 로컬 웹 앱입니다.
-DebtVault의 현금·청구권·지분, CollateralVault의 실제 잔고·자유 담보·시장별 배정,
+LendingVault의 현금·청구권·지분, CollateralVault의 실제 잔고·자유 담보·시장별 배정,
 거래 해시·원장 확정 여부·동작 전후 잔액을 보여 줍니다.
 
 ## 실행
@@ -18,7 +18,7 @@ npm run console
 
 브라우저에서 `http://127.0.0.1:4321`을 엽니다. 기본 시장은 예치 전 상태입니다.
 현금 예치 100 → 담보 예치 100 → 개시(담보 100, 원금 90) → 전액 상환 → 담보 인출을 순서대로 실행합니다.
-별도 DepositVault는 없으며, 현금은 DebtVault에, 담보는 CollateralVault에 예치합니다.
+별도 DepositVault는 없으며, 현금은 LendingVault에, 담보는 CollateralVault에 예치합니다.
 
 `console:bootstrap`은 Friendbot 자금 공급, 발행자 플래그, trustline·보유 승인,
 mock 자산 지급, 9종 WASM 업로드, 공용 6개 배포, 시장·현금 볼트·담보 볼트 생성을 수행합니다.
@@ -56,7 +56,7 @@ node scripts/console/cli.mjs recheck <거래해시>
 화면의 전후 잔액은 여러 RPC 조회로 얻으므로 단일 원장 시점의 원자적 스냅샷은 아닙니다.
 조회 실패를 잔액 0으로 표시하지 않습니다. 외부 지갑의 거래는 이 서버의 거래 목록에 포함하지 않습니다.
 
-재담보는 새 시장의 담보로 기존 시장의 DebtVault를 선택하고 기존 대여자를 보유자로 지정합니다.
+재담보는 새 시장의 담보로 기존 시장의 LendingVault를 선택하고 기존 대여자를 보유자로 지정합니다.
 동결·회수는 mock RCOLL 기초 담보 볼트에만 적용합니다. 여러 시장이 같은 볼트를 공유하면 함께 영향을 받습니다.
 
 ## 검증

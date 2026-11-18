@@ -1310,6 +1310,7 @@ dependencies = [
  "radius-market-factory",
  "radius-maturity-controller",
  "radius-participant-registry",
+ "radius-permission-adapter",
  "radius-price-adapter",
  "radius-protocol-config",
  "radius-repo-market",
@@ -1344,6 +1345,14 @@ dependencies = [
 
 [[package]]
 name = "radius-participant-registry"
+version = "0.1.0"
+dependencies = [
+ "radius-repo-types",
+ "soroban-sdk",
+]
+
+[[package]]
+name = "radius-permission-adapter"
 version = "0.1.0"
 dependencies = [
  "radius-repo-types",

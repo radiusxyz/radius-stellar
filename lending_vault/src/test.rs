@@ -3,7 +3,7 @@
 extern crate std;
 use super::*;
 use soroban_sdk::{
-    testutils::{Address as _, IssuerFlags, MockAuth, MockAuthInvoke},
+    testutils::{Address as _, IssuerFlags, Ledger, MockAuth, MockAuthInvoke},
     IntoVal,
 };
 #[contract]
@@ -40,18 +40,18 @@ impl Market {
         let r: Address = e.storage().instance().get(&0u32).unwrap();
         r.require_auth();
         holder.require_auth();
-        DebtVaultClient::new(&e, &vault).pay_out(&holder, &principal, &due);
+        LendingVaultClient::new(&e, &vault).pay_out(&holder, &principal, &due);
     }
     pub fn repay(e: Env, vault: Address, holder: Address, payer: Address) {
         payer.require_auth();
-        let c = DebtVaultClient::new(&e, &vault);
+        let c = LendingVaultClient::new(&e, &vault);
         c.settle(&holder, &payer, &c.position_due(&holder), &0);
     }
     pub fn accrued(e: Env, vault: Address, holder: Address, payer: Address, amount: i128) {
         payer.require_auth();
         let l: Address = e.storage().instance().get(&1u32).unwrap();
         l.require_auth();
-        DebtVaultClient::new(&e, &vault).settle(&holder, &payer, &amount, &0);
+        LendingVaultClient::new(&e, &vault).settle(&holder, &payer, &amount, &0);
     }
     pub fn indirect(e: Env, proxy: Address, vault: Address, holder: Address) {
         ProxyClient::new(&e, &proxy).forward(&vault, &holder);
@@ -80,7 +80,7 @@ struct Proxy;
 #[contractimpl]
 impl Proxy {
     pub fn forward(e: Env, vault: Address, holder: Address) {
-        DebtVaultClient::new(&e, &vault).pay_out(&holder, &100, &110);
+        LendingVaultClient::new(&e, &vault).pay_out(&holder, &100, &110);
     }
 }
 // 실제 LendingVault와 현금 SAC에 Mock Router·Market·수령 정책을 연결한 단위 테스트 환경이다.
@@ -111,7 +111,10 @@ impl F {
         let r = e.register(Router, ());
         let m = e.register(Market, (r.clone(), l.clone()));
         let g = e.register(RegistryMock, ());
-        let v = e.register(DebtVault, (l.clone(), a.clone(), m.clone(), g.clone()));
+        let v = e.register(
+            LendingVault,
+            (l.clone(), a.clone(), m.clone(), g.clone(), u64::MAX),
+        );
         let t = token::StellarAssetClient::new(&e, &a);
         for who in [&l, &b, &v] {
             t.set_authorized(who, &true);
@@ -130,8 +133,8 @@ impl F {
             g,
         }
     }
-    fn c(&self) -> DebtVaultClient<'_> {
-        DebtVaultClient::new(&self.e, &self.v)
+    fn c(&self) -> LendingVaultClient<'_> {
+        LendingVaultClient::new(&self.e, &self.v)
     }
     // 고정 대여자가 현금 1,000을 공급하고 지분을 받는 공통 준비 동작이다.
     fn fund(&self) {
@@ -473,7 +476,7 @@ fn previews_round_correctly_and_positions_are_separate() {
 }
 
 // [유형: 계약 단위 · Mock 의존성 · 회계·반올림]
-// 검증 대상: 실제 DebtVault 지분이 CollateralVault에 예치·인출되는지 확인한다.
+// 검증 대상: 실제 LendingVault 지분이 CollateralVault에 예치·인출되는지 확인한다.
 // 사전 조건: 실제 LendingVault 지분을 담보 자산으로 등록한다.
 // 실행: 담보 볼트 수령 자격을 허용하기 전후로 예치하고 다시 인출한다.
 // 기대 결과: 미승인 예치는 거부되며 승인 후 실제 지분이 예치·반환되어 원래 지분 잔고를 회복한다.
@@ -534,11 +537,11 @@ fn compiled_wasm_supports_standard_vault_and_token_paths() {
     let wasm = include_bytes!("../../artifacts/radius_lending_vault.wasm");
     let v = f.e.register(
         &wasm[..],
-        (f.l.clone(), f.a.clone(), f.m.clone(), f.g.clone()),
+        (f.l.clone(), f.a.clone(), f.m.clone(), f.g.clone(), u64::MAX),
     );
     token::StellarAssetClient::new(&f.e, &f.a).set_authorized(&v, &true);
     f.e.mock_all_auths();
-    let c = DebtVaultClient::new(&f.e, &v);
+    let c = LendingVaultClient::new(&f.e, &v);
     c.deposit(&1000, &f.l, &f.l, &f.l);
     RouterClient::new(&f.e, &f.r).open(&f.m, &v, &f.b, &500, &550);
     assert_eq!(c.total_assets(), 1050);

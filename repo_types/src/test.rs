@@ -126,8 +126,8 @@ fn act_360_matches_ethereum_interest_math_single_draw_reference() {
     let e = Env::default();
     let opened = 1_700_000_000u64;
     for principal in [0u128, 1, 100, 123456789, 1_000_000_000_000] {
-        for rate_bps in [0u32, 1, 100, 1200, 10000] {
-            let apr_wad = rate_bps as u128 * 100_000_000_000_000;
+        for apr in [0u32, 1, 100, 1200, 10000] {
+            let apr_wad = apr as u128 * 100_000_000_000_000;
             for tenor in [1u64, 86400, 30 * 86400, 360 * 86400] {
                 let maturity = opened + tenor;
                 for now in [
@@ -141,16 +141,11 @@ fn act_360_matches_ethereum_interest_math_single_draw_reference() {
                 ] {
                     let expected =
                         ethereum_single_draw_debt(principal, apr_wad, opened, now, maturity);
-                    let actual = accrued(
-                        &e,
-                        principal as i128,
-                        rate_bps,
-                        now.min(maturity) - opened,
-                        360,
-                    );
+                    let actual =
+                        accrued(&e, principal as i128, apr, now.min(maturity) - opened, 360);
                     assert_eq!(
                         actual as u128, expected,
-                        "principal={principal}, bps={rate_bps}, tenor={tenor}, now={now}"
+                        "principal={principal}, bps={apr}, tenor={tenor}, now={now}"
                     );
                 }
             }

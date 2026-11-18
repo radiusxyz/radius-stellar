@@ -1,7 +1,7 @@
 #![no_std]
 
-// 불변 조건의 RepoMarket과 DebtVault를 한 쌍으로 배포하고 출처를 기록한다.
-// 기초 SAC와 DebtVault 지분을 구분하여 재담보 깊이·만기·수령 정책을 검사한다.
+// 불변 조건의 RepoMarket과 LendingVault를 한 쌍으로 배포하고 출처를 기록한다.
+// 기초 SAC와 LendingVault 지분을 구분하여 재담보 깊이·만기·수령 정책을 검사한다.
 
 use radius_repo_types::*;
 use soroban_sdk::{
@@ -158,11 +158,28 @@ impl MarketFactory {
         request.lender.require_auth();
         let asset = Self::asset_config(e.clone(), request.collateral.clone())
             .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::UnsupportedAsset));
+        // 지정한 하위 마켓이 담보 LV 지분의 실제 출처와 일치해야 한다.
+        match asset.kind {
+            AssetKind::BaseSac => require(
+                &e,
+                request.collateral_market.is_none(),
+                Error::InvalidConfig,
+            ),
+            AssetKind::LendingShare => {
+                let lower = Self::share_market(e.clone(), request.collateral.clone())
+                    .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::UnknownMarket));
+                require(
+                    &e,
+                    request.collateral_market == Some(lower),
+                    Error::InvalidConfig,
+                );
+            }
+        }
         let config_client = ProtocolConfigClient::new(&e, &addr(&e, Key::ProtocolConfig));
         let policy = config_client.policy();
         // Future TODO: 수수료는 설정만 보관하며 현재 배포·정산에는 적용하지 않는다.
         let lending = config_client
-            .lending_policy(&request.cash)
+            .lending_policy(&request.asset)
             .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::UnsupportedAsset));
         let profile = config_client
             .collateral_profile(&asset.base_asset)
@@ -185,28 +202,22 @@ impl MarketFactory {
                 && lending.min_debt > 0,
             Error::InvalidConfig,
         );
-        let params = MarketParams {
+        let params = MarketTerms {
             lender: request.lender,
             collateral: request.collateral,
-            cash: request.cash,
+            asset: request.asset,
             adapter: profile.price_adapter,
             maturity: request.maturity,
-            rate_bps: request.rate_bps,
+            apr: request.apr,
+            grace_period: request.grace_period,
+            collateral_market: request.collateral_market,
+            designated_borrower: request.designated_borrower,
             year_basis_days: lending.day_count_basis,
             borrow_ltv: ltv,
-            liquidation_ltv: request.liquidation_ltv,
-            max_discount: request.max_discount,
-            notice: request.notice,
-            ladder: request.ladder,
-            cure: request.cure,
-            priority: request.priority,
-            min_principal: request.min_principal,
         };
         // 가격 평가는 대출 시 수행한다. 여기서 quote를 호출하면 Adapter → Factory 재진입이 발생한다.
         let registry = addr(&e, Key::Registry);
         let r = RegistryClient::new(&e, &registry);
-        // [1: Paused] Registry가 신규 개시를 중지한 상태이면 시장 생성도 거부한다.
-        require(&e, !r.openings_paused(), Error::Paused);
         // [담보 등록] Factory에 등록되지 않은 담보는 UnsupportedAsset으로 거부한다.
         let collateral = Self::asset_config(e.clone(), params.collateral.clone())
             .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::UnsupportedAsset));
@@ -214,16 +225,18 @@ impl MarketFactory {
         // 일반 WASM 토큰 계약이나 계정 주소는 이 시장의 현금으로 허용하지 않는다.
         require(
             &e,
-            params.cash.executable() == Some(Executable::StellarAsset),
+            params.asset.executable() == Some(Executable::StellarAsset),
             Error::UnsupportedAsset,
         );
         // [3: Ineligible] 대여자는 현금 SAC 보유 자격만 요구한다.
         // 담보 SAC 보유 승인은 요구하지 않으며, 실제 담보 수령 시 별도로 검사한다.
-        require(
-            &e,
-            r.is_eligible(&params.lender, &params.cash),
-            Error::Ineligible,
-        );
+        // 중지 여부와 대여자의 현금 자격을 Registry에서 함께 검사한다.
+        r.can_enter(&params.lender, &params.asset);
+        // 지정 차입자는 생성 시에도 담보 자격을 확인한다. None이면 생략한다.
+        // 이미 확인한 기초 SAC를 전달해 Registry → Factory 재진입을 피한다.
+        if let Some(borrower) = &params.designated_borrower {
+            r.can_enter(borrower, &collateral.base_asset);
+        }
         let depth = collateral.depth + 1;
         let max = policy.max_rehypothecation_depth;
         // [4: Depth] 새 시장 깊이(담보 깊이 + 1)가 Factory의 최대 재담보 깊이를 넘으면 거부한다.
@@ -233,25 +246,16 @@ impl MarketFactory {
             &e,
             // 가격 어댑터는 ProtocolConfig에서 읽는다. 만기는 실행 원장 시각보다 미래여야 한다.
             params.maturity > e.ledger().timestamp()
-                // LTV는 0 < 차입 LTV <= 청산 LTV <= 100%(10,000bps)여야 한다.
+                && policy.max_term > 0
+                && params.maturity - e.ledger().timestamp() <= policy.max_term
                 && params.borrow_ltv > 0
-                && params.borrow_ltv <= params.liquidation_ltv
-                && params.liquidation_ltv <= 10000
-                // 청산 할인은 100% 미만, 연 금리는 100% 이하로 제한한다. 0은 허용한다.
-                && params.max_discount < 10000
-                && params.rate_bps <= 10000
-                // 연간 일수 기준은 360 또는 365이며 청산 기준 하락 기간·보충 유예·최소 원금은 양수여야 한다.
-                && matches!(params.year_basis_days, 360 | 365)
-                && params.ladder > 0
-                && params.cure > 0
-                && params.min_principal > 0,
+                && params.borrow_ltv <= 10000
+                && params.apr <= 10000
+                && matches!(params.year_basis_days, 360 | 365),
             Error::InvalidConfig,
         );
-        // [시각 범위: Overflow] 만기 + 각 기간이 u64 범위를 넘는지 검사한다.
-        // notice와 priority는 0도 허용한다. 이 호출들은 기한을 저장하지 않는다.
-        let _ = time_add(&e, params.maturity, params.notice);
-        let _ = time_add(&e, params.maturity, params.priority);
-        let _ = time_add(&e, params.maturity, params.ladder);
+        // 유예 종료 시각이 u64 범위를 넘으면 배포 전에 거부한다.
+        let _ = time_add(&e, params.maturity, params.grace_period);
         if collateral.kind == AssetKind::LendingShare {
             // 담보인 DV 지분을 발행한 하위 시장을 찾는다. 그 만기는 생성 후 고정되어 있다.
             let lower = Self::share_market(e.clone(), params.collateral.clone()).unwrap();
@@ -310,9 +314,10 @@ impl MarketFactory {
             ContractExecutable::Wasm(vh),
             (
                 params.lender.clone(),
-                params.cash.clone(),
+                params.asset.clone(),
                 market.clone(),
                 e.current_contract_address(),
+                params.maturity,
             ),
         );
         let k = Key::Market(market.clone());
@@ -321,7 +326,7 @@ impl MarketFactory {
             &MarketRecord {
                 lending_vault: lv.clone(),
                 collateral: params.collateral.clone(),
-                cash: params.cash.clone(),
+                cash: params.asset.clone(),
                 depth,
                 maturity: params.maturity,
             },
@@ -343,7 +348,7 @@ impl MarketFactory {
         let k = Key::ShareLender(lv.clone());
         e.storage()
             .persistent()
-            .set(&k, &(params.lender.clone(), params.cash.clone()));
+            .set(&k, &(params.lender.clone(), params.asset.clone()));
         e.storage().persistent().extend_ttl(&k, 100_000, 500_000);
         MarketCreated {
             market: market.clone(),
@@ -356,7 +361,7 @@ impl MarketFactory {
         .publish(&e);
         (market, lv)
     }
-    // DebtVault 지분을 발행한 원래 시장 주소를 조회한다.
+    // LendingVault 지분을 발행한 원래 시장 주소를 조회한다.
     pub fn share_market(e: Env, share: Address) -> Option<Address> {
         let k = ("share_market", share);
         if e.storage().persistent().has(&k) {

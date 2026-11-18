@@ -1,9 +1,9 @@
 #![no_std]
 
-// 참여 자격은 자체 명단 대신 SAC 승인 상태에서 읽는다.
+// 참여 자격은 SAC 승인과 별도 KYC 온체인 기록을 모두 만족해야 한다.
 // 관리자의 신규 개시 중지와 참여자의 대리인 등록을 별도로 관리한다.
 
-use radius_repo_types::{bump, FactoryClient};
+use radius_repo_types::{bump, require, Error, FactoryClient, PermissionAdapterClient};
 use soroban_sdk::{
     contract, contractevent, contractimpl, contracttype, token, Address, Env, Executable,
 };
@@ -12,6 +12,7 @@ use soroban_sdk::{
 enum Key {
     Admin,
     Factory,
+    PermissionAdapter,
     Paused,
     Delegate(Address, Address),
 }
@@ -30,15 +31,35 @@ pub struct ParticipantRegistry;
 #[contractimpl]
 impl ParticipantRegistry {
     // 관리자 승인을 받고 관리자·팩토리를 고정한다. 초기 신규 개시 중지 상태는 false이다.
-    pub fn __constructor(e: Env, admin: Address, factory: Address) {
+    pub fn __constructor(e: Env, admin: Address, factory: Address, permission_adapter: Address) {
         admin.require_auth();
+        // 고정된 자격 공급자 계약만 연결한다. 잘못된 인터페이스는 조회 시 거절된다.
+        require(
+            &e,
+            matches!(permission_adapter.executable(), Some(Executable::Wasm(_))),
+            Error::InvalidConfig,
+        );
+        e.storage()
+            .instance()
+            .set(&Key::PermissionAdapter, &permission_adapter);
         e.storage().instance().set(&Key::Admin, &admin);
         e.storage().instance().set(&Key::Factory, &factory);
         e.storage().instance().set(&Key::Paused, &false);
         bump(&e);
     }
+    // 신규 진입 전용 검사. 중지와 자격 부족을 구분하고 상환·인출에는 적용하지 않는다.
+    pub fn can_enter(e: Env, participant: Address, asset: Address) -> Result<(), Error> {
+        if Self::openings_paused(e.clone()) {
+            return Err(Error::Paused);
+        }
+        if !Self::is_eligible(e, participant, asset) {
+            return Err(Error::Ineligible);
+        }
+        Ok(())
+    }
     // 해당 자산 또는 지분의 기초 SAC에서 보유 승인 상태를 조회한다.
     pub fn is_eligible(e: Env, who: Address, asset: Address) -> bool {
+        bump(&e);
         let base = if asset.executable() == Some(Executable::StellarAsset) {
             asset
         } else {
@@ -51,7 +72,24 @@ impl ParticipantRegistry {
         if base.executable() != Some(Executable::StellarAsset) {
             return false;
         }
-        token::StellarAssetClient::new(&e, &base).authorized(&who)
+        // 발행자의 자산 보유 승인과 외부 KYC 기록은 별도 조건이다.
+        if !matches!(
+            token::StellarAssetClient::new(&e, &base).try_authorized(&who),
+            Ok(Ok(true))
+        ) {
+            return false;
+        }
+        let adapter = Self::permission_adapter(e.clone());
+        // 공급자 오류·미구현·거절은 모두 자격 없음으로 처리한다.
+        matches!(
+            PermissionAdapterClient::new(&e, &adapter).try_is_approved(&who, &base),
+            Ok(Ok(true))
+        )
+    }
+    // 배포 시 고정된 자격 공급자 주소를 조회한다.
+    pub fn permission_adapter(e: Env) -> Address {
+        bump(&e);
+        e.storage().instance().get(&Key::PermissionAdapter).unwrap()
     }
     // 신규 시장 생성·대출 개시 중지 상태를 조회한다.
     pub fn openings_paused(e: Env) -> bool {

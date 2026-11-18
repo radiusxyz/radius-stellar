@@ -1,7 +1,7 @@
 #![no_std]
 
-// 시장별 Repo 포지션을 관리한다. 개시 원금(P1), 상환액(P2), 보충 기한과 부도 상태를 기록한다.
-// Router가 개시를 요청하고, Market이 현금 볼트 정산과 담보 볼트 해제·압류를 연결한다.
+// 시장별 Repo 포지션을 관리한다. 개시 원금(P1), 상환액(P2), 만기 유예와 부도 상태를 기록한다.
+// Router가 개시를 요청하고, Market이 현금 볼트 정산과 담보 볼트 해제를 연결한다. 청산은 추후 구현한다.
 
 use radius_repo_types::*;
 use soroban_sdk::{contract, contractevent, contractimpl, contracttype, Address, Env};
@@ -9,6 +9,7 @@ use soroban_sdk::{contract, contractevent, contractimpl, contracttype, Address, 
 #[derive(Clone)]
 enum Key {
     Config,
+    FirstBorrower,
     Position(Address),
 }
 #[contractevent]
@@ -27,12 +28,12 @@ pub struct Repaid {
 #[contractevent]
 pub struct MarginDeficit {
     pub holder: Address,
-    pub cure_until: u64,
 }
 #[contractevent]
 pub struct MarginCleared {
     pub holder: Address,
 }
+// 향후 청산 정산을 위한 이벤트 타입. 현재 미지원 경로에서는 발행하지 않는다.
 #[contractevent]
 pub struct Liquidated {
     pub holder: Address,
@@ -88,7 +89,6 @@ fn settle(e: &Env, holder: &Address, payer: &Address, amount: i128) {
     let due = p.due;
     LendingClient::new(e, &c.lending_vault).settle(holder, payer, &amount, &0);
     p.due = 0;
-    p.cure_until = None;
     save(e, holder, &p);
     CollateralClient::new(e, &vault(e, &c, holder)).release(&e.current_contract_address());
     require(e, due > 0, Error::NoPosition);
@@ -110,12 +110,20 @@ impl RepoMarket {
             matches!(config.params.year_basis_days, 360 | 365) && config.min_debt > 0,
             Error::InvalidConfig,
         );
+        let _ = time_add(&e, config.params.maturity, config.params.grace_period);
         e.storage().instance().set(&Key::Config, &config);
         bump(&e);
     }
     // 배포 시 고정한 설정을 조회한다.
     pub fn config(e: Env) -> MarketConfig {
         cfg(&e)
+    }
+    // 지정 차입자 또는 처음 성공한 차입자를 조회한다. 상환 후에도 고정은 유지한다.
+    pub fn borrower(e: Env) -> Option<Address> {
+        let c = cfg(&e);
+        c.params
+            .designated_borrower
+            .or_else(|| e.storage().instance().get(&Key::FirstBorrower))
     }
     // 보유자의 원금·잔여 채무·개시·보충·부도 상태를 조회한다.
     pub fn position(e: Env, holder: Address) -> Option<Position> {
@@ -138,7 +146,7 @@ impl RepoMarket {
         radius_repo_types::accrued(
             &e,
             p.principal,
-            c.params.rate_bps,
+            c.params.apr,
             e.ledger().timestamp().saturating_sub(p.opened),
             c.params.year_basis_days,
         )
@@ -150,18 +158,17 @@ impl RepoMarket {
         let c = cfg(&e);
         c.router.require_auth();
         holder.require_auth();
+        // 지정 차입자가 있으면 해당 주소만 개시한다. 대리인은 기존 승인 트리를 사용한다.
         require(
             &e,
-            principal >= c.params.min_principal && principal > 0 && collateral > 0,
-            Error::InvalidAmount,
-        );
-        let r = RegistryClient::new(&e, &c.registry);
-        require(&e, !r.openings_paused(), Error::Paused);
-        require(
-            &e,
-            r.is_eligible(&holder, &c.params.collateral),
+            Self::borrower(e.clone())
+                .as_ref()
+                .map_or(true, |who| who == &holder),
             Error::Ineligible,
         );
+        require(&e, principal > 0 && collateral > 0, Error::InvalidAmount);
+        let r = RegistryClient::new(&e, &c.registry);
+        r.can_enter(&holder, &c.params.collateral);
         require(
             &e,
             e.ledger().timestamp() < c.params.maturity,
@@ -177,7 +184,7 @@ impl RepoMarket {
         let p2 = radius_repo_types::accrued(
             &e,
             principal,
-            c.params.rate_bps,
+            c.params.apr,
             c.params.maturity - e.ledger().timestamp(),
             c.params.year_basis_days,
         );
@@ -186,9 +193,15 @@ impl RepoMarket {
             principal,
             due: p2,
             opened: e.ledger().timestamp(),
-            cure_until: None,
+
             default_at: None,
         };
+        // 뒤의 지급·Router 최종 검사가 실패하면 이 고정도 원자적으로 취소된다.
+        if c.params.designated_borrower.is_none()
+            && !e.storage().instance().has(&Key::FirstBorrower)
+        {
+            e.storage().instance().set(&Key::FirstBorrower, &holder);
+        }
         save(&e, &holder, &p);
         LendingClient::new(&e, &c.lending_vault).pay_out(&holder, &principal, &p2);
         PositionOpened {
@@ -213,38 +226,24 @@ impl RepoMarket {
             .allocation(&e.current_contract_address());
         let val = AdapterClient::new(&e, &c.params.adapter).quote(
             &c.params.collateral,
-            &c.params.cash,
+            &c.params.asset,
             &amount,
         );
         p.due <= mul_div(&e, val, c.params.borrow_ltv as i128, 10000, false)
     }
-    // 실제 담보 잔고를 동기화한 뒤 부족하면 보충 기한을 시작하고 충분하면 해제한다.
+    // 잔고를 동기화하고 부족 여부를 알린다. 조기 부도·보충 기한 정책은 추후 구현한다.
     pub fn check_margin(e: Env, holder: Address) {
         let c = cfg(&e);
-        let mut p = read(&e, &holder).unwrap();
+        let p = read(&e, &holder).unwrap();
         require(&e, p.due > 0, Error::NoPosition);
-        if p.default_at.is_some() {
-            return;
-        }
         CollateralClient::new(&e, &vault(&e, &c, &holder)).sync_balance();
         if Self::check_position(e.clone(), holder.clone()) {
-            if p.cure_until.is_some() {
-                p.cure_until = None;
-                save(&e, &holder, &p);
-                MarginCleared { holder }.publish(&e)
-            }
-        } else if p.cure_until.is_none() {
-            let until = time_add(&e, e.ledger().timestamp(), c.params.cure);
-            p.cure_until = Some(until);
-            save(&e, &holder, &p);
-            MarginDeficit {
-                holder,
-                cure_until: until,
-            }
-            .publish(&e)
+            MarginCleared { holder }.publish(&e);
+        } else {
+            MarginDeficit { holder }.publish(&e);
         }
     }
-    // 지급자의 승인으로 저장된 잔여 채무 전액을 상환한다. 신규 개시 pause와 별개다.
+    // 약정 채무 전액을 상환한다. 만기·유예 기간 이후에도 상환할 수 있다.
     pub fn repay(e: Env, holder: Address, payer: Address) {
         payer.require_auth();
         let p = read(&e, &holder).unwrap();
@@ -290,7 +289,7 @@ impl RepoMarket {
         let amount = radius_repo_types::accrued(
             &e,
             p.principal,
-            c.params.rate_bps,
+            c.params.apr,
             as_of - p.opened,
             c.params.year_basis_days,
         )
@@ -301,63 +300,28 @@ impl RepoMarket {
     pub fn is_claimant(e: Env, who: Address) -> bool {
         claim(&e, &cfg(&e), &who)
     }
-    // 고정 MaturityController만 호출할 수 있다. 조기 부도는 담보 부족을 재검사하고 채무를 발생 이자로 조정한다.
+    // 고정 Controller만 호출한다. 만기 + grace_period부터 부도 상태를 기록한다.
     pub fn mark_default(e: Env, holder: Address, by: Address) {
+        let _ = by;
         let c = cfg(&e);
         c.controller.require_auth();
         let mut p = read(&e, &holder).unwrap();
         require(&e, p.due > 0, Error::NoPosition);
         require(&e, p.default_at.is_none(), Error::AlreadyDefaulted);
         let now = e.ledger().timestamp();
-        let expired = p.cure_until.map(|t| now >= t).unwrap_or(false);
         require(
             &e,
-            now >= c.params.maturity || expired,
+            now >= time_add(&e, c.params.maturity, c.params.grace_period),
             Error::NotDefaultable,
         );
-        // A cure may have been met by a direct token transfer after the last check.
-        if now < c.params.maturity {
-            CollateralClient::new(&e, &vault(&e, &c, &holder)).sync_balance();
-            require(
-                &e,
-                !Self::check_position(e.clone(), holder.clone()),
-                Error::NotDefaultable,
-            );
-            let due = radius_repo_types::accrued(
-                &e,
-                p.principal,
-                c.params.rate_bps,
-                now.saturating_sub(p.opened),
-                c.params.year_basis_days,
-            )
-            .min(p.due);
-            if due < p.due {
-                LendingClient::new(&e, &c.lending_vault).settle(&holder, &by, &0, &due);
-                p.due = due;
-            }
-        }
         p.default_at = Some(now);
         save(&e, &holder, &p);
     }
-    // 부도 후 경과 시간에 따라 차입 LTV에서 0까지 선형으로 내려가는 청산 기준을 계산한다.
+    // Future TODO: 할인·ladder·우선 청산·손실 정산 정책 확정 전에는 자산을 이동하지 않는다.
     pub fn liquidation_threshold(e: Env, holder: Address) -> u32 {
-        let c = cfg(&e);
-        let p = read(&e, &holder).unwrap();
-        let at = p.default_at.unwrap();
-        let elapsed = e.ledger().timestamp().saturating_sub(at);
-        if elapsed >= c.params.ladder {
-            return 0;
-        }
-        mul_div(
-            &e,
-            c.params.borrow_ltv as i128,
-            (c.params.ladder - elapsed) as i128,
-            c.params.ladder as i128,
-            false,
-        ) as u32
+        let _ = holder;
+        soroban_sdk::panic_with_error!(&e, Error::LiquidationNotSupported)
     }
-    // 청산인의 승인으로 현금을 수납하고 수령자에게 담보를 전송한다. 우선권·할인·수취 자격을 검사한다.
-    // 담보가 전부 소진되면 남은 채권을 손실로 정산한다. 전송 실패는 현금 정산까지 되돌린다.
     pub fn liquidate(
         e: Env,
         holder: Address,
@@ -366,106 +330,12 @@ impl RepoMarket {
         amount: i128,
         claimant: Address,
     ) {
-        liquidator.require_auth();
-        require(&e, amount > 0, Error::InvalidAmount);
-        let c = cfg(&e);
-        let mut p = read(&e, &holder).unwrap();
-        require(&e, p.due > 0, Error::NoPosition);
-        let at = p
-            .default_at
-            .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::NotDefaulted));
-        // 현재 청구권자(또는 그 대리인)가 청구권자에게 담보를 보내는 경우에만 우선·무할인 경로를 허용한다.
-        let privileged = claim(&e, &c, &claimant)
-            && (liquidator == claimant
-                || RegistryClient::new(&e, &c.registry).is_delegate(&claimant, &liquidator))
-            && recipient == claimant;
-        let discount = if privileged {
-            0
-        } else {
-            require(
-                &e,
-                e.ledger().timestamp() >= time_add(&e, at, c.params.priority),
-                Error::Priority,
-            );
-            require(
-                &e,
-                RegistryClient::new(&e, &c.registry).is_eligible(&liquidator, &c.params.collateral),
-                Error::Ineligible,
-            );
-            c.params.max_discount
-        };
-        let v = vault(&e, &c, &holder);
-        let vc = CollateralClient::new(&e, &v);
-        vc.sync_balance();
-        let allocation = vc.allocation(&e.current_contract_address());
-        let adapter = AdapterClient::new(&e, &c.params.adapter);
-        let val = adapter.quote(&c.params.collateral, &c.params.cash, &allocation);
-        if !privileged {
-            require(
-                &e,
-                p.due
-                    > mul_div(
-                        &e,
-                        val,
-                        Self::liquidation_threshold(e.clone(), holder.clone()) as i128,
-                        10000,
-                        false,
-                    ),
-                Error::NotLiquidatable,
-            );
-        }
-        require(
-            &e,
-            FactoryClient::new(&e, &c.market_factory).can_receive(&c.params.collateral, &recipient),
-            Error::InvalidRecipient,
-        );
-        require(&e, amount <= p.due, Error::InvalidAmount);
-        // 청산인이 낸 현금에 할인율을 반영한 담보 가치를 계산하고 실제 담보 수량은 내림 환산한다.
-        let target = mul_div(&e, amount, 10000, 10000 - discount as i128, false);
-        let seized = adapter.amount_for_value(&c.params.collateral, &c.params.cash, &target);
-        // Never overcharge for a smaller collateral delivery. Partial payments remain possible.
-        require(&e, seized > 0 && seized <= allocation, Error::NoCollateral);
-        let left = p.due - amount;
-        // 담보 전량을 넘긴 경우만 잔여 채권을 손실로 확정한다. 일부 청산이면 잔여 채무를 유지한다.
-        let loss = if seized == allocation { left } else { 0 };
-        let remaining = left - loss;
-        LendingClient::new(&e, &c.lending_vault).settle(&holder, &liquidator, &amount, &remaining);
-        if seized > 0 {
-            vc.seize(&e.current_contract_address(), &recipient, &seized)
-        }
-        p.due = remaining;
-        save(&e, &holder, &p);
-        if remaining == 0 {
-            vc.release(&e.current_contract_address())
-        }
-        Liquidated {
-            holder,
-            liquidator,
-            recipient,
-            paid: amount,
-            seized,
-            discount,
-            loss,
-        }
-        .publish(&e);
+        let _ = (holder, liquidator, recipient, amount, claimant);
+        soroban_sdk::panic_with_error!(&e, Error::LiquidationNotSupported)
     }
-    /// Zero-collateral terminal settlement after default: no arbitrary admin write-off.
-    // 부도 상태이며 실제 배정 담보가 0일 때만 남은 채권을 손실 처리한다. 임의 관리자 탕감 기능이 아니다.
     pub fn settle_exhausted(e: Env, holder: Address) {
-        let c = cfg(&e);
-        let mut p = read(&e, &holder).unwrap();
-        require(&e, p.default_at.is_some() && p.due > 0, Error::NotDefaulted);
-        let v = vault(&e, &c, &holder);
-        let vc = CollateralClient::new(&e, &v);
-        vc.sync_balance();
-        require(
-            &e,
-            vc.allocation(&e.current_contract_address()) == 0,
-            Error::NoCollateral,
-        );
-        LendingClient::new(&e, &c.lending_vault).settle(&holder, &holder, &0, &0);
-        p.due = 0;
-        save(&e, &holder, &p);
+        let _ = holder;
+        soroban_sdk::panic_with_error!(&e, Error::LiquidationNotSupported)
     }
     // 저장 상태를 읽어 TTL을 연장한다. 자산 이동이나 포지션 개시는 하지 않는다.
     pub fn keep_alive(e: Env, holder: Address) {

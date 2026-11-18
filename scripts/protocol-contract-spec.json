@@ -45,7 +45,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "한 보유자의 한 자산을 보관한다. 자산은 WTGXX이거나, 보유자가 청구권을 재담보로 쓸 때는 어떤 마켓의 DebtVault 지분이다. 잔고는 두 부분으로 나뉜다."
+          "text": "한 보유자의 한 자산을 보관한다. 자산은 WTGXX이거나, 보유자가 청구권을 재담보로 쓸 때는 어떤 마켓의 LendingVault 지분이다. 잔고는 두 부분으로 나뉜다."
         },
         {
           "type": "list",
@@ -105,10 +105,8 @@
         }
       ],
       "implementation_notes": [
-        "현재 seize의 실제 인자는 (market, recipient, amount)입니다. market을 명시하고 등록 시장 여부·market.require_auth()·그 시장 배정 한도를 함께 검사합니다.",
-        "withdraw에는 Radius의 별도 자격 검사가 없지만 실제 토큰 전송에는 SAC의 동결·승인 상태가 적용됩니다. “언제든 인출”은 자유 잔고와 토큰 전송 조건이 충족되는 경우입니다.",
-        "sync_balance는 누구나 호출할 수 있는 상태 변경 함수입니다. 단순 잔고 조회와 구분합니다.",
-        "2026-11-13 재검증 R-1: 기초 SAC 승인이 철회된 보유자에게 자유 LV 지분을 반환할 때도 LV.transfer의 수령 자격 검사가 적용되어 인출이 막힙니다. 설계 P-5와 불일치하며 미수정입니다. 현금 상환·할당 해제는 가능합니다."
+        "현재 생성 입력은 MarketParams 8개이며 asset·apr·collateral_market·designated_borrower·grace_period를 사용합니다. 내부 저장 조건은 MarketTerms입니다.",
+        "현재 만기 + grace_period 이후 부도 선언과 전액 상환을 지원합니다. 할인·ladder·보충 기한에 따른 조기 부도·step-in·담보 강제 청산·손실 정산 정책은 보류했습니다. 아래 Notion 원문은 이전 설계 자료입니다."
       ],
       "name": "CollateralVault"
     },
@@ -153,7 +151,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "RepoMarket과 그 DebtVault를 함께 배포한다. 대여자가 보유자와 조건에 합의한 뒤 호출한다."
+          "text": "RepoMarket과 그 LendingVault를 함께 배포한다. 대여자가 보유자와 조건에 합의한 뒤 호출한다."
         },
         {
           "type": "table",
@@ -177,7 +175,7 @@
         },
         {
           "type": "paragraph",
-          "text": "새 마켓의 담보는 기초 자산(재담보된 청구권이 아닌 원래 담보, 예: WTGXX)이거나 기존 DebtVault의 지분 토큰이다. 마켓의 깊이(재담보 단계 수)는 담보의 깊이에 1을 더한 값이며, 기초 자산의 깊이는 0이다. 기초 자산 목록과 깊이 상한(파일럿에서는 3)은 MarketFactory를 배포할 때 고정된다. 새 기초 자산을 지원하려면 새 MarketFactory를 배포해야 한다."
+          "text": "새 마켓의 담보는 기초 자산(재담보된 청구권이 아닌 원래 담보, 예: WTGXX)이거나 기존 LendingVault의 지분 토큰이다. 마켓의 깊이(재담보 단계 수)는 담보의 깊이에 1을 더한 값이며, 기초 자산의 깊이는 0이다. 기초 자산 목록과 깊이 상한(파일럿에서는 3)은 MarketFactory를 배포할 때 고정된다. 새 기초 자산을 지원하려면 새 MarketFactory를 배포해야 한다."
         },
         {
           "type": "paragraph",
@@ -185,8 +183,8 @@
         }
       ],
       "implementation_notes": [
-        "시장 생성 시 대여자의 기초 담보·현금 자격, pause, 파라미터, 재담보 깊이 및 하위 시장 만기 상한을 검사합니다.",
-        "market_info, asset_config, can_receive 등의 출처·자산·수령 정책 조회가 추가로 있습니다. DebtVault는 기존 배포 주소를 공유하는 것이 아니라 시장마다 새로 배포합니다."
+        "현재 생성 입력은 MarketParams 8개이며 asset·apr·collateral_market·designated_borrower·grace_period를 사용합니다. 내부 저장 조건은 MarketTerms입니다.",
+        "현재 만기 + grace_period 이후 부도 선언과 전액 상환을 지원합니다. 할인·ladder·보충 기한에 따른 조기 부도·step-in·담보 강제 청산·손실 정산 정책은 보류했습니다. 아래 Notion 원문은 이전 설계 자료입니다."
       ],
       "name": "MarketFactory"
     },
@@ -194,7 +192,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "대여자, 만기, 조건 묶음마다 마켓 하나. 모든 파라미터는 생성 시점에 고정된다: 대여자, DebtVault, 담보 자산, 가격 어댑터, 만기, 금리, 차입 LTV, 청산 LTV, 최대 청산 할인율, 통지 기간, 사다리 기간, 치유 기간, 대여자 우선 기간, 최소 원금. 하나의 마켓에 여러 보유자의 포지션이 있을 수 있다."
+          "text": "대여자, 만기, 조건 묶음마다 마켓 하나. 모든 파라미터는 생성 시점에 고정된다: 대여자, LendingVault, 담보 자산, 가격 어댑터, 만기, 금리, 차입 LTV, 청산 LTV, 최대 청산 할인율, 통지 기간, 사다리 기간, 치유 기간, 대여자 우선 기간, 최소 원금. 하나의 마켓에 여러 보유자의 포지션이 있을 수 있다."
         },
         {
           "type": "paragraph",
@@ -211,12 +209,12 @@
             [
               "open_position(holder, collateral, principal)",
               "RepoRouter만",
-              "만기 전에만 받아들임. P1과 P2를 기록(3절). DebtVault가 보유자에게 P1을 지급"
+              "만기 전에만 받아들임. P1과 P2를 기록(3절). LendingVault가 보유자에게 P1을 지급"
             ],
             [
               "repay(holder, payer)",
               "지급자",
-              "상환액을 DebtVault에 지급. 보유자 볼트의 release를 호출"
+              "상환액을 LendingVault에 지급. 보유자 볼트의 release를 호출"
             ],
             [
               "repay_accrued(holder, payer)",
@@ -251,13 +249,12 @@
         }
       ],
       "implementation_notes": [
-        "실제 liquidate는 (holder, liquidator, recipient, amount, claimant)를 받습니다. open_position은 고정 Router 권한과 holder 승인, repay는 payer 승인을 요구합니다. repay_accrued는 payer와 고정 lender의 승인을 요구하며 둘이 같은 주소이면 중복 요구하지 않습니다.",
-        "mark_default는 고정 MaturityController 권한으로 실행합니다. settle_exhausted는 부도 후 배정 담보가 소진된 포지션의 잔여 채권을 정리합니다.",
-        "포지션은 holder별로 저장합니다. 같은 holder의 포지션 기록이 이미 있으면 상환 이후에도 같은 시장에서 재개시할 수 없습니다."
+        "현재 생성 입력은 MarketParams 8개이며 asset·apr·collateral_market·designated_borrower·grace_period를 사용합니다. 내부 저장 조건은 MarketTerms입니다.",
+        "현재 만기 + grace_period 이후 부도 선언과 전액 상환을 지원합니다. 할인·ladder·보충 기한에 따른 조기 부도·step-in·담보 강제 청산·손실 정산 정책은 보류했습니다. 아래 Notion 원문은 이전 설계 자료입니다."
       ],
       "name": "RepoMarket"
     },
-    "DebtVault": {
+    "LendingVault": {
       "blocks": [
         {
           "type": "paragraph",
@@ -269,20 +266,15 @@
             "마켓의 대여자만 예치할 수 있다.",
             "대출되지 않은 현금(유휴 현금)은 지분을 환매해 언제든 인출할 수 있다. 대출된 현금은 보유자가 상환할 때 돌아온다.",
             "지분은 ParticipantRegistry에서 자격이 있는 주소나 CollateralVault로만 이동한다. 이것이 재담보 경로다.",
-            "총자산은 개시, 상환, 청산 때마다 마켓이 기록하는 값으로 DebtVault 내부에서 계산한다. DebtVault는 마켓을 호출하지 않으므로, 마켓은 재진입 없이 DebtVault를 호출할 수 있다."
+            "총자산은 개시, 상환, 청산 때마다 마켓이 기록하는 값으로 LendingVault 내부에서 계산한다. LendingVault는 마켓을 호출하지 않으므로, 마켓은 재진입 없이 LendingVault를 호출할 수 있다."
           ]
         }
       ],
       "implementation_notes": [
-        "OpenZeppelin Stellar Contracts 0.8.0의 ERC-4626 기반 Stellar용 토큰화 볼트와 SEP-41 토큰 코드를 MIT 라이선스로 재사용·확장합니다. Repo 전용 기능을 추가한 별도 WASM으로 빌드하고 시장마다 새 인스턴스를 배포합니다.",
-        "SEP-56은 ERC-4626을 바탕으로 Stellar용 예치·인출·지분 발행·환산 인터페이스를 정의한 초안(Draft)입니다. 실행되는 코드나 SAC 내장 DebtVault의 이름이 아닙니다. 우리가 직접 사용하는 구현은 OpenZeppelin의 Vault / FungibleVault 라이브러리입니다.",
-        "Draft는 표준이 아직 확정되지 않았다는 뜻이며 라이선스 부재나 사용 금지를 뜻하지 않습니다. OpenZeppelin 코드는 MIT 라이선스입니다. SEP-56 초안과 인터페이스가 대응한다는 설명과 전체 표준 준수 검증 완료는 구분합니다.",
-        "재사용: 토큰·allowance, 예치/인출 내부 처리, 이벤트. 확장: 고정 대여자·Market 권한, 수령 자격, pay_out·settle, 현금 + 미상환 채권 장부가 기반 가격·출금 한도.",
-        "deposit의 from은 고정 lender여야 합니다. operator가 다르면 from과 operator 양쪽 승인 및 현금 SAC allowance가 필요합니다. receiver가 지분을 받으며 operator에게 자동 보상하는 구조가 아닙니다.",
-        "지분 수령 정책은 MarketFactory.can_receive가 Registry 자격과 정식 CollateralVault 출처를 함께 확인합니다. 임의의 CollateralVault 주소가 모두 허용되는 것은 아닙니다.",
-        "2026-11-13 재검증 R-1: 기초 SAC 승인이 철회된 보유자에게 자유 LV 지분을 반환할 때도 LV.transfer의 수령 자격 검사가 적용되어 인출이 막힙니다. 설계 P-5와 불일치하며 미수정입니다. 현금 상환·할당 해제는 가능합니다."
+        "현재 생성 입력은 MarketParams 8개이며 asset·apr·collateral_market·designated_borrower·grace_period를 사용합니다. 내부 저장 조건은 MarketTerms입니다.",
+        "현재 만기 + grace_period 이후 부도 선언과 전액 상환을 지원합니다. 할인·ladder·보충 기한에 따른 조기 부도·step-in·담보 강제 청산·손실 정산 정책은 보류했습니다. 아래 Notion 원문은 이전 설계 자료입니다."
       ],
-      "name": "DebtVault"
+      "name": "LendingVault"
     },
     "MaturityController": {
       "blocks": [
@@ -307,7 +299,7 @@
         },
         {
           "type": "paragraph",
-          "text": "declare_default는 만기가 지나고 포지션이 상환되지 않았을 때, 또는 치유 기간이 치유 없이 끝났을 때 호출할 수 있다. 통지 기간(파일럿에서는 24시간) 동안에는 현재 청구권 보유자나 그 대리인만 호출할 수 있고, 그 뒤에는 누구나 호출할 수 있다. 현재 청구권 보유자란 해당 마켓의 DebtVault 지분을 직접 또는 자신의 CollateralVault를 통해 보유한 주소다."
+          "text": "declare_default는 만기가 지나고 포지션이 상환되지 않았을 때, 또는 치유 기간이 치유 없이 끝났을 때 호출할 수 있다. 통지 기간(파일럿에서는 24시간) 동안에는 현재 청구권 보유자나 그 대리인만 호출할 수 있고, 그 뒤에는 누구나 호출할 수 있다. 현재 청구권 보유자란 해당 마켓의 LendingVault 지분을 직접 또는 자신의 CollateralVault를 통해 보유한 주소다."
         },
         {
           "type": "paragraph",
@@ -315,8 +307,8 @@
         }
       ],
       "implementation_notes": [
-        "실제 declare_default는 (market, holder, by, claimant)를 받습니다. by.require_auth()를 요구하고, 통지 기간에는 현재 청구권자와 by의 대리 관계를 검사합니다.",
-        "기한 조건을 확인한 뒤 RepoMarket.mark_default를 직접 호출합니다. 청산 자체는 이후 RepoMarket.liquidate라는 별도 호출로 실행합니다."
+        "현재 생성 입력은 MarketParams 8개이며 asset·apr·collateral_market·designated_borrower·grace_period를 사용합니다. 내부 저장 조건은 MarketTerms입니다.",
+        "현재 만기 + grace_period 이후 부도 선언과 전액 상환을 지원합니다. 할인·ladder·보충 기한에 따른 조기 부도·step-in·담보 강제 청산·손실 정산 정책은 보류했습니다. 아래 Notion 원문은 이전 설계 자료입니다."
       ],
       "name": "MaturityController"
     },
@@ -357,9 +349,9 @@
         }
       ],
       "implementation_notes": [
-        "실제 set_delegate는 (participant, agent, allowed)를 받으며 participant.require_auth()를 요구합니다. pause_openings는 배포 시 정한 admin의 승인을 요구합니다.",
-        "자체 KYC 명단을 받거나 서명 검증 알고리즘을 구현하지 않습니다. 자격은 기초 SAC.authorized(who)를 읽으며, 이것이 KYC 통과를 뜻하는지는 발행자 정책에 달려 있습니다.",
-        "pause는 신규 시장 생성과 대출 개시를 차단합니다. 상환·인출의 Radius 자격 게이트는 없지만 실제 토큰 전송에서 SAC의 제한은 계속 적용됩니다."
+        "can_enter: pause 검사 후 is_eligible 호출. Paused/Ineligible 구분.",
+        "is_eligible: 기초 SAC authorized를 직접 조회하고 PermissionAdapter.is_approved도 요구합니다.",
+        "대여자는 대출 자산, 차입자는 담보 자산 기준입니다. 기존 자격 조회 경로에도 두 조건을 적용합니다."
       ],
       "name": "ParticipantRegistry"
     },
@@ -367,7 +359,7 @@
       "blocks": [
         {
           "type": "paragraph",
-          "text": "담보 가치를 현금 단위로 평가한다. WTGXX는 $1.00 NAV(순자산가치)를 목표로 하는 펀드이므로, 어댑터는 소수점 자릿수만 맞춰 1:1을 반환한다. DebtVault 지분에 대해서는 그 볼트의 convert_to_assets 값을 반환한다. 각 마켓은 생성 시점에 어댑터 주소를 저장하며, 이는 바꿀 수 없다. 다른 가격 출처를 쓰려면 새 마켓이 필요하다."
+          "text": "담보 가치를 현금 단위로 평가한다. WTGXX는 $1.00 NAV(순자산가치)를 목표로 하는 펀드이므로, 어댑터는 소수점 자릿수만 맞춰 1:1을 반환한다. LendingVault 지분에 대해서는 그 볼트의 convert_to_assets 값을 반환한다. 각 마켓은 생성 시점에 어댑터 주소를 저장하며, 이는 바꿀 수 없다. 다른 가격 출처를 쓰려면 새 마켓이 필요하다."
         }
       ],
       "implementation_notes": [
@@ -385,6 +377,20 @@
         }
       ],
       "name": "스토리지"
+    },
+    "PermissionAdapter": {
+      "name": "PermissionAdapter",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "현재 코드 기반 추가 구현. WisdomTree KYC API 연동은 미구현입니다."
+        }
+      ],
+      "implementation_notes": [
+        "외부 KYC 온체인 whitelist: 고정 updater만 자산별 승인·만료·철회를 기록합니다.",
+        "is_approved는 미등록·만료·철회 시 false이며 SAC 조회는 Registry가 수행합니다.",
+        "실제 WisdomTree API·주소 매핑·동기화 서비스는 미구현입니다."
+      ]
     }
   }
 }

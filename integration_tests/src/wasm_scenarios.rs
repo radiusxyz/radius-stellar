@@ -5,7 +5,7 @@
 
 use super::*;
 use radius_collateral_vault::CollateralVaultClient;
-use radius_lending_vault::DebtVaultClient;
+use radius_lending_vault::LendingVaultClient;
 use radius_repo_types::Position;
 
 // 실패 전후 비교 대상은 업무 상태다. 호출별 인증 기록·실행 비용·TTL 자체의 동일성 검사는 아니다.
@@ -20,7 +20,7 @@ struct Snapshot {
 fn snapshot(f: &F) -> Snapshot {
     let cash = token::Client::new(&f.e, &f.cash);
     let collateral = token::Client::new(&f.e, &f.coll);
-    let lv = DebtVaultClient::new(&f.e, &f.lv);
+    let lv = LendingVaultClient::new(&f.e, &f.lv);
     let cv = CollateralVaultClient::new(&f.e, &f.cv);
     Snapshot {
         balances: [
@@ -99,27 +99,6 @@ mod rollback {
             );
         }
     }
-
-    // [유형: 전체 WASM·청산 롤백]
-    // 검증 대상: 수령자는 승인되어 있으나 송신 담보 볼트가 동결된 경우를 만든다.
-    // 사전 조건: 전체 WASM 포지션을 부도 처리한 뒤 담보 볼트만 동결한다.
-    // 실행: 수령자는 승인된 상태에서 청산금 수납 후 담보 전송을 실패시킨다.
-    // 기대 결과: 현금 정산·채권·할당 변경은 취소되지만 이전 별도 거래의 부도 선언은 유지된다.
-    #[test]
-    fn failed_seizure_restores_prior_cash_settlement_and_position() {
-        let f = F::wasm();
-        f.open();
-        f.default();
-        token::StellarAssetClient::new(&f.e, &f.coll).set_authorized(&f.cv, &false);
-        let before = snapshot(&f);
-        assert!(f
-            .market()
-            .try_liquidate(&f.a, &f.b, &f.b, &9090, &f.b)
-            .is_err());
-        assert_eq!(snapshot(&f), before);
-        // 기존 부도 선언은 별도 확정 호출이므로 청산 실패 후에도 남는다.
-        assert!(f.market().position(&f.a).unwrap().default_at.is_some());
-    }
 }
 
 mod authority {
@@ -160,7 +139,7 @@ mod accounting {
     fn open_and_repay_reconcile_cash_receivables_shares_and_collateral() {
         let f = F::wasm();
         let cash = token::Client::new(&f.e, &f.cash);
-        let lv = DebtVaultClient::new(&f.e, &f.lv);
+        let lv = LendingVaultClient::new(&f.e, &f.lv);
         let cv = CollateralVaultClient::new(&f.e, &f.cv);
         let lender_shares = lv.balance(&f.b);
         let borrower_cash = cash.balance(&f.a);
@@ -183,32 +162,6 @@ mod accounting {
         assert_eq!(cv.recorded_total(), 0);
         assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.a), 1_000_000);
     }
-
-    // [유형: 전체 WASM·부분 청산 회계]
-    // 검증 대상: 청구권자의 무할인 부분 청산은 잔여 채무·할당을 유지한다.
-    // 사전 조건: 전체 WASM 포지션의 채무 9,090과 담보 10,000을 부도 처리한다.
-    // 실행: 청구권자가 1,000을 무할인 부분 청산한 뒤 잔여 채무를 상환한다.
-    // 기대 결과: 채무 8,090·할당 9,000을 유지하다 상환 후 남은 할당만 해제하고 총자산은 중복 계상하지 않는다.
-    #[test]
-    fn partial_liquidation_keeps_remaining_debt_and_repayment_releases_only_remainder() {
-        let f = F::wasm();
-        f.open();
-        f.default();
-        let lv = DebtVaultClient::new(&f.e, &f.lv);
-        let cv = CollateralVaultClient::new(&f.e, &f.cv);
-        let assets = lv.total_assets();
-        f.market().liquidate(&f.a, &f.b, &f.b, &1000, &f.b);
-        assert_eq!(f.market().amount_due(&f.a), 8090);
-        assert_eq!(lv.outstanding(), 8090);
-        assert_eq!(cv.allocation(&f.m), 9000);
-        assert_eq!(cv.unencumbered(), 0);
-        assert_eq!(lv.total_assets(), assets);
-        f.market().repay(&f.a, &f.a);
-        assert_eq!(lv.outstanding(), 0);
-        assert_eq!(cv.allocation(&f.m), 0);
-        assert_eq!(cv.unencumbered(), 9000);
-        assert_eq!(lv.total_assets(), assets);
-    }
 }
 
 mod scenarios {
@@ -225,9 +178,11 @@ mod scenarios {
         f.open();
         let mut params = f.market().config().params;
         params.collateral = f.lv.clone();
+        params.collateral_market =
+            MarketFactoryClient::new(&f.e, &f.factory).share_market(&params.collateral);
         params.lender = f.third.clone();
         params.maturity -= DAY;
-        params.rate_bps = 0;
+        params.apr = 0;
         let (m2, lv2) = f.create(&params);
         LendingClient::new(&f.e, &lv2).deposit(&20000, &f.third, &f.third, &f.third);
         let cv2 = f.share_vault(&f.b, &f.lv);
@@ -243,8 +198,15 @@ mod scenarios {
         token::StellarAssetClient::new(&f.e, &f.coll).set_authorized(&d, &true);
         let cash = token::StellarAssetClient::new(&f.e, &f.cash);
         cash.set_authorized(&d, &true);
+        // 새 대여자도 현금 자산의 KYC 기록을 별도로 준비한다.
+        let permission = ParticipantRegistryClient::new(&f.e, &f.registry).permission_adapter();
+        let kyc = radius_permission_adapter::PermissionAdapterClient::new(&f.e, &permission);
+        kyc.set_approval(&d, &f.cash, &u64::MAX);
+        kyc.set_approval(&d, &f.coll, &u64::MAX);
         cash.mint(&d, &100000);
         params.collateral = lv2.clone();
+        params.collateral_market =
+            MarketFactoryClient::new(&f.e, &f.factory).share_market(&params.collateral);
         params.lender = d.clone();
         params.maturity -= DAY;
         let (m3, lv3) = f.create(&params);
@@ -265,71 +227,12 @@ mod scenarios {
         let factory = MarketFactoryClient::new(&f.e, &f.factory);
         assert_eq!(factory.depth_of(&m3), 3);
         params.collateral = lv3;
+        params.collateral_market =
+            MarketFactoryClient::new(&f.e, &f.factory).share_market(&params.collateral);
         params.maturity -= DAY;
         assert_eq!(
             factory.try_create_market(&radius_repo_types::MarketRequest::from(&params)),
             Err(Ok(radius_repo_types::Error::Depth.into()))
         );
-    }
-
-    // [유형: 전체 WASM·승계]
-    // 검증 대상: 중간 보유자가 부도나면 위 대여자가 LV 지분과 아래 마켓 청구권을 받는다.
-    // 사전 조건: 아래 마켓 LV1 지분을 중간 보유자가 상위 거래의 담보로 잠근다.
-    // 실행: 중간 부도·청산 후 승계자가 아래 거래의 만기 부도를 선언한다.
-    // 기대 결과: 지분·청구권자가 이전되지만 아래 포지션과 원담보는 그대로이며 새 청구권자의 선언이 성공한다.
-    #[test]
-    fn step_in_transfers_claim_without_changing_lower_position_or_base_collateral() {
-        let f = F::wasm();
-        f.open();
-        let mut params = f.market().config().params;
-        params.collateral = f.lv.clone();
-        params.lender = f.third.clone();
-        params.maturity -= DAY;
-        params.rate_bps = 0;
-        let (m2, lv2) = f.create(&params);
-        LendingClient::new(&f.e, &lv2).deposit(&20000, &f.third, &f.third, &f.third);
-        let cv2 = f.share_vault(&f.b, &f.lv);
-        RepoRouterClient::new(&f.e, &f.router).open(
-            &f.b,
-            &m2,
-            &10000,
-            &10000,
-            &8000,
-            &params.maturity,
-        );
-        let lower_before = f.market().position(&f.a);
-        f.e.ledger().set_timestamp(params.maturity);
-        MaturityControllerClient::new(&f.e, &f.controller)
-            .declare_default(&m2, &f.b, &f.third, &f.third);
-        radius_repo_market::RepoMarketClient::new(&f.e, &m2)
-            .liquidate(&f.b, &f.third, &f.third, &8000, &f.third);
-        assert!(LendingClient::new(&f.e, &f.lv).balance(&f.third) > 0);
-        assert!(f.market().is_claimant(&f.third));
-        assert_eq!(f.market().position(&f.a), lower_before);
-        assert_eq!(CollateralClient::new(&f.e, &cv2).allocation(&m2), 0);
-        assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.cv), 10000);
-        f.e.ledger().set_timestamp(1000 + 30 * DAY);
-        MaturityControllerClient::new(&f.e, &f.controller)
-            .declare_default(&f.m, &f.a, &f.third, &f.third);
-        assert!(f.market().position(&f.a).unwrap().default_at.is_some());
-    }
-
-    // [유형: 전체 WASM·회수 후 치유]
-    // 검증 대상: 회수로 부족해진 담보를 pause 중 보충하고 치유 표시를 해제한다.
-    // 사전 조건: 전체 WASM 포지션에서 담보 1,000을 회수해 치유 기한을 시작한다.
-    // 실행: 신규 개시를 중지한 뒤 동일 수량을 추가 예치·잠금한다.
-    // 기대 결과: 치유 표시가 해제되고 할당 10,000과 정상 LTV를 회복한다.
-    #[test]
-    fn clawback_margin_can_be_cured_while_new_openings_are_paused() {
-        let f = F::wasm();
-        f.open();
-        token::StellarAssetClient::new(&f.e, &f.coll).clawback(&f.cv, &1000);
-        f.market().check_margin(&f.a);
-        assert!(f.market().position(&f.a).unwrap().cure_until.is_some());
-        ParticipantRegistryClient::new(&f.e, &f.registry).pause_openings(&true);
-        RepoRouterClient::new(&f.e, &f.router).top_up(&f.a, &f.m, &1000, &1000);
-        assert!(f.market().position(&f.a).unwrap().cure_until.is_none());
-        assert!(f.market().check_position(&f.a));
-        assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 10000);
     }
 }

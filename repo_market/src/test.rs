@@ -16,6 +16,16 @@ impl Dependencies {
         e.storage().instance().set(&"allocation", &10000i128);
         e.storage().instance().set(&"lender", &lender);
     }
+    // 실제 Registry와 같은 진입 오류를 반환하는 검사 대역이다.
+    pub fn can_enter(e: Env, participant: Address, asset: Address) -> Result<(), Error> {
+        if Self::openings_paused(e.clone()) {
+            return Err(Error::Paused);
+        }
+        if !Self::is_eligible(e, participant, asset) {
+            return Err(Error::Ineligible);
+        }
+        Ok(())
+    }
     pub fn openings_paused(_e: Env) -> bool {
         false
     }
@@ -89,28 +99,25 @@ impl F {
             RepoMarket,
             (MarketConfig {
                 protocol_policy: ProtocolPolicy {
+                    max_term: 365 * 86400,
                     fee_bps: 0,
                     fee_recipient: None,
                     max_rehypothecation_depth: 3,
                     revision: 0,
                 },
                 min_debt: 1,
-                params: MarketParams {
+                params: MarketTerms {
+                    collateral_market: None,
+                    designated_borrower: None,
                     lender,
                     collateral: dependencies.clone(),
-                    cash: dependencies.clone(),
+                    asset: dependencies.clone(),
                     adapter: dependencies.clone(),
                     maturity,
-                    rate_bps: 1200,
+                    apr: 1200,
+                    grace_period: 0,
                     year_basis_days: 360,
                     borrow_ltv: 9200,
-                    liquidation_ltv: 9500,
-                    max_discount: 200,
-                    notice: DAY,
-                    ladder: DAY,
-                    cure: DAY,
-                    priority: DAY,
-                    min_principal: 10,
                 },
                 lending_vault: dependencies.clone(),
                 router: dependencies.clone(),
@@ -182,48 +189,6 @@ fn repayment_after_maturity_uses_fixed_due_and_rejects_double_payment() {
     );
 }
 
-// [유형: 증거금 치유]
-// 검증 대상: 부족하면 기한을 한 번 시작하고 반복 검사로 미루지 않으며 복구 시 해제한다.
-// 사전 조건: 정상 포지션의 할당을 9,000으로 줄여 담보 부족을 만든다.
-// 실행: 증거금을 검사하고 시간을 진행해 재검사한 뒤 담보를 10,000으로 복원한다.
-// 기대 결과: 최초 치유 기한을 반복 검사로 미루지 않으며 담보 복구 시 치유 표시를 해제한다.
-#[test]
-fn margin_deficit_starts_once_and_clears_after_collateral_recovery() {
-    let f = F::new();
-    f.open();
-    f.mock().set_allocation(&9000);
-    f.client().check_margin(&f.holder);
-    let until = f.client().position(&f.holder).unwrap().cure_until.unwrap();
-    assert_eq!(until, 1000 + DAY);
-    f.e.ledger().set_timestamp(2000);
-    f.client().check_margin(&f.holder);
-    assert_eq!(
-        f.client().position(&f.holder).unwrap().cure_until,
-        Some(until)
-    );
-    f.mock().set_allocation(&10000);
-    f.client().check_margin(&f.holder);
-    assert_eq!(f.client().position(&f.holder).unwrap().cure_until, None);
-}
-
-// [유형: 부도·사다리]
-// 검증 대상: 정상 만기 부도 후 임계값은 시작·중간·끝에서 차입 LTV → 0으로 감소한다.
-// 사전 조건: 만기 미상환 포지션에 부도를 기록한다.
-// 실행: 부도 직후, 사다리 절반, 사다리 종료에서 청산 임계값을 조회한다.
-// 기대 결과: 차입 LTV 9,200에서 4,600을 거쳐 0으로 내려간다.
-#[test]
-fn liquidation_ladder_has_exact_start_middle_and_end_values() {
-    let f = F::new();
-    f.open();
-    f.e.ledger().set_timestamp(f.maturity);
-    f.client().mark_default(&f.holder, &f.holder);
-    assert_eq!(f.client().liquidation_threshold(&f.holder), 9200);
-    f.e.ledger().set_timestamp(f.maturity + DAY / 2);
-    assert_eq!(f.client().liquidation_threshold(&f.holder), 4600);
-    f.e.ledger().set_timestamp(f.maturity + DAY);
-    assert_eq!(f.client().liquidation_threshold(&f.holder), 0);
-}
-
 // [유형: 권한 거부]
 // 검증 대상: 무서명 개시·상환·직접 부도 기록은 포지션과 모의 정산 금액을 변경하지 않는다.
 // 사전 조건: 승인을 비운 초기 상태와 정상 개시 후의 상태를 준비한다.
@@ -250,7 +215,7 @@ fn missing_authorization_rejects_open_repay_and_default_updates() {
 
 // [유형: TTL]
 // 검증 대상: keep_alive는 서명 없이 지정 보유자의 포지션과 인스턴스 TTL을 연장한다.
-// 사전 조건: 서로 다른 두 보유자 포지션을 만들고 원장을 420,000개 진행한다.
+// 사전 조건: 실제 포지션과 TTL 격리 검사용 별도 저장 항목을 준비하고 원장을 진행한다.
 // 실행: 승인 없이 한 보유자의 keep_alive만 호출한다.
 // 기대 결과: 요청한 포지션과 인스턴스는 500,000원장이 되며 다른 포지션의 남은 TTL은 그대로다.
 #[test]
@@ -259,7 +224,9 @@ fn keep_alive_extends_only_the_requested_position_and_instance() {
     let f = F::new();
     f.open();
     let other = Address::generate(&f.e);
-    f.client().open_position(&other, &10000, &1000);
+    // 단일 차입자 정책과 독립적으로 저장 키 간 TTL 격리만 검증한다.
+    let fixture = f.client().position(&f.holder).unwrap();
+    f.e.as_contract(&f.market, || save(&f.e, &other, &fixture));
     f.e.ledger()
         .set_sequence_number(f.e.ledger().sequence() + 420000);
     let other_before = f.e.as_contract(&f.market, || {

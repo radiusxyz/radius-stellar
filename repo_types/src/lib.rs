@@ -22,24 +22,25 @@ pub struct AssetConfig {
     // 재담보 깊이: 기초 자산은 0, 첫 시장·지분은 1
     pub depth: u32,
 }
-// 생성자가 지정하는 거래 조건. 어댑터·LTV·일수 기준은 ProtocolConfig에서 공급한다.
+// 시장 생성 입력 8개. 어댑터·LTV·일수 기준은 ProtocolConfig에서 공급한다.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct MarketRequest {
+pub struct MarketParams {
     pub lender: Address,
     pub collateral: Address,
-    pub cash: Address,
+    pub asset: Address,
     pub maturity: u64,
-    pub rate_bps: u32,
-    pub liquidation_ltv: u32,
-    pub max_discount: u32,
-    pub notice: u64,
-    pub ladder: u64,
-    pub cure: u64,
-    pub priority: u64,
-    // 기존 최소 지급 원금 정책은 최소 잔여 채무와 구분해 유지한다.
-    pub min_principal: i128,
+    pub apr: u32,
+    // 만기 이후 부도 선언까지의 상환 유예 기간(초).
+    pub grace_period: u64,
+    // LV 지분을 발행한 하위 마켓. 기초 SAC 담보이면 None.
+    pub collateral_market: Option<Address>,
+    // 지정 차입자. None이면 첫 성공 차입자로 고정. 자격 검사는 매번 적용.
+    pub designated_borrower: Option<Address>,
 }
+// 기존 Rust 호출부의 타입 별칭. 생성 요청은 위 8개 필드만 사용한다.
+pub type MarketRequest = MarketParams;
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CollateralProfile {
@@ -58,6 +59,8 @@ pub struct LendingPolicy {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProtocolPolicy {
+    // 생성 시점부터 만기까지 허용하는 최대 초. 0이면 신규 시장 생성 불가.
+    pub max_term: u64,
     pub fee_bps: u32,
     pub fee_recipient: Option<Address>,
     pub max_rehypothecation_depth: u32,
@@ -72,53 +75,42 @@ pub trait ProtocolConfiguration {
 }
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct MarketParams {
+// Factory가 생성 요청과 ProtocolConfig를 결합한 내부 저장 조건.
+pub struct MarketTerms {
     // 시장 생성·자금 공급을 승인하는 고정 대여자
     pub lender: Address,
-    // 담보 토큰 주소: 기초 SAC 또는 등록된 DebtVault 지분
+    // 담보 토큰 주소: 기초 SAC 또는 등록된 LendingVault 지분
     pub collateral: Address,
     // 대출·상환에 사용하는 현금 SAC 주소
-    pub cash: Address,
+    pub asset: Address,
     // 담보와 현금의 가치 환산을 담당하는 고정 어댑터
     pub adapter: Address,
     // 시장 만기: Unix 초
     pub maturity: u64,
     // 연 단리 금리: 10,000bps = 100%
-    pub rate_bps: u32,
+    pub apr: u32,
+    // 만기 이후 부도 선언까지의 상환 유예 기간(초).
+    pub grace_period: u64,
+    // LV 지분을 발행한 하위 마켓. 기초 SAC 담보이면 None.
+    pub collateral_market: Option<Address>,
+    // 지정 차입자. None이면 첫 성공 차입자로 고정. 자격 검사는 매번 적용.
+    pub designated_borrower: Option<Address>,
     // ProtocolConfig에서 선택한 360 또는 365를 시장 생성 시 고정한다.
     pub year_basis_days: u32,
     // 개시·보충 검사에 사용하는 차입 LTV: 10,000분율
     pub borrow_ltv: u32,
-    // 시장 조건으로 저장·범위 검사하는 청산 LTV. 현재 시간별 청산 기준은 borrow_ltv에서 계산한다.
-    pub liquidation_ltv: u32,
-    // 일반 청산인에게 적용할 할인율: 10,000 미만의 bps
-    pub max_discount: u32,
-    // 부도 선언을 청구권자·대리인에 우선 허용하는 기간: 초
-    pub notice: u64,
-    // 부도 후 청산 기준이 0까지 하락하는 기간: 초
-    pub ladder: u64,
-    // 담보 부족을 보충할 유예 기간: 초
-    pub cure: u64,
-    // 부도 후 청구권자 청산 우선 기간: 초
-    pub priority: u64,
-    // 허용할 최소 대출 원금: 현금 최소 단위
-    pub min_principal: i128,
 }
-impl From<&MarketParams> for MarketRequest {
-    fn from(p: &MarketParams) -> Self {
+impl From<&MarketTerms> for MarketRequest {
+    fn from(p: &MarketTerms) -> Self {
         Self {
             lender: p.lender.clone(),
             collateral: p.collateral.clone(),
-            cash: p.cash.clone(),
+            asset: p.asset.clone(),
             maturity: p.maturity,
-            rate_bps: p.rate_bps,
-            liquidation_ltv: p.liquidation_ltv,
-            max_discount: p.max_discount,
-            notice: p.notice,
-            ladder: p.ladder,
-            cure: p.cure,
-            priority: p.priority,
-            min_principal: p.min_principal,
+            apr: p.apr,
+            grace_period: p.grace_period,
+            collateral_market: p.collateral_market.clone(),
+            designated_borrower: p.designated_borrower.clone(),
         }
     }
 }
@@ -128,7 +120,7 @@ pub struct MarketConfig {
     // 생성 시점의 정책 증빙. 이후 Config 변경은 이 시장의 조건을 바꾸지 않는다.
     pub protocol_policy: ProtocolPolicy,
     pub min_debt: i128,
-    pub params: MarketParams,
+    pub params: MarketTerms,
     pub lending_vault: Address,
     pub router: Address,
     pub vault_factory: Address,
@@ -147,8 +139,7 @@ pub struct Position {
     pub due: i128,
     // 포지션 개시 시각: Unix 초
     pub opened: u64,
-    // 보충 기한. 부족 상태가 아니면 None
-    pub cure_until: Option<u64>,
+
     // 부도 선언 시각. 정상 상태면 None
     pub default_at: Option<u64>,
 }
@@ -156,7 +147,7 @@ pub struct Position {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MarketRecord {
     pub lending_vault: Address,
-    // 담보 토큰 주소: 기초 SAC 또는 등록된 DebtVault 지분
+    // 담보 토큰 주소: 기초 SAC 또는 등록된 LendingVault 지분
     pub collateral: Address,
     // 대출·상환에 사용하는 현금 SAC 주소
     pub cash: Address,
@@ -191,6 +182,8 @@ pub enum Error {
     NoCollateral = 119,
     AlreadyCreated = 120,
     MissingState = 121,
+    // 청산 정책이 확정되지 않아 담보 처리를 지원하지 않음.
+    LiquidationNotSupported = 122,
 }
 // 조건이 거짓이면 지정된 프로토콜 오류로 호출을 중단한다.
 pub fn require(e: &Env, ok: bool, err: Error) {
@@ -250,8 +243,15 @@ pub fn accrued(e: &Env, principal: i128, rate: u32, seconds: u64, year_basis_day
 pub fn bump(e: &Env) {
     e.storage().instance().extend_ttl(100_000, 500_000)
 }
+// 외부 KYC의 온체인 승인 기록을 조회하는 인터페이스. SAC 검사는 Registry에서 수행한다.
+#[contractclient(name = "PermissionAdapterClient")]
+pub trait PermissionProvider {
+    fn is_approved(e: Env, participant: Address, asset: Address) -> bool;
+}
 #[contractclient(name = "RegistryClient")]
 pub trait Registry {
+    // 신규 진입 중지·현재 자격을 함께 검사하며 실패 원인을 유지한다.
+    fn can_enter(e: Env, participant: Address, asset: Address) -> Result<(), Error>;
     // 해당 자산 또는 지분의 기초 SAC에서 보유 승인 상태를 조회한다.
     fn is_eligible(e: Env, who: Address, asset: Address) -> bool;
     // 신규 시장 생성·대출 개시 중지 상태를 조회한다.
@@ -297,7 +297,7 @@ pub trait Collateral {
 #[contractclient(name = "LendingClient")]
 pub trait Lending {
     fn balance(e: Env, account: Address) -> i128;
-    // DebtVault가 현금으로 사용하는 기초 SAC 주소를 조회한다.
+    // LendingVault가 현금으로 사용하는 기초 SAC 주소를 조회한다.
     fn query_asset(e: Env) -> Address;
     // 지분 수량을 현금과 잔여 청구권 장부값 기준의 자산 수량으로 내림 환산한다.
     fn convert_to_assets(e: Env, shares: i128) -> i128;

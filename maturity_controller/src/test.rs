@@ -21,7 +21,7 @@ impl Services {
                 principal: 50,
                 due: 51,
                 opened: 100,
-                cure_until: None,
+
                 default_at: None,
             },
         );
@@ -36,7 +36,7 @@ impl Services {
         Some(MarketRecord {
             lending_vault: c.lending_vault,
             collateral: c.params.collateral,
-            cash: c.params.cash,
+            cash: c.params.asset,
             depth: 1,
             maturity: c.params.maturity,
         })
@@ -56,7 +56,6 @@ impl Services {
             .unwrap_or(false)
         {
             let mut p = Self::position(e.clone(), holder).unwrap();
-            p.cure_until = None;
             e.storage().instance().set(&"position", &p);
         }
     }
@@ -106,28 +105,25 @@ impl F {
         ServicesClient::new(&e, &services).setup(
             &MarketConfig {
                 protocol_policy: ProtocolPolicy {
+                    max_term: 365 * 86400,
                     fee_bps: 0,
                     fee_recipient: None,
                     max_rehypothecation_depth: 3,
                     revision: 0,
                 },
                 min_debt: 1,
-                params: MarketParams {
+                params: MarketTerms {
+                    collateral_market: None,
+                    designated_borrower: None,
                     lender: claimant.clone(),
                     collateral: services.clone(),
-                    cash: services.clone(),
+                    asset: services.clone(),
                     adapter: services.clone(),
                     maturity: 200,
-                    rate_bps: 100,
+                    apr: 100,
+                    grace_period: 0,
                     year_basis_days: 360,
                     borrow_ltv: 9000,
-                    liquidation_ltv: 9500,
-                    max_discount: 200,
-                    notice: 10,
-                    ladder: 10,
-                    cure: 10,
-                    priority: 10,
-                    min_principal: 1,
                 },
                 lending_vault: services.clone(),
                 router: services.clone(),
@@ -158,7 +154,7 @@ impl F {
 
 // [유형: 만기 경계]
 // 검증 대상: 만기 직전에는 거부하고 정확한 만기에는 청구권자의 선언을 허용한다.
-// 사전 조건: 만기 200, 통지 기간 10인 미상환 포지션을 준비한다.
+// 사전 조건: 만기 200, grace_period 0인 미상환 포지션을 준비한다.
 // 실행: 원장 시각 199와 200에서 청구권자가 부도를 선언한다.
 // 기대 결과: 만기 전에는 거부되고 정확한 만기부터 성공하며 만기 경로는 check_margin을 추가 호출하지 않는다.
 #[test]
@@ -177,84 +173,27 @@ fn exact_maturity_boundary_and_no_margin_check_after_maturity() {
     assert_eq!(f.mock().checks(), 0);
 }
 
-// [유형: 통지 기간]
-// 검증 대상: 일반 선언자는 통지 종료 직전 거부되고 종료 시점부터 허용된다.
+// [유형: 유예 기간]
+// 검증 대상: 일반 선언자는 유예 종료 직전 거부되고 종료 시점부터 허용된다.
 // 사전 조건: 만기 200인 포지션에 일반 선언자를 준비한다.
-// 실행: 통지 종료 직전 209와 종료 시점 210에서 부도를 선언한다.
-// 기대 결과: 통지 중에는 NotClaimant이고 종료 시점부터 현재 청구권자가 아닌 주소도 선언할 수 있다.
+// 실행: 유예 종료 직전 209와 종료 시점 210에서 부도를 선언한다.
+// 기대 결과: 유예 중에는 NotDefaultable이고 종료 시점부터 현재 청구권자가 아닌 주소도 선언할 수 있다.
 #[test]
-fn public_default_opens_at_exact_notice_end() {
+fn public_default_opens_at_exact_grace_end() {
     let f = F::new();
+    let mut config = f.mock().config();
+    config.params.grace_period = 10;
+    f.mock().setup(&config, &f.claimant);
     f.e.ledger().set_timestamp(209);
     assert_eq!(
         f.client()
             .try_declare_default(&f.services, &f.holder, &f.agent, &f.agent),
-        Err(Ok(Error::NotClaimant.into()))
+        Err(Ok(Error::NotDefaultable.into()))
     );
     f.e.ledger().set_timestamp(210);
     f.client()
         .declare_default(&f.services, &f.holder, &f.agent, &f.agent);
     assert_eq!(f.mock().position(&f.holder).unwrap().default_at, Some(210));
-}
-
-// [유형: 대리 권한]
-// 검증 대상: 통지 기간 중 대리인은 유효한 현재 청구권자의 위임이 있어야 한다.
-// 사전 조건: 통지 기간의 현재 청구권자와 대리인을 준비한다.
-// 실행: 위임 없이 선언한 뒤 위임 상태를 허용해 같은 대리인이 재시도한다.
-// 기대 결과: 현재 청구권자의 유효한 위임이 있을 때만 대리 선언이 가능하다.
-#[test]
-fn delegate_requires_current_claimant_permission() {
-    let f = F::new();
-    f.e.ledger().set_timestamp(200);
-    assert_eq!(
-        f.client()
-            .try_declare_default(&f.services, &f.holder, &f.agent, &f.claimant),
-        Err(Ok(Error::NotClaimant.into()))
-    );
-    let p = f.mock().position(&f.holder).unwrap();
-    f.mock().state(&p, &true, &false);
-    f.client()
-        .declare_default(&f.services, &f.holder, &f.agent, &f.claimant);
-    assert!(f.mock().position(&f.holder).unwrap().default_at.is_some());
-}
-
-// [유형: 조기 부도·검사 호출]
-// 검증 대상: 치유 기한이 지난 미치유 포지션은 check_margin 후 부도 선언한다.
-// 사전 조건: 만기 전 시각 150에 치유 기한이 끝난 미치유 포지션을 준비한다.
-// 실행: 청구권자가 조기 부도를 선언한다.
-// 기대 결과: check_margin을 먼저 한 번 호출한 뒤 실제 부도 시각 150을 기록한다.
-#[test]
-fn early_default_refreshes_margin_before_using_cure_deadline() {
-    let f = F::new();
-    f.e.ledger().set_timestamp(150);
-    let mut p = f.mock().position(&f.holder).unwrap();
-    p.cure_until = Some(150);
-    f.mock().state(&p, &false, &false);
-    f.client()
-        .declare_default(&f.services, &f.holder, &f.claimant, &f.claimant);
-    assert_eq!(f.mock().checks(), 1);
-    assert_eq!(f.mock().position(&f.holder).unwrap().default_at, Some(150));
-}
-
-// [유형: 치유 재확인]
-// 검증 대상: 오래된 만료 기한이 있어도 재검사에서 치유되면 조기 부도를 거부한다.
-// 사전 조건: 과거 치유 기한은 지났지만 재검사 시 부족이 해소되는 포지션을 준비한다.
-// 실행: 만기 전 조기 부도 선언을 시도한다.
-// 기대 결과: 최신 치유 상태에 따라 선언을 거부하고 실패한 호출 안의 Mock 기록도 롤백한다.
-#[test]
-fn cured_position_cannot_default_using_stale_deadline() {
-    let f = F::new();
-    f.e.ledger().set_timestamp(150);
-    let mut p = f.mock().position(&f.holder).unwrap();
-    p.cure_until = Some(140);
-    f.mock().state(&p, &false, &true);
-    assert_eq!(
-        f.client()
-            .try_declare_default(&f.services, &f.holder, &f.claimant, &f.claimant),
-        Err(Ok(Error::NotDefaultable.into()))
-    );
-    assert!(f.mock().position(&f.holder).unwrap().default_at.is_none());
-    assert_eq!(f.mock().checks(), 0); // 실패한 호출 안의 Mock 기록도 롤백된다.
 }
 
 // [유형: 상태·권한 거부]

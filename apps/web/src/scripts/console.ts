@@ -11,22 +11,22 @@ const date=(s:unknown)=>s?new Date(typeof s==='number'?s*1000:String(s)).toLocal
 const fmt=(v:unknown)=>{if(v===undefined||v===null)return '—';try{const n=BigInt(String(v));const sign=n<0n?'-':'';const abs=n<0n?-n:n;const frac=(abs%10000000n).toString().padStart(7,'0').replace(/0+$/,'');return sign+(abs/10000000n).toLocaleString('en-US')+(frac?'.'+frac:'');}catch{return '—';}};
 const explorer=(id:string,tx=false)=>`https://stellar.expert/explorer/testnet/${tx?'tx':'contract'}/${encodeURIComponent(id)}`;
 const flows=[
- ['1','시장 생성','MarketFactory.create_market(params) · 대여자 승인으로 시장 조건을 고정합니다.',['lender.require_auth → 담보·현금 자격 조회','RepoMarket + DebtVault 배포','현금 SAC 승인과 담보 Vault 준비는 별도 거래'],'deposit_cash'],
- ['2','현금 공급','DebtVault.deposit · 고정 대여자가 현금을 예치하고 지분을 받습니다.',['현금 보유 승인·잔고 확인','대여자 현금 → DebtVault','대여자 지분과 Available Cash 확인'],'deposit_cash'],
+ ['1','시장 생성','MarketFactory.create_market(params) · 대여자 승인으로 시장 조건을 고정합니다.',['lender.require_auth → 담보·현금 자격 조회','RepoMarket + LendingVault 배포','현금 SAC 승인과 담보 Vault 준비는 별도 거래'],'deposit_cash'],
+ ['2','현금 공급','LendingVault.deposit · 고정 대여자가 현금을 예치하고 지분을 받습니다.',['현금 보유 승인·잔고 확인','대여자 현금 → LendingVault','대여자 지분과 Available Cash 확인'],'deposit_cash'],
  ['3','담보 Vault 준비','CollateralVaultFactory · 보유자와 자산별 Vault를 준비합니다. 현재 실행기는 시장 생성 후 이 절차를 이어서 수행합니다.',['Vault 주소 예측 또는 기존 Vault 조회','mock 발행자의 보유 승인','보유자 승인 배포 또는 기존 Vault 재사용'],'deposit_collateral'],
  ['3-A','담보 사전 예치','CollateralVault.deposit · 담보는 자유 담보 잔고(Unencumbered Balance)에 들어갑니다.',['보유자 승인과 토큰 잔고 확인','담보 전송 → 자유 잔고 증가','시장별 Allocation은 아직 증가하지 않음'],'deposit_collateral'],
  ['4','Repo 개시','RepoRouter.open · 현재 콘솔은 사전 예치된 담보를 사용합니다.',['사용자 승인·자격·만기 검사','lock → Allocation 증가 → open_position','P1 지급 → P2 기록 → 최종 LTV 검사, 실패 시 전체 롤백'],'open'],
  ['5','상환과 담보 반환','RepoMarket.repay → release · 상환과 담보 반환은 별도 거래입니다.',['잔여 상환액과 보유자 현금 확인','전액 상환 → 시장 할당을 자유 잔고로 해제','withdraw → 보유자에게 담보 반환. 만기 자동 실행 없음'],'repay'],
  ['6','부도와 청산','MaturityController → RepoMarket.liquidate · 실제 Testnet 시간과 권한 조건을 검사합니다.',['만기 또는 치유 기한 경과 → 부도 선언','청구권자 할인 0 / 제3자는 우선 기간·ladder 검사','현금 정산 → 담보 압류·전송 → 잔여 채무 확인'],'default'],
- ['7','재담보 · Step-in','DebtVault 지분으로 상위 시장을 만들고 청구권 승계를 확인합니다.',['새 시장 담보로 하위 DebtVault 지분 선택','하위 대여자를 보유자로 지정 → 현금 공급·지분 예치·개시','상위 시장 부도·청산 → 지분 취득. 하위 시장 선택 후 권한 확인'],'deposit_collateral'],
+ ['7','재담보 · Step-in','LendingVault 지분으로 상위 시장을 만들고 청구권 승계를 확인합니다.',['새 시장 담보로 하위 LendingVault 지분 선택','하위 대여자를 보유자로 지정 → 현금 공급·지분 예치·개시','상위 시장 부도·청산 → 지분 취득. 하위 시장 선택 후 권한 확인'],'deposit_collateral'],
  ['8','여러 Repo 운영','하나의 CollateralVault에서 시장별 Allocation을 분리합니다.',['같은 보유자·담보로 다른 시장 생성','시장별 현금 공급 → 담보 할당·개시','한 시장 정산 후 다른 시장의 할당·채무 유지 확인'],'open'],
  ['9','발행자 동결 · 복구','mock SAC 관리자 기능입니다. 공식 WisdomTree Sandbox 발행자 권한을 대신하지 않습니다.',['동결 → 담보 송수신 차단','현금 상환·할당 해제 → 동결 중 인출 실패 확인','승인 복구 → 자유 담보 인출'],'freeze'],
  ['10','발행자 회수 · 치유','clawback → sync_balance → check_margin · 회수 자체는 마진콜을 자동 호출하지 않습니다.',['실제 담보 회수 → 장부와 차이 확인','동기화·담보 검사 → cure_until 기록','담보 예치·top_up 또는 미치유 시 부도 선언'],'clawback'],
- ['11','대여자 지분 환매','DebtVault.withdraw · 현금 수량을 지정하면 필요한 지분을 소각합니다.',['대여자 지분과 Available Cash 확인','현금 인출 → 지분 소각','대여자 현금 증가와 지분 감소 확인'],'withdraw_cash'],
+ ['11','대여자 지분 환매','LendingVault.withdraw · 현금 수량을 지정하면 필요한 지분을 소각합니다.',['대여자 지분과 Available Cash 확인','현금 인출 → 지분 소각','대여자 현금 증가와 지분 감소 확인'],'withdraw_cash'],
 ] as const;
 const flowActions=[['create_market'],['deposit_cash'],['inspect'],['deposit_collateral'],['open'],['repay','repay_accrued','withdraw_collateral'],['default','liquidate','settle_exhausted'],['create_market','deposit_cash','deposit_collateral','open','default','liquidate'],['create_market','deposit_cash','deposit_collateral','open','repay'],['freeze','repay','withdraw_collateral','restore'],['clawback','sync','margin','deposit_collateral','top_up','default'],['withdraw_cash']];
 const actions:Record<string,{label:string;help:string;amount?:boolean;principal?:boolean;actor?:boolean;signer:string}>={
- deposit_cash:{label:'현금 예치 → DebtVault',help:'고정 대여자의 USDM1 (mock: RCASH)를 현금 볼트로 보내고 대여자에게 지분을 발행합니다.',amount:true,signer:'lender'},
+ deposit_cash:{label:'현금 예치 → LendingVault',help:'고정 대여자의 USDM1 (mock: RCASH)를 현금 볼트로 보내고 대여자에게 지분을 발행합니다.',amount:true,signer:'lender'},
  deposit_collateral:{label:'담보 / 지분 예치 → CollateralVault',help:'보유자의 담보를 자유 잔액으로 예치합니다. 재담보 시장에서는 현금이 아닌 하위 DV 지분 수량입니다.',amount:true,signer:'holder'},
  open:{label:'Repo 개시 · 담보 잠금 + 원금 지급',help:'이미 예치된 자유 담보를 사용합니다(deposit_amount=0). 현재 상환 완료 포지션을 같은 시장에서 재개시할 수 없으므로 새 시장을 만드세요.',amount:true,principal:true,signer:'holder'},
  repay:{label:'전액 상환 · 담보 배정 해제',help:'현재 잔여 상환액을 차입자 지갑에서 지급합니다. 만기 전 일반 상환도 약정 P2 기준입니다.',signer:'holder'},
@@ -70,7 +70,7 @@ function selectFlow(i:number){selectedFlow=i;renderActionOptions(i);const f=flow
 function renderState(){if(!state)return;const list=state.markets;if(!list.some(m=>m.id===selected))selected=list[0]?.id||'';$('market').innerHTML=list.length?list.map(m=>`<option value="${esc(m.id)}" ${m.id===selected?'selected':''}>${esc(m.label)} · ${short(m.id)}</option>`).join(''):'<option value="">배포된 시장 없음</option>';
 $('repo-markets').innerHTML=list.length?list.map(m=>`<tr><td><button type="button" class="secondary" data-repo-market="${esc(m.id)}" ${m.id===selected?'aria-current="true"':''}>${esc(m.label)}${m.id===selected?' · 선택됨':''}</button><div class="address">${esc(short(m.id))}</div></td><td>${esc(collateralUnit(m))} / USDM1 (mock: RCASH)</td><td>${esc(role(m.holder))} / ${esc(role(m.lender))}</td><td>${esc(date(Number(m.maturity)))}</td><td>${Number(m.maturity)*1000<=Date.now()?'만기 도래':'만기 전'}</td><td><a href="${explorer(m.id)}" target="_blank" rel="noreferrer">계약 ↗</a></td></tr>`).join(''):'<tr><td colspan="6">생성된 Repo 시장이 없습니다. 시장 만들기로 첫 시장을 생성하세요.</td></tr>';
 const previousLower=$<HTMLSelectElement>('lower-market').value;
-$('lower-market').innerHTML='<option value="">WTGXX (mock: RCOLL) · 기초 담보</option>'+list.map(m=>`<option value="${esc(m.id)}">${esc(m.label)} · DebtVault 지분</option>`).join('');
+$('lower-market').innerHTML='<option value="">WTGXX (mock: RCOLL) · 기초 담보</option>'+list.map(m=>`<option value="${esc(m.id)}">${esc(m.label)} · LendingVault 지분</option>`).join('');
 $<HTMLSelectElement>('lower-market').value=previousLower;
 const m=current();$('market-meta').textContent=m?`${date(Number(m.maturity))} · ${role(m.holder)} ↔ ${role(m.lender)}`:'Testnet 배포를 먼저 완료하세요.';$('collateral-symbol').textContent=m?.lowerMarket?'DV SHARE':'WTGXX (mock: RCOLL)';
 for(const [el,id] of [['lv-address',m?.lendingVault],['cv-address',m?.collateralVault]]){const a=$<HTMLAnchorElement>(el!);a.textContent=short(id||'');if(id)a.href=explorer(id);else a.removeAttribute('href');}

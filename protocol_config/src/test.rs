@@ -251,3 +251,26 @@ fn maintenance_rejects_unknown_or_delisted_asset_without_recreating_policy() {
     assert_eq!(c.collateral_profile(&f.asset), None);
     assert_eq!(c.borrow_ltv(&f.asset, &1), None);
 }
+
+// 최대 만기는 양수이며 관리자만 변경한다. 미설정 기본값은 0이다.
+#[test]
+fn max_term_requires_admin_and_positive_seconds() {
+    let f = F::new();
+    let c = f.client();
+    assert_eq!(c.policy().max_term, 0);
+    assert!(c.try_set_max_term(&0).is_err());
+    f.e.mock_auths(&[]);
+    assert!(c.try_set_max_term(&86400).is_err());
+    f.e.mock_auths(&[MockAuth {
+        address: &f.admin,
+        invoke: &MockAuthInvoke {
+            contract: &f.id,
+            fn_name: "set_max_term",
+            args: (86400u64,).into_val(&f.e),
+            sub_invokes: &[],
+        },
+    }]);
+    c.set_max_term(&86400);
+    assert_eq!(c.policy().max_term, 86400);
+    assert_eq!(c.policy().revision, 1);
+}

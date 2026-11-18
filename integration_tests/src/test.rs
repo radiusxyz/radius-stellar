@@ -10,7 +10,7 @@ use radius_price_adapter::{
     AdapterConfig, FixedPrice, PriceAdapter, PriceAdapterClient, PriceMode,
 };
 use radius_repo_router::{RepoRouter, RepoRouterClient};
-use radius_repo_types::{CollateralClient, LendingClient, MarketParams};
+use radius_repo_types::{CollateralClient, LendingClient, MarketTerms};
 use soroban_sdk::{
     testutils::{Address as _, IssuerFlags, Ledger, MockAuth, MockAuthInvoke},
     token, Address, BytesN, Env, IntoVal, Vec,
@@ -91,13 +91,28 @@ impl F {
         let controller = Address::generate(&e);
         let adapter = Address::generate(&e);
         let vf = Address::generate(&e);
+        let permission = if vm {
+            e.register(
+                include_bytes!("../../artifacts/radius_permission_adapter.wasm").as_slice(),
+                (admin.clone(),),
+            )
+        } else {
+            e.register(
+                radius_permission_adapter::PermissionAdapter,
+                (admin.clone(),),
+            )
+        };
         if vm {
-            e.register_at(&registry, REGISTRY, (admin.clone(), factory.clone()));
+            e.register_at(
+                &registry,
+                REGISTRY,
+                (admin.clone(), factory.clone(), permission.clone()),
+            );
         } else {
             e.register_at(
                 &registry,
                 ParticipantRegistry,
-                (admin.clone(), factory.clone()),
+                (admin.clone(), factory.clone(), permission.clone()),
             );
         }
         if vm {
@@ -161,6 +176,8 @@ impl F {
             )
         };
         let policies = radius_protocol_config::ProtocolConfigClient::new(&e, &pc);
+        // 로컬 검증용 기간. 실제 운영 상한은 별도로 설정한다.
+        policies.set_max_term(&(365 * DAY));
         policies.set_lending_asset(
             &cash,
             &radius_repo_types::LendingPolicy {
@@ -216,6 +233,10 @@ impl F {
         let ca = token::StellarAssetClient::new(&e, &coll);
         let ua = token::StellarAssetClient::new(&e, &cash);
         for who in [&a, &b, &third] {
+            // 로컬 테스트용 KYC 기록. 실제 공급자 API 연결을 의미하지 않는다.
+            let kyc = radius_permission_adapter::PermissionAdapterClient::new(&e, &permission);
+            kyc.set_approval(who, &coll, &u64::MAX);
+            kyc.set_approval(who, &cash, &u64::MAX);
             ca.set_authorized(who, &true);
             ua.set_authorized(who, &true);
         }
@@ -223,22 +244,18 @@ impl F {
         ua.mint(&b, &1_000_000);
         ua.mint(&a, &100_000);
         ua.mint(&third, &1_000_000);
-        let p = MarketParams {
+        let p = MarketTerms {
+            collateral_market: None,
+            designated_borrower: None,
             lender: b.clone(),
             collateral: coll.clone(),
-            cash: cash.clone(),
+            asset: cash.clone(),
             adapter: adapter.clone(),
             maturity: 1000 + 30 * DAY,
-            rate_bps: 1200,
+            apr: 1200,
+            grace_period: 0,
             year_basis_days: 360,
             borrow_ltv: 9200,
-            liquidation_ltv: 9500,
-            max_discount: 200,
-            notice: DAY,
-            ladder: DAY,
-            cure: DAY,
-            priority: DAY,
-            min_principal: 10,
         };
         let (m, lv) = MarketFactoryClient::new(&e, &factory)
             .create_market(&radius_repo_types::MarketRequest::from(&p));
@@ -499,110 +516,6 @@ fn agreed_accrual_time_keeps_exact_authorization_valid_across_ledgers() {
 }
 
 // [유형: 전체 WASM 통합]
-// 검증 대상: 합의한 계산 시각이 개시 전·미래이면 거부하고 만기·상환 완료 포지션에도 할인 상환을 허용하지 않는다.
-// 사전 조건: 전체 WASM의 활성 포지션과 개시 시각·만기를 준비한다.
-// 실행: 개시 전·미래 as_of를 지정하고 만기 도달·상환 완료 뒤에도 할인 상환을 시도한다.
-// 기대 결과: 각 시각·상태 경계를 벗어난 요청을 거부한다.
-#[test]
-fn agreed_accrual_time_rejects_future_preopen_maturity_and_repaid_positions() {
-    let f = F::wasm();
-    f.open();
-    f.e.ledger().set_timestamp(2000);
-    assert!(f.market().try_repay_accrued_at(&f.a, &f.a, &999).is_err());
-    assert!(f.market().try_repay_accrued_at(&f.a, &f.a, &2001).is_err());
-    let maturity = f.market().config().params.maturity;
-    f.e.ledger().set_timestamp(maturity);
-    assert!(f.market().try_repay_accrued_at(&f.a, &f.a, &2000).is_err());
-    f.market().repay(&f.a, &f.a);
-    assert!(f.market().try_repay_accrued_at(&f.a, &f.a, &2000).is_err());
-}
-// [유형: 실제 계약 혼합 통합 · 권한]
-// 검증 대상: 청구권자·대리인의 부도 권한과 통지 기간 종료 후 공개 호출 경계를 검사한다.
-// 사전 조건: 청구권자·일반 참여자·대리인을 가진 미상환 포지션을 준비한다.
-// 실행: 만기 전, 통지 기간 중, 위임 후, 통지 종료 시점의 부도 선언을 비교한다.
-// 기대 결과: 만기 전 선언은 막고 통지 중에는 청구권자·대리인만, 종료 후에는 일반 선언자도 허용한다.
-#[test]
-fn claimant_and_delegated_default_and_public_notice_boundary() {
-    let f = F::new();
-    f.open();
-    let d = MaturityControllerClient::new(&f.e, &f.controller);
-    assert!(d.try_declare_default(&f.m, &f.a, &f.b, &f.b).is_err());
-    f.e.ledger().set_timestamp(1000 + 30 * DAY);
-    assert!(d
-        .try_declare_default(&f.m, &f.a, &f.third, &f.third)
-        .is_err());
-    ParticipantRegistryClient::new(&f.e, &f.registry).set_delegate(&f.b, &f.third, &true);
-    d.declare_default(&f.m, &f.a, &f.third, &f.b);
-    assert!(f.market().position(&f.a).unwrap().default_at.is_some());
-    let f = F::new();
-    f.open();
-    f.e.ledger().set_timestamp(1000 + 31 * DAY);
-    MaturityControllerClient::new(&f.e, &f.controller)
-        .declare_default(&f.m, &f.a, &f.third, &f.third);
-}
-// [유형: 전체 WASM 통합]
-// 검증 대상: 만기와 공개 부도 선언의 통지 종료 직전·정확한 경계를 확인한다.
-// 사전 조건: 전체 WASM 환경에서 만기와 통지 종료 시각을 읽는다.
-// 실행: 각 경계 1초 전과 정확한 경계에서 부도 선언을 시도한다.
-// 기대 결과: 경계 이전 거부와 경계 도달 후 허용을 구분한다.
-#[test]
-fn maturity_and_public_notice_exact_second_boundaries() {
-    let f = F::wasm();
-    f.open();
-    let params = f.market().config().params;
-    let d = MaturityControllerClient::new(&f.e, &f.controller);
-    f.e.ledger().set_timestamp(params.maturity - 1);
-    assert!(d.try_declare_default(&f.m, &f.a, &f.b, &f.b).is_err());
-    f.e.ledger().set_timestamp(params.maturity);
-    d.declare_default(&f.m, &f.a, &f.b, &f.b);
-    assert_eq!(
-        f.market().position(&f.a).unwrap().default_at,
-        Some(params.maturity)
-    );
-
-    let f = F::wasm();
-    f.open();
-    let params = f.market().config().params;
-    let d = MaturityControllerClient::new(&f.e, &f.controller);
-    f.e.ledger()
-        .set_timestamp(params.maturity + params.notice - 1);
-    assert!(d
-        .try_declare_default(&f.m, &f.a, &f.third, &f.third)
-        .is_err());
-    f.e.ledger().set_timestamp(params.maturity + params.notice);
-    d.declare_default(&f.m, &f.a, &f.third, &f.third);
-    assert!(f.market().position(&f.a).unwrap().default_at.is_some());
-}
-
-// [유형: 전체 WASM 통합]
-// 검증 대상: 우선 청산 기간 종료 1초 전에는 제3자를 막고 정확한 종료 시점에는 허용한다.
-// 사전 조건: 전체 WASM 포지션을 부도 처리하고 대여자 우선 기간을 준비한다.
-// 실행: 우선 기간 종료 1초 전과 정확한 종료 시점에 제3자가 청산한다.
-// 기대 결과: 조기 시도는 상태를 보존하며 실패하고 기간 종료 뒤에는 허용된다.
-#[test]
-fn third_party_liquidation_priority_exact_second_boundary() {
-    let f = F::wasm();
-    f.open();
-    f.default();
-    let params = f.market().config().params;
-    let at = f.market().position(&f.a).unwrap().default_at.unwrap();
-    let cash = token::Client::new(&f.e, &f.cash);
-    let before = cash.balance(&f.third);
-    f.e.ledger().set_timestamp(at + params.priority - 1);
-    assert!(f
-        .market()
-        .try_liquidate(&f.a, &f.third, &f.third, &9090, &f.third)
-        .is_err());
-    assert_eq!(cash.balance(&f.third), before);
-    assert_eq!(f.market().amount_due(&f.a), 9090);
-    f.e.ledger().set_timestamp(at + params.priority);
-    f.market()
-        .liquidate(&f.a, &f.third, &f.third, &9090, &f.third);
-    assert_eq!(cash.balance(&f.third), before - 9090);
-    assert_eq!(f.market().amount_due(&f.a), 0);
-}
-
-// [유형: 전체 WASM 통합]
 // 검증 대상: 상환 완료 후 추가 조기 상환과 만기 부도 선언이 거부되고 현금이 보존된다.
 // 사전 조건: 전체 WASM 포지션을 전액 상환한다.
 // 실행: 추가 할인 상환을 시도하고 만기 도달 뒤 부도도 선언한다.
@@ -644,7 +557,7 @@ fn matured_repayment_returns_collateral_and_redeems_all_lender_shares() {
     let shares = vault.balance(&f.b);
     let before = cash.balance(&f.b);
     assert_eq!(assets, 100090);
-    let exit = radius_lending_vault::DebtVaultClient::new(&f.e, &f.lv);
+    let exit = radius_lending_vault::LendingVaultClient::new(&f.e, &f.lv);
     // 가상 자산 +1 환산으로 실제 현금과 전체 지분의 환매액 사이에 최소 단위 차이가 남는다.
     assert_eq!(exit.max_withdraw(&f.b), assets - 1);
     assert!(exit.try_withdraw(&assets, &f.b, &f.b, &f.b).is_err());
@@ -659,101 +572,6 @@ fn matured_repayment_returns_collateral_and_redeems_all_lender_shares() {
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.a), 1_000_000);
 }
 
-// [유형: 실제 계약 혼합 통합]
-// 검증 대상: 청구권자 우선 기간, 시간별 청산 기준, 제3자 할인과 수령 담보량을 확인한다.
-// 사전 조건: 만기 부도 포지션과 제3자 청산인을 준비한다.
-// 실행: 우선 기간 중 청산을 거부하고 사다리 시작·중간·끝과 이후 할인 청산을 확인한다.
-// 기대 결과: 임계값은 9,200→4,600→0이며 제3자에게 설정한 할인에 맞는 담보를 지급한다.
-#[test]
-fn claimant_priority_and_third_party_discount() {
-    let f = F::new();
-    f.open();
-    f.default();
-    assert!(f
-        .market()
-        .try_liquidate(&f.a, &f.third, &f.third, &9090, &f.third)
-        .is_err());
-    assert_eq!(f.market().liquidation_threshold(&f.a), 9200);
-    f.e.ledger().set_timestamp(1000 + 30 * DAY + DAY / 2);
-    assert_eq!(f.market().liquidation_threshold(&f.a), 4600);
-    f.e.ledger().set_timestamp(1000 + 31 * DAY);
-    assert_eq!(f.market().liquidation_threshold(&f.a), 0);
-    f.market()
-        .liquidate(&f.a, &f.third, &f.third, &9090, &f.third);
-    assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.third), 9275);
-    assert_eq!(f.market().amount_due(&f.a), 0);
-    assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
-}
-// [유형: 실제 계약 혼합 통합 · 실패·롤백]
-// 검증 대상: 수령 승인 철회 시 청산과 현금 지급이 롤백되고 복구 후 무할인 청산되는지 확인한다.
-// 사전 조건: 청구권자의 담보 수령 승인을 철회한 부도 포지션을 준비한다.
-// 실행: 무할인 청산을 시도한 뒤 승인을 복원해 재시도한다.
-// 기대 결과: 수령 실패 시 현금·채무를 보존하고 복원 후에는 지급액과 같은 가치의 담보를 받는다.
-#[test]
-fn claimant_liquidates_without_discount_and_recipient_failure_is_atomic() {
-    let f = F::new();
-    f.open();
-    f.default();
-    token::StellarAssetClient::new(&f.e, &f.coll).set_authorized(&f.b, &false);
-    let before = token::Client::new(&f.e, &f.cash).balance(&f.b);
-    assert!(f
-        .market()
-        .try_liquidate(&f.a, &f.b, &f.b, &9090, &f.b)
-        .is_err());
-    assert_eq!(token::Client::new(&f.e, &f.cash).balance(&f.b), before);
-    assert_eq!(f.market().amount_due(&f.a), 9090);
-    token::StellarAssetClient::new(&f.e, &f.coll).set_authorized(&f.b, &true);
-    f.market().liquidate(&f.a, &f.b, &f.b, &9090, &f.b);
-    assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.b), 9090);
-}
-// [유형: 실제 계약 혼합 통합]
-// 검증 대상: 담보 회수 후 부족분 보충으로 정상화하고 다시 부족해진 경우 조기 부도까지 진행한다.
-// 사전 조건: 활성 담보를 발행자가 회수해 증거금 부족을 만든다.
-// 실행: 보충해 치유한 경우와 다시 부족해진 채 치유 기한이 지난 경우를 실행한다.
-// 기대 결과: 정상 보충은 치유 표시를 지우며 미치유 상태에서만 조기 부도가 가능하다.
-#[test]
-fn clawback_cure_top_up_and_early_default() {
-    let f = F::new();
-    f.open();
-    token::StellarAssetClient::new(&f.e, &f.coll).clawback(&f.cv, &1000);
-    f.market().check_margin(&f.a);
-    assert_eq!(
-        f.market().position(&f.a).unwrap().cure_until,
-        Some(1000 + DAY)
-    );
-    ParticipantRegistryClient::new(&f.e, &f.registry).pause_openings(&true);
-    RepoRouterClient::new(&f.e, &f.router).top_up(&f.a, &f.m, &1000, &1000);
-    assert!(f.market().position(&f.a).unwrap().cure_until.is_none());
-    token::StellarAssetClient::new(&f.e, &f.coll).clawback(&f.cv, &1000);
-    f.market().check_margin(&f.a);
-    f.e.ledger().set_timestamp(1000 + DAY);
-    MaturityControllerClient::new(&f.e, &f.controller).declare_default(&f.m, &f.a, &f.b, &f.b);
-    assert_eq!(f.market().amount_due(&f.a), 9003);
-}
-// [유형: 실제 계약 혼합 통합]
-// 검증 대상: 직접 기부로 부족분을 해소하고 전액 회수 후 담보 소진 채권을 정산한다.
-// 사전 조건: 활성 포지션에서 담보 회수·직접 토큰 전송 경로를 준비한다.
-// 실행: 직접 전송한 담보로 부족을 해소한 뒤 전액 회수·부도·담보 소진 정산을 수행한다.
-// 기대 결과: 치유된 포지션은 조기 부도되지 않고 실제 담보 0인 부도 포지션만 잔여 채권을 손실 정산한다.
-#[test]
-fn direct_donation_clears_cure_and_full_clawback_settles_loss() {
-    let f = F::new();
-    f.open();
-    token::StellarAssetClient::new(&f.e, &f.coll).clawback(&f.cv, &1000);
-    f.market().check_margin(&f.a);
-    token::Client::new(&f.e, &f.coll).transfer(&f.a, &f.cv, &1000);
-    RepoRouterClient::new(&f.e, &f.router).top_up(&f.a, &f.m, &0, &1000);
-    f.e.ledger().set_timestamp(1000 + DAY);
-    assert!(MaturityControllerClient::new(&f.e, &f.controller)
-        .try_declare_default(&f.m, &f.a, &f.b, &f.b)
-        .is_err());
-    token::StellarAssetClient::new(&f.e, &f.coll).clawback(&f.cv, &10000);
-    f.market().check_margin(&f.a);
-    f.e.ledger().set_timestamp(1000 + 2 * DAY);
-    MaturityControllerClient::new(&f.e, &f.controller).declare_default(&f.m, &f.a, &f.b, &f.b);
-    f.market().settle_exhausted(&f.a);
-    assert_eq!(f.market().amount_due(&f.a), 0);
-}
 // [유형: 실제 계약 혼합 통합]
 // 검증 대상: 가격 환산과 여러 기간·금리의 ACT/360 단리 계산을 기준값과 비교한다.
 // 사전 조건: 고정 어댑터와 네 기간·다섯 금리 조합을 준비한다.
@@ -780,7 +598,7 @@ fn price_and_act360_reference_cases() {
 
 impl F {
     // 새 시장·현금 볼트를 생성하고 테스트 발행자가 현금 볼트 수령을 승인한다.
-    fn create(&self, p: &MarketParams) -> (Address, Address) {
+    fn create(&self, p: &MarketTerms) -> (Address, Address) {
         let pair = MarketFactoryClient::new(&self.e, &self.factory)
             .create_market(&radius_repo_types::MarketRequest::from(p));
         token::StellarAssetClient::new(&self.e, &self.cash).set_authorized(&pair.1, &true);
@@ -801,7 +619,7 @@ fn lender_without_collateral_approval_can_create_fund_and_redeem() {
     let collateral = token::StellarAssetClient::new(&f.e, &f.coll);
     collateral.set_authorized(&f.b, &false);
     let mut params = f.market().config().params;
-    params.rate_bps = 0;
+    params.apr = 0;
     let factory = MarketFactoryClient::new(&f.e, &f.factory);
     // 현금 자격도 없으면 시장 생성은 여전히 거부된다.
     let cash = token::StellarAssetClient::new(&f.e, &f.cash);
@@ -845,6 +663,7 @@ fn three_depth_limit_and_maturity_order_are_enforced() {
     let f = F::new();
     let mut p = f.market().config().params;
     p.collateral = f.lv.clone();
+    p.collateral_market = MarketFactoryClient::new(&f.e, &f.factory).share_market(&p.collateral);
     p.lender = f.third.clone();
     p.maturity -= DAY;
     let (m2, lv2) = f.create(&p);
@@ -855,71 +674,18 @@ fn three_depth_limit_and_maturity_order_are_enforced() {
         .try_create_market(&radius_repo_types::MarketRequest::from(&invalid))
         .is_err());
     p.collateral = lv2;
+    p.collateral_market = MarketFactoryClient::new(&f.e, &f.factory).share_market(&p.collateral);
     p.maturity -= DAY;
     let (m3, lv3) = f.create(&p);
     assert_eq!(MarketFactoryClient::new(&f.e, &f.factory).depth_of(&m3), 3);
     p.collateral = lv3;
+    p.collateral_market = MarketFactoryClient::new(&f.e, &f.factory).share_market(&p.collateral);
     p.maturity -= DAY;
     assert!(MarketFactoryClient::new(&f.e, &f.factory)
         .try_create_market(&radius_repo_types::MarketRequest::from(&p))
         .is_err());
 }
-// [유형: 실제 계약 혼합 통합]
-// 검증 대상: 중간 시장 청산으로 지분과 청구권자 자격이 이전되며 최하단 원담보가 보존되는지 확인한다.
-// 사전 조건: 기초 마켓 LV1 지분으로 상위 M2를 개시한다.
-// 실행: 중간 보유자의 부도·청산으로 위 대여자가 LV1 지분을 인수한다.
-// 기대 결과: 기초 담보와 아래 채무는 그대로이고 새 지분 보유자는 아래 마켓의 부도 선언 권리를 가진다.
-#[test]
-fn step_in_transfers_actual_claim_and_default_right_without_moving_base_collateral() {
-    let f = F::new();
-    f.open();
-    let mut p = f.market().config().params;
-    p.collateral = f.lv.clone();
-    p.lender = f.third.clone();
-    p.maturity -= DAY;
-    p.rate_bps = 0;
-    let (m2, lv2) = f.create(&p);
-    LendingClient::new(&f.e, &lv2).deposit(&20000, &f.third, &f.third, &f.third);
-    let cvb = f.share_vault(&f.b, &f.lv);
-    RepoRouterClient::new(&f.e, &f.router).open(&f.b, &m2, &10000, &10000, &8000, &p.maturity);
-    assert_eq!(token::Client::new(&f.e, &f.coll).balance(&cvb), 0);
-    f.e.ledger().set_timestamp(p.maturity);
-    MaturityControllerClient::new(&f.e, &f.controller)
-        .declare_default(&m2, &f.b, &f.third, &f.third);
-    let m = radius_repo_market::RepoMarketClient::new(&f.e, &m2);
-    m.liquidate(&f.b, &f.third, &f.third, &8000, &f.third);
-    assert!(f.market().is_claimant(&f.third));
-    assert_eq!(f.market().amount_due(&f.a), 9090);
-    assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.cv), 10000);
-    f.e.ledger().set_timestamp(1000 + 30 * DAY);
-    MaturityControllerClient::new(&f.e, &f.controller)
-        .declare_default(&f.m, &f.a, &f.third, &f.third);
-}
-// [유형: 실제 계약 혼합 통합]
-// 검증 대상: 한 시장 부도·청산 후에도 같은 볼트의 다른 시장 배정분과 상환이 유지되는지 확인한다.
-// 사전 조건: 동일 소유자·자산 볼트에 서로 다른 두 마켓의 할당을 만든다.
-// 실행: 한 마켓을 부도·청산한 뒤 다른 마켓을 상환하고 자유 담보를 인출한다.
-// 기대 결과: 한 거래의 부도가 다른 거래의 할당·채무 종료를 막지 않는다.
-#[test]
-fn another_market_allocation_and_repayment_survive_default() {
-    let f = F::new();
-    f.open();
-    let mut p = f.market().config().params;
-    p.lender = f.third.clone();
-    p.maturity += DAY;
-    let (m5, lv5) = f.create(&p);
-    LendingClient::new(&f.e, &lv5).deposit(&20000, &f.third, &f.third, &f.third);
-    RepoRouterClient::new(&f.e, &f.router).open(&f.a, &m5, &10000, &10000, &9000, &p.maturity);
-    f.default();
-    f.market().liquidate(&f.a, &f.b, &f.b, &9090, &f.b);
-    let c = CollateralClient::new(&f.e, &f.cv);
-    assert_eq!(c.allocation(&m5), 10000);
-    let m = radius_repo_market::RepoMarketClient::new(&f.e, &m5);
-    assert!(m.amount_due(&f.a) > 9000);
-    m.repay(&f.a, &f.a);
-    assert_eq!(c.allocation(&m5), 0);
-    c.withdraw(&10910);
-}
+
 // [유형: 실제 계약 혼합 통합 · 권한]
 // 검증 대상: 관리자·대리인 권한, SAC 승인 철회, 팩토리 출처에 따른 지분 수령 정책을 검사한다.
 // 사전 조건: Registry 관리자·참여자·대리인과 정식 팩토리 지분 볼트를 준비한다.
@@ -984,9 +750,11 @@ fn review_revoked_holder_can_repay_and_receive_own_lender_shares() {
     f.open();
     let mut params = f.market().config().params;
     params.collateral = f.lv.clone();
+    params.collateral_market =
+        MarketFactoryClient::new(&f.e, &f.factory).share_market(&params.collateral);
     params.lender = f.third.clone();
     params.maturity -= DAY;
-    params.rate_bps = 0;
+    params.apr = 0;
     let (market, lending_vault) = f.create(&params);
     LendingClient::new(&f.e, &lending_vault).deposit(&20000, &f.third, &f.third, &f.third);
     let share_vault = f.share_vault(&f.b, &f.lv);
@@ -1015,31 +783,6 @@ fn review_revoked_holder_can_repay_and_receive_own_lender_shares() {
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.cv), 10000);
 }
 
-// [유형: 전체 WASM 통합]
-// 검증 대상: 10종 실제 WASM으로 개시·상환·부도·청산을 실행하고 호출별 자원 측정값을 출력한다.
-// 사전 조건: 공용 계약을 포함한 기본 10종을 모두 실제 WASM으로 등록한다.
-// 실행: 정상 개시·상환과 별도 포지션의 만기 부도·청산을 실행하고 자원을 출력한다.
-// 기대 결과: 실제 연동 동작을 검증하며 출력 비용은 로컬 측정이다. 공개 네트워크 검증으로 보지 않는다.
-#[test]
-fn all_ten_wasm_contracts_open_repay_and_default_liquidate() {
-    let f = F::wasm();
-    f.open();
-    let open = f.e.cost_estimate().resources();
-    f.market().repay(&f.a, &f.a);
-    let repay = f.e.cost_estimate().resources();
-    let f = F::wasm();
-    f.open();
-    f.default();
-    let default = f.e.cost_estimate().resources();
-    f.market().liquidate(&f.a, &f.b, &f.b, &9090, &f.b);
-    let liquidation = f.e.cost_estimate().resources();
-    assert_eq!(f.market().amount_due(&f.a), 0);
-    std::println!("ALL_WASM_OPEN {:?}", open);
-    std::println!("ALL_WASM_REPAY {:?}", repay);
-    std::println!("ALL_WASM_DEFAULT {:?}", default);
-    std::println!("ALL_WASM_LIQUIDATE {:?}", liquidation);
-}
-
 // [유형: 실제 계약 혼합 통합]
 // 검증 대상: 3단계 포지션을 실제로 열고 원담보 토큰이 최하단 볼트에만 남는지 확인한다.
 // 사전 조건: 기초 SAC와 두 단계의 LV 지분 담보 볼트를 준비한다.
@@ -1051,9 +794,10 @@ fn three_actual_open_positions_keep_original_tokens_at_the_bottom() {
     f.open();
     let mut p = f.market().config().params;
     p.collateral = f.lv.clone();
+    p.collateral_market = MarketFactoryClient::new(&f.e, &f.factory).share_market(&p.collateral);
     p.lender = f.third.clone();
     p.maturity -= DAY;
-    p.rate_bps = 0;
+    p.apr = 0;
     let (m2, lv2) = f.create(&p);
     LendingClient::new(&f.e, &lv2).deposit(&20000, &f.third, &f.third, &f.third);
     let bcv = f.share_vault(&f.b, &f.lv);
@@ -1062,8 +806,13 @@ fn three_actual_open_positions_keep_original_tokens_at_the_bottom() {
     token::StellarAssetClient::new(&f.e, &f.coll).set_authorized(&d, &true);
     let u = token::StellarAssetClient::new(&f.e, &f.cash);
     u.set_authorized(&d, &true);
+    let permission = ParticipantRegistryClient::new(&f.e, &f.registry).permission_adapter();
+    let kyc = radius_permission_adapter::PermissionAdapterClient::new(&f.e, &permission);
+    kyc.set_approval(&d, &f.coll, &u64::MAX);
+    kyc.set_approval(&d, &f.cash, &u64::MAX);
     u.mint(&d, &100000);
     p.collateral = lv2.clone();
+    p.collateral_market = MarketFactoryClient::new(&f.e, &f.factory).share_market(&p.collateral);
     p.lender = d.clone();
     p.maturity -= DAY;
     let (m3, lv3) = f.create(&p);
@@ -1108,6 +857,7 @@ fn expired_markets_and_unregistered_sources_cannot_open_or_create() {
     let f = F::new();
     let mut p = f.market().config().params;
     p.collateral = f.router.clone();
+    p.collateral_market = MarketFactoryClient::new(&f.e, &f.factory).share_market(&p.collateral);
     assert!(MarketFactoryClient::new(&f.e, &f.factory)
         .try_create_market(&radius_repo_types::MarketRequest::from(&p))
         .is_err());
@@ -1116,22 +866,7 @@ fn expired_markets_and_unregistered_sources_cannot_open_or_create() {
         .try_open(&f.a, &f.m, &10000, &10000, &9000, &(1000 + 30 * DAY))
         .is_err());
 }
-// [유형: 실제 계약 혼합 통합 · 권한]
-// 검증 대상: 부도·청산이 Radius 관리자 서명 없이 진행되며 신규 개시 중지에 막히지 않는지 확인한다.
-// 사전 조건: 포지션을 개시한 뒤 신규 개시를 중지한다.
-// 실행: 참여자가 부도를 선언하고 청산을 진행한다.
-// 기대 결과: Radius 관리자 서명이나 신규 개시 허용 없이도 만기·청산 규칙에 따라 종료할 수 있다.
-#[test]
-fn default_and_liquidation_never_require_radius_signature_or_obey_openings_pause() {
-    let f = F::new();
-    f.open();
-    ParticipantRegistryClient::new(&f.e, &f.registry).pause_openings(&true);
-    f.default();
-    f.market().liquidate(&f.a, &f.b, &f.b, &9090, &f.b);
-    let auth = f.e.auths();
-    assert!(!auth.iter().any(|(a, _)| a == &f.admin));
-    assert_eq!(f.market().amount_due(&f.a), 0);
-}
+
 // [유형: 속성·상태 전이 · 회계·반올림]
 // 검증 대상: 여러 수치 조합에서 계산의 반올림과 단조성 속성이 유지되는지 확인한다.
 // 사전 조건: 다양한 원금·금리·시간과 분수 입력을 반복 생성한다.
@@ -1466,46 +1201,7 @@ fn oracle_precision_or_base_change_is_rejected() {
     );
     assert!(c.try_quote(&f.coll, &f.cash, &100).is_err());
 }
-// [유형: 별도 가격 정책 회귀]
-// 검증 대상: 가격이 만료되면 신규 대출은 막되 가격 조회 없는 현금 상환과 자유 담보 인출은 유지한다.
-// 사전 조건: 포지션 개시 후 피드의 가격 유효기간을 넘긴다.
-// 실행: 신규 개시와 기존 채무의 현금 상환·자유 담보 인출을 비교한다.
-// 기대 결과: 새 신용 제공은 막지만 가격 조회가 없는 종료 경로는 유지한다.
-#[test]
-fn stale_oracle_blocks_new_credit_but_cash_repayment_and_free_exit_work() {
-    let f = F::oracle();
-    f.open();
-    f.e.ledger().set_timestamp(1301);
-    assert!(f.market().try_check_margin(&f.a).is_err());
-    assert!(f.market().position(&f.a).unwrap().cure_until.is_none());
-    f.market().repay(&f.a, &f.a);
-    CollateralClient::new(&f.e, &f.cv).withdraw(&10000);
-    LendingClient::new(&f.e, &f.lv).withdraw(&1000, &f.b, &f.b, &f.b);
-    let f = F::oracle();
-    f.e.ledger().set_timestamp(1301);
-    assert!(RepoRouterClient::new(&f.e, &f.router)
-        .try_open(&f.a, &f.m, &10000, &10000, &9000, &(1000 + 30 * DAY))
-        .is_err());
-    assert!(f.market().position(&f.a).is_none());
-    assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
-}
-// [유형: 별도 가격 정책 회귀]
-// 검증 대상: 오라클 만료 중 만기 부도 선언은 가능하지만 가격이 필요한 청산은 실패하는지 확인한다.
-// 사전 조건: 가격이 만료된 포지션을 만기까지 진행한다.
-// 실행: 만기 부도를 선언하고 이어 청산을 시도한다.
-// 기대 결과: 만기 미상환 판단은 가능하지만 유효 가격이 필요한 청산은 실패한다.
-#[test]
-fn expired_oracle_does_not_prevent_maturity_default_but_does_block_liquidation() {
-    let f = F::oracle();
-    f.open();
-    f.default();
-    assert!(f.market().position(&f.a).unwrap().default_at.is_some());
-    assert!(f
-        .market()
-        .try_liquidate(&f.a, &f.b, &f.b, &9090, &f.b)
-        .is_err());
-    assert_eq!(f.market().amount_due(&f.a), 9090);
-}
+
 // [유형: 별도 가격 정책 회귀]
 // 검증 대상: 지원하지 않는 피드 매핑과 수치 범위를 넘는 중간 계산을 거부한다.
 // 사전 조건: 미매핑 자산과 큰 고정 가격·수량 조합을 준비한다.
@@ -1587,80 +1283,6 @@ fn duplicate_fixed_asset_is_rejected_at_deployment() {
 
 #[path = "provider_tests.rs"]
 mod provider_tests;
-
-// [유형: 실제 계약 혼합 통합]
-// 사전 조건: 360·365일 기준의 마켓과 정상·조기 부도 흐름을 준비한다.
-// 실행: 개시 P2와 경과 이자·조기 부도 정산을 같은 일수 기준으로 비교한다.
-// 기대 결과: 마켓에 저장한 360·365 분모가 모든 계산 경로에 일관되게 적용된다.
-#[test]
-fn agreed_year_basis_applies_to_open_repayment_and_early_default() {
-    for basis in [360u32, 365] {
-        for early_default in [false, true] {
-            let f = F::wasm();
-            let pc = radius_protocol_config::ProtocolConfigClient::new(&f.e, &f.protocol_config);
-            pc.set_lending_asset(
-                &f.cash,
-                &radius_repo_types::LendingPolicy {
-                    min_debt: 10,
-                    day_count_basis: basis,
-                },
-            );
-            let mut params = f.market().config().params;
-            params.year_basis_days = basis;
-            params.rate_bps = 1000;
-            params.cure = 10 * DAY;
-            params.maturity = 1000 + 30 * DAY;
-            // 기준은 요청의 필드가 아니라 ProtocolConfig에서 읽는다.
-            let (market, vault) = f.create(&params);
-            let m = radius_repo_market::RepoMarketClient::new(&f.e, &market);
-            assert_eq!(f.market().config().params.year_basis_days, 360);
-            // 새 설정을 다시 바꿔도 이미 배포한 시장의 계산 기준은 유지한다.
-            pc.set_lending_asset(
-                &f.cash,
-                &radius_repo_types::LendingPolicy {
-                    min_debt: 10,
-                    day_count_basis: if basis == 360 { 365 } else { 360 },
-                },
-            );
-            LendingClient::new(&f.e, &vault).deposit(&200000, &f.b, &f.b, &f.b);
-            RepoRouterClient::new(&f.e, &f.router).open(
-                &f.a,
-                &market,
-                &100000,
-                &100000,
-                &90000,
-                &params.maturity,
-            );
-            let expected = 90000 + (270000 + basis as i128 - 1) / basis as i128;
-            assert_eq!(m.amount_due(&f.a), expected);
-            assert_eq!(m.config().params.year_basis_days, basis);
-            if early_default {
-                token::StellarAssetClient::new(&f.e, &f.coll).clawback(&f.cv, &10000);
-                m.check_margin(&f.a);
-                f.e.ledger().set_timestamp(1000 + 10 * DAY);
-                MaturityControllerClient::new(&f.e, &f.controller)
-                    .declare_default(&market, &f.a, &f.b, &f.b);
-                let expected_due = 90000 + (90000 + basis as i128 - 1) / basis as i128;
-                assert_eq!(m.amount_due(&f.a), expected_due);
-                assert_eq!(
-                    radius_lending_vault::DebtVaultClient::new(&f.e, &vault).outstanding(),
-                    expected_due
-                );
-            } else {
-                f.e.ledger().set_timestamp(1000 + 10 * DAY);
-                let accrued_due = 90000 + (90000 + basis as i128 - 1) / basis as i128;
-                assert_eq!(m.accrued(&f.a), accrued_due);
-                let before = token::Client::new(&f.e, &f.cash).balance(&f.a);
-                m.repay_accrued(&f.a, &f.a);
-                assert_eq!(
-                    before - token::Client::new(&f.e, &f.cash).balance(&f.a),
-                    accrued_due
-                );
-                assert_eq!(m.amount_due(&f.a), 0);
-            }
-        }
-    }
-}
 
 // [유형: 전체 WASM · 이자 기준 거부]
 // 검증 대상: ProtocolConfig와 직접 배포한 Market 모두 360·365만 허용한다.
@@ -1809,34 +1431,6 @@ fn batch_requires_exact_holder_authorization_and_bounds() {
         .is_err());
 }
 
-// [유형: 전체 WASM 통합]
-// 검증 대상: 신규 개시 중지 중에도 부분 치유와 상환·퇴장은 허용하고 치유 기한을 보존한다.
-// 사전 조건: 증거금 부족 포지션에서 신규 개시를 중지한다.
-// 실행: 부분 보충과 종료 경로를 배치로 실행한다.
-// 기대 결과: 부분 치유를 허용하며 필요한 치유 기한은 보존하고 상환·퇴장을 막지 않는다.
-#[test]
-fn batch_partial_cure_and_exit_remain_available_when_paused() {
-    use radius_repo_router::BatchAction::*;
-    let f = F::wasm();
-    f.open();
-    token::StellarAssetClient::new(&f.e, &f.coll).clawback(&f.cv, &1000);
-    ParticipantRegistryClient::new(&f.e, &f.registry).pause_openings(&true);
-    let r = RepoRouterClient::new(&f.e, &f.router);
-    r.batch(
-        &f.a,
-        &soroban_sdk::vec![&f.e, Deposit(f.m.clone(), 100), Lock(f.m.clone(), 100)],
-    );
-    assert_eq!(
-        f.market().position(&f.a).unwrap().cure_until,
-        Some(1000 + DAY)
-    );
-    r.batch(
-        &f.a,
-        &soroban_sdk::vec![&f.e, Repay(f.m.clone()), Withdraw(f.m.clone(), 9100)],
-    );
-    assert_eq!(f.market().amount_due(&f.a), 0);
-}
-
 // [유형: 전체 WASM 통합 · 권한]
 // 검증 대상: 함수·인자·하위 호출을 정확히 포함한 보유자 승인 트리로 배치가 성공한다.
 // 사전 조건: 보유자가 배치와 필요한 하위 호출 전체를 정확한 인자로 승인한다.
@@ -1869,43 +1463,6 @@ fn batch_exact_auth_tree_succeeds() {
     }])
     .batch(&f.a, &actions);
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.cv), 10);
-}
-
-// [유형: 전체 WASM 통합]
-// 검증 대상: 배치에 명시하지 않았어도 같은 담보 볼트를 공유하는 마켓의 할당과 증거금 상태를 확인한다.
-// 사전 조건: 두 마켓이 같은 담보 볼트를 공유하고 외부 회수로 둘 다 영향을 받게 한다.
-// 실행: 입력에는 한 마켓만 포함한 배치를 실행한다.
-// 기대 결과: 공유 볼트의 다른 할당도 추적·동기화해 필요한 증거금 확인을 빠뜨리지 않는다.
-#[test]
-fn batch_tracks_other_markets_sharing_the_vault() {
-    use radius_repo_router::BatchAction::*;
-    let f = F::wasm();
-    f.open();
-    let mut params = f.market().config().params;
-    params.rate_bps += 1;
-    let (other, lv) = MarketFactoryClient::new(&f.e, &f.factory)
-        .create_market(&radius_repo_types::MarketRequest::from(&params));
-    token::StellarAssetClient::new(&f.e, &f.cash).set_authorized(&lv, &true);
-    LendingClient::new(&f.e, &lv).deposit(&100_000, &f.b, &f.b, &f.b);
-    let r = RepoRouterClient::new(&f.e, &f.router);
-    r.batch(
-        &f.a,
-        &soroban_sdk::vec![
-            &f.e,
-            Deposit(other.clone(), 10000),
-            Lock(other.clone(), 10000),
-            Open(other.clone(), 9000, params.maturity)
-        ],
-    );
-    token::StellarAssetClient::new(&f.e, &f.coll).clawback(&f.cv, &2000);
-    // 입력에 M1만 있어도 공유 볼트 동기화는 M2 할당도 줄이므로 함께 확인한다.
-    r.batch(&f.a, &soroban_sdk::vec![&f.e, Deposit(f.m.clone(), 1)]);
-    assert!(f.market().position(&f.a).unwrap().cure_until.is_some());
-    assert!(radius_repo_market::RepoMarketClient::new(&f.e, &other)
-        .position(&f.a)
-        .unwrap()
-        .cure_until
-        .is_some());
 }
 
 // 전체 WASM 시나리오를 권한·회계·롤백·거래 흐름별로 따로 실행할 수 있게 분리한다.
@@ -2007,7 +1564,7 @@ fn protocol_config_min_debt_rejects_open_and_preserves_existing_terms() {
         },
     );
     let mut params = f.market().config().params;
-    params.rate_bps = 0;
+    params.apr = 0;
     let (market, lv) = f.create(&params);
     LendingClient::new(&f.e, &lv).deposit(&20000, &f.b, &f.b, &f.b);
     let router = RepoRouterClient::new(&f.e, &f.router);
@@ -2042,6 +1599,8 @@ fn protocol_config_applies_base_profile_and_depth_specific_ltv() {
     pc.set_borrow_ltv(&f.coll, &2, &8000);
     let mut params = f.market().config().params;
     params.collateral = f.lv.clone();
+    params.collateral_market =
+        MarketFactoryClient::new(&f.e, &f.factory).share_market(&params.collateral);
     params.maturity -= DAY;
     let (market, _) = f.create(&params);
     let cfg = radius_repo_market::RepoMarketClient::new(&f.e, &market).config();
@@ -2106,4 +1665,376 @@ fn protocol_config_fee_is_metadata_only_until_future_settlement() {
     assert_eq!(cash.balance(&lv), 20090);
     assert_eq!(cash.balance(&f.b), recipient_before);
     assert_eq!(client.amount_due(&f.a), 0);
+}
+
+// 지정 차입자만 개시할 수 있고 거부된 시도의 예치·잠금·현금 상태는 원상복구된다.
+#[test]
+fn designated_borrower_is_enforced_and_rejection_is_atomic() {
+    let f = F::wasm();
+    let mut params = f.market().config().params;
+    token::StellarAssetClient::new(&f.e, &f.coll).set_authorized(&f.b, &true);
+    params.designated_borrower = Some(f.b.clone());
+    let (market, lv) = f.create(&params);
+    LendingClient::new(&f.e, &lv).deposit(&20000, &f.b, &f.b, &f.b);
+    let before = token::Client::new(&f.e, &f.coll).balance(&f.a);
+    let router = RepoRouterClient::new(&f.e, &f.router);
+    assert!(router
+        .try_open(&f.a, &market, &10000, &10000, &9000, &params.maturity)
+        .is_err());
+    assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.a), before);
+    assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&market), 0);
+    assert_eq!(token::Client::new(&f.e, &f.cash).balance(&lv), 20000);
+    // 별도 마켓에서 지정한 실제 보유자는 정상 개시한다.
+    params.designated_borrower = Some(f.a.clone());
+    let (allowed, vault) = f.create(&params);
+    LendingClient::new(&f.e, &vault).deposit(&20000, &f.b, &f.b, &f.b);
+    router.open(&f.a, &allowed, &10000, &10000, &9000, &params.maturity);
+    radius_repo_market::RepoMarketClient::new(&f.e, &allowed).repay(&f.a, &f.a);
+}
+
+// 하위 마켓 입력이 기초 담보 또는 LV 지분의 실제 출처와 일치해야 한다.
+#[test]
+fn collateral_market_must_match_registered_share_provenance() {
+    let f = F::wasm();
+    let factory = MarketFactoryClient::new(&f.e, &f.factory);
+    let mut request = radius_repo_types::MarketRequest::from(&f.market().config().params);
+    request.collateral_market = Some(f.m.clone());
+    assert!(factory.try_create_market(&request).is_err()); // 기초 SAC에는 하위 마켓 없음
+    request.collateral = f.lv.clone();
+    request.collateral_market = None;
+    assert!(factory.try_create_market(&request).is_err());
+    request.collateral_market = Some(f.router.clone());
+    assert!(factory.try_create_market(&request).is_err());
+    request.collateral_market = Some(f.m.clone());
+    // 지분 담보의 사전 검사는 기초 SAC로 전달되어 Factory 재진입 없이 성공한다.
+    request.designated_borrower = Some(f.a.clone());
+    let (market, _) = factory.create_market(&request);
+    assert_eq!(
+        radius_repo_market::RepoMarketClient::new(&f.e, &market)
+            .config()
+            .params
+            .collateral_market,
+        Some(f.m.clone())
+    );
+}
+
+// [전체 WASM: grace_period 경계·상환] 유예 중에는 부도 불가, 종료 시에는 가능하며 추가 이자를 붙이지 않는다.
+#[test]
+fn grace_period_boundaries_keep_repayment_available_and_liquidation_disabled() {
+    for grace in [0u64, 60] {
+        let f = F::wasm();
+        let mut terms = f.market().config().params;
+        terms.grace_period = grace;
+        terms.apr = 1000; // 기본 시장과 다른 조건으로 별도 주소 생성
+        let (market, lv) = f.create(&terms);
+        LendingClient::new(&f.e, &lv).deposit(&20000, &f.b, &f.b, &f.b);
+        RepoRouterClient::new(&f.e, &f.router).open(
+            &f.a,
+            &market,
+            &10000,
+            &10000,
+            &9000,
+            &terms.maturity,
+        );
+        let open_cost = f.e.cost_estimate().resources();
+        let m = radius_repo_market::RepoMarketClient::new(&f.e, &market);
+        let controller = MaturityControllerClient::new(&f.e, &f.controller);
+        let due = m.amount_due(&f.a);
+        let end = terms.maturity + grace;
+        f.e.ledger().set_timestamp(end - 1);
+        assert!(controller
+            .try_declare_default(&market, &f.a, &f.third, &f.third)
+            .is_err());
+        assert!(m.position(&f.a).unwrap().default_at.is_none());
+        assert_eq!(m.amount_due(&f.a), due);
+        f.e.ledger().set_timestamp(end);
+        controller.declare_default(&market, &f.a, &f.third, &f.third);
+        let default_cost = f.e.cost_estimate().resources();
+        assert_eq!(m.position(&f.a).unwrap().default_at, Some(end));
+        let before = (
+            token::Client::new(&f.e, &f.cash).balance(&lv),
+            token::Client::new(&f.e, &f.coll).balance(&f.cv),
+            m.position(&f.a),
+        );
+        assert_eq!(
+            m.try_liquidate(&f.a, &f.b, &f.b, &due, &f.b),
+            Err(Ok(radius_repo_types::Error::LiquidationNotSupported.into()))
+        );
+        assert_eq!(
+            m.try_settle_exhausted(&f.a),
+            Err(Ok(radius_repo_types::Error::LiquidationNotSupported.into()))
+        );
+        assert_eq!(
+            m.try_liquidation_threshold(&f.a),
+            Err(Ok(radius_repo_types::Error::LiquidationNotSupported.into()))
+        );
+        assert_eq!(
+            (
+                token::Client::new(&f.e, &f.cash).balance(&lv),
+                token::Client::new(&f.e, &f.coll).balance(&f.cv),
+                m.position(&f.a)
+            ),
+            before
+        );
+        m.repay(&f.a, &f.a);
+        let repay_cost = f.e.cost_estimate().resources();
+        assert_eq!(m.amount_due(&f.a), 0);
+        assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&market), 0);
+        CollateralClient::new(&f.e, &f.cv).withdraw(&10000);
+        assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.a), 1_000_000);
+        std::println!("ALL_WASM_OPEN {:?}", open_cost);
+        std::println!("ALL_WASM_DEFAULT {:?}", default_cost);
+        std::println!("ALL_WASM_REPAY {:?}", repay_cost);
+    }
+}
+
+// [전체 WASM: 만기 후 유예] 유예 중 신규 대출은 막고 기존 채무 전액 상환은 허용한다.
+#[test]
+fn grace_period_is_not_an_extension_of_borrowing_or_interest_tenor() {
+    let f = F::wasm();
+    let mut terms = f.market().config().params;
+    terms.grace_period = DAY;
+    let (market, lv) = f.create(&terms);
+    LendingClient::new(&f.e, &lv).deposit(&20000, &f.b, &f.b, &f.b);
+    let router = RepoRouterClient::new(&f.e, &f.router);
+    router.open(&f.a, &market, &10000, &10000, &9000, &terms.maturity);
+    let m = radius_repo_market::RepoMarketClient::new(&f.e, &market);
+    let due = m.amount_due(&f.a);
+    f.e.ledger().set_timestamp(terms.maturity + DAY / 2);
+    assert!(router
+        .try_open(&f.third, &market, &10000, &10000, &9000, &terms.maturity)
+        .is_err());
+    assert_eq!(m.amount_due(&f.a), due);
+    m.repay(&f.a, &f.a);
+    f.e.ledger().set_timestamp(terms.maturity + DAY);
+    assert!(MaturityControllerClient::new(&f.e, &f.controller)
+        .try_declare_default(&market, &f.a, &f.b, &f.b)
+        .is_err());
+}
+
+// [전체 WASM: 일수 기준] Config에서 읽은 360/365는 정책 변경 뒤에도 개시·발생이자 상환에 동일하게 적용한다.
+#[test]
+fn configured_day_basis_applies_to_open_and_accrued_repayment() {
+    for basis in [360u32, 365] {
+        let f = F::wasm();
+        let pc = radius_protocol_config::ProtocolConfigClient::new(&f.e, &f.protocol_config);
+        pc.set_lending_asset(
+            &f.cash,
+            &radius_repo_types::LendingPolicy {
+                min_debt: 10,
+                day_count_basis: basis,
+            },
+        );
+        let mut terms = f.market().config().params;
+        terms.apr = 1000;
+        let (market, lv) = f.create(&terms);
+        pc.set_lending_asset(
+            &f.cash,
+            &radius_repo_types::LendingPolicy {
+                min_debt: 10,
+                day_count_basis: if basis == 360 { 365 } else { 360 },
+            },
+        );
+        LendingClient::new(&f.e, &lv).deposit(&200000, &f.b, &f.b, &f.b);
+        RepoRouterClient::new(&f.e, &f.router).open(
+            &f.a,
+            &market,
+            &100000,
+            &100000,
+            &90000,
+            &terms.maturity,
+        );
+        let m = radius_repo_market::RepoMarketClient::new(&f.e, &market);
+        assert_eq!(m.config().params.year_basis_days, basis);
+        assert_eq!(
+            m.amount_due(&f.a),
+            90000 + (270000 + basis as i128 - 1) / basis as i128
+        );
+        f.e.ledger().set_timestamp(1000 + 10 * DAY);
+        let expected = 90000 + (90000 + basis as i128 - 1) / basis as i128;
+        let before = token::Client::new(&f.e, &f.cash).balance(&f.a);
+        m.repay_accrued(&f.a, &f.a);
+        assert_eq!(
+            before - token::Client::new(&f.e, &f.cash).balance(&f.a),
+            expected
+        );
+    }
+}
+
+// [전체 WASM: 미래 청산 정책] 담보 부족만으로 조기 부도를 선언하거나 채무를 줄이지 않는다.
+#[test]
+fn collateral_deficit_does_not_enable_deferred_early_default() {
+    let f = F::wasm();
+    f.open();
+    token::StellarAssetClient::new(&f.e, &f.coll).clawback(&f.cv, &2000);
+    f.market().check_margin(&f.a);
+    assert!(!f.market().check_position(&f.a));
+    assert!(MaturityControllerClient::new(&f.e, &f.controller)
+        .try_declare_default(&f.m, &f.a, &f.b, &f.b)
+        .is_err());
+    assert!(f.market().position(&f.a).unwrap().default_at.is_none());
+    assert_eq!(f.market().amount_due(&f.a), 9090);
+    f.market().repay(&f.a, &f.a);
+    assert_eq!(f.market().amount_due(&f.a), 0);
+}
+
+// [전체 WASM: 생성 경계] 만기+유예 오버플로는 Factory와 Market 직접 배포 모두 거부한다.
+#[test]
+fn overflowing_grace_period_rejects_deployment() {
+    let f = F::wasm();
+    let mut config = f.market().config();
+    config.params.grace_period = u64::MAX;
+    assert!(MarketFactoryClient::new(&f.e, &f.factory)
+        .try_create_market(&radius_repo_types::MarketRequest::from(&config.params))
+        .is_err());
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        f.e.register(MARKET, (config,))
+    }));
+    assert!(result.is_err());
+}
+
+// [전체 WASM] 지정 차입자는 생성 시 승인되어야 하며, 생성 후 철회해도 개시 시 재검사한다.
+#[test]
+fn designated_borrower_preflight_and_live_revocation() {
+    let f = F::wasm();
+    let mut params = f.market().config().params;
+    params.designated_borrower = Some(f.a.clone());
+    let sac = token::StellarAssetClient::new(&f.e, &f.coll);
+    let factory = MarketFactoryClient::new(&f.e, &f.factory);
+    sac.set_authorized(&f.a, &false);
+    assert_eq!(
+        factory.try_create_market(&radius_repo_types::MarketRequest::from(&params)),
+        Err(Ok(soroban_sdk::Error::from_contract_error(
+            radius_repo_types::Error::Ineligible as u32
+        )))
+    );
+    // 거부된 요청도 승인을 받은 뒤에는 정상 생성된다.
+    sac.set_authorized(&f.a, &true);
+    let (market, lv) = f.create(&params);
+    LendingClient::new(&f.e, &lv).deposit(&20000, &f.b, &f.b, &f.b);
+    // 예치를 먼저 완료해 토큰 전송이 아닌 Market의 자격 검사에서 철회를 확인한다.
+    CollateralClient::new(&f.e, &f.cv).deposit(&10000);
+    sac.set_authorized(&f.a, &false);
+    let router = RepoRouterClient::new(&f.e, &f.router);
+    let before = token::Client::new(&f.e, &f.cash).balance(&lv);
+    assert!(router
+        .try_open(&f.a, &market, &0, &10000, &9000, &params.maturity)
+        .is_err());
+    assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&market), 0);
+    assert_eq!(token::Client::new(&f.e, &f.cash).balance(&lv), before);
+    // 미지정 생성은 차입자 사전 검사를 생략한다.
+    params.designated_borrower = None;
+    params.apr += 1;
+    f.create(&params);
+}
+
+// [전체 WASM] 외부 KYC 기록은 생성·개시에 적용되지만 기존 채무 상환을 막지 않는다.
+#[test]
+fn kyc_preflight_revocation_and_repayment_exit() {
+    let f = F::wasm();
+    let id = ParticipantRegistryClient::new(&f.e, &f.registry).permission_adapter();
+    let kyc = radius_permission_adapter::PermissionAdapterClient::new(&f.e, &id);
+    let mut params = f.market().config().params;
+    params.designated_borrower = Some(f.a.clone());
+    kyc.revoke(&f.a, &f.coll);
+    assert!(MarketFactoryClient::new(&f.e, &f.factory)
+        .try_create_market(&radius_repo_types::MarketRequest::from(&params))
+        .is_err());
+    assert!(RepoRouterClient::new(&f.e, &f.router)
+        .try_open(&f.a, &f.m, &10000, &10000, &9000, &params.maturity)
+        .is_err());
+    assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
+    kyc.set_approval(&f.a, &f.coll, &(f.e.ledger().timestamp() + 100));
+    f.create(&params);
+    f.open();
+    kyc.revoke(&f.a, &f.coll);
+    f.market().repay(&f.a, &f.a);
+    assert_eq!(f.market().amount_due(&f.a), 0);
+    assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
+}
+
+// [전체 WASM] max_term 경계는 생성 시각 기준이며 설정 변경이 기존 만기를 바꾸지 않는다.
+#[test]
+fn max_term_creation_boundary_and_snapshot() {
+    let f = F::wasm();
+    let pc = radius_protocol_config::ProtocolConfigClient::new(&f.e, &f.protocol_config);
+    let old = f.market().config();
+    pc.set_max_term(&100);
+    let factory = MarketFactoryClient::new(&f.e, &f.factory);
+    let mut req = radius_repo_types::MarketRequest::from(&old.params);
+    let now = f.e.ledger().timestamp();
+    req.maturity = now;
+    assert!(factory.try_create_market(&req).is_err());
+    req.maturity = now + 101;
+    assert!(factory.try_create_market(&req).is_err());
+    req.maturity = now + 100;
+    let (m, lv) = factory.create_market(&req);
+    let market = radius_repo_market::RepoMarketClient::new(&f.e, &m);
+    assert_eq!(market.config().protocol_policy.max_term, 100);
+    assert_eq!(
+        radius_lending_vault::LendingVaultClient::new(&f.e, &lv).maturity(),
+        now + 100
+    );
+    pc.set_max_term(&50);
+    assert!(factory.try_create_market(&req).is_err());
+    assert_eq!(market.config().params.maturity, now + 100);
+    assert_eq!(f.market().config(), old);
+}
+
+// [전체 WASM] 만기 직전 예치는 허용하고 정확한 만기부터 deposit/mint를 거절한다. 환매는 유지한다.
+#[test]
+fn lending_deposit_maturity_boundary_preserves_exit() {
+    let f = F::wasm();
+    let c = radius_lending_vault::LendingVaultClient::new(&f.e, &f.lv);
+    let maturity = f.market().config().params.maturity;
+    f.e.ledger().set_timestamp(maturity - 1);
+    c.deposit(&10, &f.b, &f.b, &f.b);
+    c.mint(&10, &f.b, &f.b, &f.b);
+    f.e.ledger().set_timestamp(maturity);
+    let before = (c.balance(&f.b), c.total_assets());
+    assert_eq!(c.max_deposit(&f.b), 0);
+    assert_eq!(c.max_mint(&f.b), 0);
+    assert_eq!(
+        c.try_deposit(&10, &f.b, &f.b, &f.b),
+        Err(Ok(radius_lending_vault::Error::Matured.into()))
+    );
+    assert_eq!(
+        c.try_mint(&10, &f.b, &f.b, &f.b),
+        Err(Ok(radius_lending_vault::Error::Matured.into()))
+    );
+    assert_eq!((c.balance(&f.b), c.total_assets()), before);
+    c.redeem(&10, &f.b, &f.b, &f.b);
+    c.withdraw(&10, &f.b, &f.b, &f.b);
+}
+
+// [전체 WASM] 실패한 첫 개시는 차입자를 고정하지 않으며, 성공 뒤 상환해도 다른 차입자로 바뀌지 않는다.
+#[test]
+fn first_successful_borrower_is_sticky_and_failed_open_rolls_back() {
+    let f = F::wasm();
+    let m = f.market();
+    let router = RepoRouterClient::new(&f.e, &f.router);
+    let maturity = m.config().params.maturity;
+    assert_eq!(m.borrower(), None);
+    assert!(router
+        .try_open(&f.a, &f.m, &100, &100, &9000, &maturity)
+        .is_err());
+    assert_eq!(m.borrower(), None);
+    assert_eq!(m.position(&f.a), None);
+    // 다른 참여자의 실제 담보 볼트를 준비한다.
+    let vf = CollateralVaultFactoryClient::new(&f.e, &f.vf);
+    let cv = vf.vault_address(&f.third, &f.coll);
+    let sac = token::StellarAssetClient::new(&f.e, &f.coll);
+    sac.set_authorized(&cv, &true);
+    vf.deploy(&f.third, &f.coll);
+    sac.mint(&f.third, &10000);
+    router.open(&f.third, &f.m, &10000, &10000, &9000, &maturity);
+    assert_eq!(m.borrower(), Some(f.third.clone()));
+    assert!(router
+        .try_open(&f.a, &f.m, &10000, &10000, &9000, &maturity)
+        .is_err());
+    m.repay(&f.third, &f.third);
+    assert_eq!(m.borrower(), Some(f.third.clone()));
+    assert!(router
+        .try_open(&f.a, &f.m, &10000, &10000, &9000, &maturity)
+        .is_err());
 }

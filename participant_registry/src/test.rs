@@ -2,6 +2,7 @@
 //! 실행: cargo test --manifest-path participant_registry/Cargo.toml --locked --offline
 use super::*;
 use radius_repo_types::{AssetConfig, AssetKind};
+use soroban_sdk::token;
 use soroban_sdk::{
     contract, contractimpl,
     testutils::{Address as _, IssuerFlags, Ledger, MockAuth, MockAuthInvoke},
@@ -51,7 +52,19 @@ impl F {
         let asset = sac.address();
         token::StellarAssetClient::new(&e, &asset).set_authorized(&who, &true);
         let factory = e.register(FactoryMock, ());
-        let registry = e.register(ParticipantRegistry, (admin.clone(), factory.clone()));
+        let adapter = e.register(
+            radius_permission_adapter::PermissionAdapter,
+            (admin.clone(),),
+        );
+        radius_permission_adapter::PermissionAdapterClient::new(&e, &adapter).set_approval(
+            &who,
+            &asset,
+            &u64::MAX,
+        );
+        let registry = e.register(
+            ParticipantRegistry,
+            (admin.clone(), factory.clone(), adapter),
+        );
         Self {
             e,
             admin,
@@ -164,4 +177,98 @@ fn delegate_lookup_extends_entry_and_instance_ttl_without_auth() {
         );
         assert_eq!(f.e.storage().instance().get_ttl(), 500000);
     });
+}
+
+// 공급자 연결은 배포 시 고정되며 잘못된 주소를 거부한다.
+#[test]
+fn adapter_connection_is_fixed_and_requires_wasm() {
+    let f = F::new();
+    assert!(matches!(
+        f.client().permission_adapter().executable(),
+        Some(Executable::Wasm(_))
+    ));
+}
+
+// 자격 메서드가 없는 공급자가 연결되어도 기본 허용으로 우회하지 않는다.
+#[test]
+fn missing_provider_method_fails_closed() {
+    let f = F::new();
+    let id = f.e.register(
+        ParticipantRegistry,
+        (f.admin.clone(), f.factory.clone(), f.factory.clone()),
+    );
+    assert!(!ParticipantRegistryClient::new(&f.e, &id).is_eligible(&f.who, &f.asset));
+}
+
+// SAC 주소를 자격 공급자 계약으로 잘못 연결하면 배포를 거절한다.
+#[test]
+#[should_panic]
+fn sac_cannot_be_configured_as_permission_adapter() {
+    let f = F::new();
+    f.e.register(ParticipantRegistry, (f.admin, f.factory, f.asset));
+}
+
+// 중지와 미승인 오류를 구분하며 자격 조회 자체는 pause와 독립적으로 유지한다.
+#[test]
+fn can_enter_distinguishes_pause_and_ineligible_and_rechecks_approval() {
+    let f = F::new();
+    assert_eq!(f.client().try_can_enter(&f.who, &f.asset), Ok(Ok(())));
+    f.client().pause_openings(&true);
+    assert_eq!(
+        f.client().try_can_enter(&f.who, &f.asset),
+        Err(Ok(Error::Paused))
+    );
+    assert!(f.client().is_eligible(&f.who, &f.asset));
+    token::StellarAssetClient::new(&f.e, &f.asset).set_authorized(&f.who, &false);
+    // 두 조건 모두 실패하면 중지 오류를 우선 반환한다.
+    assert_eq!(
+        f.client().try_can_enter(&f.who, &f.asset),
+        Err(Ok(Error::Paused))
+    );
+    f.client().pause_openings(&false);
+    assert_eq!(
+        f.client().try_can_enter(&f.who, &f.asset),
+        Err(Ok(Error::Ineligible))
+    );
+    token::StellarAssetClient::new(&f.e, &f.asset).set_authorized(&f.who, &true);
+    assert_eq!(f.client().try_can_enter(&f.who, &f.asset), Ok(Ok(())));
+}
+
+// 등록 지분도 기초 SAC로 검사하며 공급자 인터페이스 오류는 Ineligible로 반환한다.
+#[test]
+fn can_enter_resolves_shares_and_denies_broken_provider() {
+    let f = F::new();
+    let share = f.e.register(FactoryMock, ());
+    assert_eq!(
+        f.client().try_can_enter(&f.who, &share),
+        Err(Ok(Error::Ineligible))
+    );
+    FactoryMockClient::new(&f.e, &f.factory).register(&share, &f.asset);
+    assert_eq!(f.client().try_can_enter(&f.who, &share), Ok(Ok(())));
+    let id =
+        f.e.register(ParticipantRegistry, (f.admin, f.factory.clone(), f.factory));
+    assert_eq!(
+        ParticipantRegistryClient::new(&f.e, &id).try_can_enter(&f.who, &f.asset),
+        Err(Ok(Error::Ineligible))
+    );
+}
+
+// SAC 승인과 KYC 승인은 독립적이다. 어느 한쪽만 승인되어도 신규 진입을 거절한다.
+#[test]
+fn sac_and_kyc_are_both_required() {
+    let f = F::new();
+    let id = f.client().permission_adapter();
+    let kyc = radius_permission_adapter::PermissionAdapterClient::new(&f.e, &id);
+    kyc.revoke(&f.who, &f.asset);
+    assert!(!f.client().is_eligible(&f.who, &f.asset));
+    kyc.set_approval(&f.who, &f.asset, &(f.e.ledger().timestamp() + 10));
+    assert!(f.client().is_eligible(&f.who, &f.asset));
+    token::StellarAssetClient::new(&f.e, &f.asset).set_authorized(&f.who, &false);
+    assert!(!f.client().is_eligible(&f.who, &f.asset));
+    token::StellarAssetClient::new(&f.e, &f.asset).set_authorized(&f.who, &true);
+    f.e.ledger().set_timestamp(f.e.ledger().timestamp() + 10);
+    assert_eq!(
+        f.client().try_can_enter(&f.who, &f.asset),
+        Err(Ok(Error::Ineligible))
+    );
 }

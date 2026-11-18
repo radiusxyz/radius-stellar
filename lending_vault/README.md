@@ -1,4 +1,4 @@
-# DebtVault
+# LendingVault
 
 시장별 고정 대여자·현금 SAC·RepoMarket을 갖는 Vault입니다.
 [아키텍처 2.1](../docs/repo-infra-on-stellar-technical-architecture.ko.html) 및
@@ -57,3 +57,14 @@ make -C lending_vault test
 
 OpenZeppelin 0.8.0 소스는 [vendor](../vendor/openzeppelin/README.md)에 MIT 라이선스와
 원본 해시를 보존했습니다. SDK 29 호환 조정에 대한 별도 보안 감사는 수행하지 않았습니다.
+
+## 예치 만기
+
+생성자는 Market과 같은 `maturity`를 받아 저장합니다. `maturity()`로 조회할 수 있으며 Market으로 역호출하지 않습니다.
+
+- 만기 직전까지 기존 조건으로 deposit/mint 가능.
+- 정확한 만기부터 deposit/mint는 Matured 오류, max_deposit/max_mint는 0.
+- grace_period가 있어도 예치 가능 기간을 연장하지 않음.
+- withdraw/redeem에는 만기 제한을 추가하지 않으며 기존 현금·승인 조건 적용.
+
+생성자 ABI가 변경되어 새 WASM 및 Factory와 함께 배포해야 합니다.
