@@ -1,6 +1,6 @@
 #![no_std]
 
-// 시장별 Repo 포지션을 관리한다. 개시 원금(P1), 상환액(P2), 만기 유예와 부도 상태를 기록한다.
+// 시장별 Repo 포지션을 관리한다. 만기 전에는 차입하고 만기부터 원금+약정 이자(P2)를 전액 상환한다.
 // Router가 개시를 요청하고, Market이 현금 볼트 정산과 담보 볼트 해제를 연결한다. 청산은 추후 구현한다.
 
 use radius_repo_types::*;
@@ -63,6 +63,10 @@ pub struct Liquidated {
 fn cfg(e: &Env) -> MarketConfig {
     bump(e);
     e.storage().instance().get(&Key::Config).unwrap()
+}
+// Ethereum isMatured와 같은 경계: 정확한 만기부터 신규 차입을 닫고 상환을 연다.
+fn is_matured(e: &Env, c: &MarketConfig) -> bool {
+    e.ledger().timestamp() >= c.params.maturity
 }
 // 보유자별 포지션을 읽고 존재하는 항목의 TTL을 연장한다.
 fn read(e: &Env, who: &Address) -> Option<Position> {
@@ -152,13 +156,17 @@ impl RepoMarket {
                     || config.protocol_policy.fee_recipient.is_some()),
             Error::InvalidConfig,
         );
-        let _ = time_add(&e, config.params.maturity, config.params.grace_period);
         e.storage().instance().set(&Key::Config, &config);
         bump(&e);
     }
     // 배포 시 고정한 설정을 조회한다.
     pub fn config(e: Env) -> MarketConfig {
         cfg(&e)
+    }
+    // 별도 선언이나 상태 변경 없이 현재 원장 시각과 만기를 비교한다.
+    #[allow(non_snake_case)] // Ethereum 공개 인터페이스 이름을 유지한다.
+    pub fn isMatured(e: Env) -> bool {
+        is_matured(&e, &cfg(&e))
     }
     // 지정 차입자 또는 처음 성공한 차입자를 조회한다. 상환 후에도 고정은 유지한다.
     pub fn borrower(e: Env) -> Option<Address> {
@@ -167,7 +175,7 @@ impl RepoMarket {
             .designated_borrower
             .or_else(|| e.storage().instance().get(&Key::FirstBorrower))
     }
-    // 보유자의 원금·잔여 채무·개시·보충·부도 상태를 조회한다.
+    // 보유자의 원금·만기 채무·개시 시각을 조회한다.
     pub fn position(e: Env, holder: Address) -> Option<Position> {
         read(&e, &holder)
     }
@@ -204,15 +212,8 @@ impl RepoMarket {
         require(&e, principal > 0 && collateral > 0, Error::InvalidAmount);
         let r = RegistryClient::new(&e, &c.registry);
         r.can_enter(&holder, &c.params.collateral);
-        require(
-            &e,
-            e.ledger().timestamp() < c.params.maturity,
-            Error::Maturity,
-        );
+        require(&e, !is_matured(&e, &c), Error::Maturity);
         let previous = read(&e, &holder).filter(|p| p.due > 0);
-        if let Some(p) = &previous {
-            require(&e, p.default_at.is_none(), Error::AlreadyDefaulted);
-        }
         let v = vault(&e, &c, &holder);
         require(
             &e,
@@ -244,7 +245,6 @@ impl RepoMarket {
             principal: total_principal,
             due: p2,
             opened: previous.as_ref().map_or(now, |p| p.opened),
-            default_at: None,
         };
         let key = Key::PrincipalTimesStart(holder.clone());
         e.storage().persistent().set(&key, &ps);
@@ -302,7 +302,7 @@ impl RepoMarket {
             Some(_) => Self::check_position(e, holder),
         }
     }
-    // 잔고를 동기화하고 부족 여부를 알린다. 조기 부도·보충 기한 정책은 추후 구현한다.
+    // 잔고를 동기화하고 부족 여부만 알린다. 부도 상태 변경이나 자산 이동은 하지 않는다.
     pub fn check_margin(e: Env, holder: Address) {
         let c = cfg(&e);
         let p = read(&e, &holder).unwrap();
@@ -329,11 +329,7 @@ impl RepoMarket {
             Error::SeizureInProgress,
         );
         let c = cfg(&e);
-        require(
-            &e,
-            e.ledger().timestamp() >= c.params.maturity,
-            Error::NotMatured,
-        );
+        require(&e, is_matured(&e, &c), Error::NotMatured);
         let p =
             read(&e, &account).unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::NoDebt));
         require(&e, p.due > 0, Error::NoDebt);
@@ -385,23 +381,6 @@ impl RepoMarket {
     // 지분 직접 보유 또는 본인의 지분 볼트 보유를 통해 현재 청구권자인지 확인한다.
     pub fn is_claimant(e: Env, who: Address) -> bool {
         claim(&e, &cfg(&e), &who)
-    }
-    // 고정 Controller만 호출한다. 만기 + grace_period부터 부도 상태를 기록한다.
-    pub fn mark_default(e: Env, holder: Address, by: Address) {
-        let _ = by;
-        let c = cfg(&e);
-        c.controller.require_auth();
-        let mut p = read(&e, &holder).unwrap();
-        require(&e, p.due > 0, Error::NoPosition);
-        require(&e, p.default_at.is_none(), Error::AlreadyDefaulted);
-        let now = e.ledger().timestamp();
-        require(
-            &e,
-            now >= time_add(&e, c.params.maturity, c.params.grace_period),
-            Error::NotDefaultable,
-        );
-        p.default_at = Some(now);
-        save(&e, &holder, &p);
     }
     // Future TODO: 할인·ladder·우선 청산·손실 정산 정책 확정 전에는 자산을 이동하지 않는다.
     pub fn liquidation_threshold(e: Env, holder: Address) -> u32 {

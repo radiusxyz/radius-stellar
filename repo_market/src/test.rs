@@ -119,7 +119,6 @@ impl F {
                     adapter: dependencies.clone(),
                     maturity,
                     apr: 1200,
-                    grace_period: 0,
                     year_basis_days: 360,
                     borrow_ltv: 9200,
                     min_first_draw_bps: 1,
@@ -129,7 +128,6 @@ impl F {
                 vault_factory: dependencies.clone(),
                 market_factory: dependencies.clone(),
                 registry: dependencies.clone(),
-                controller: dependencies.clone(),
                 depth: 1,
             },),
         );
@@ -195,12 +193,12 @@ fn repayment_after_maturity_uses_fixed_due_and_rejects_double_payment() {
 }
 
 // [유형: 권한 거부]
-// 검증 대상: 무서명 개시·상환·직접 부도 기록은 포지션과 모의 정산 금액을 변경하지 않는다.
+// 검증 대상: 무서명 개시·상환은 포지션과 모의 정산 금액을 변경하지 않는다.
 // 사전 조건: 승인을 비운 초기 상태와 정상 개시 후의 상태를 준비한다.
-// 실행: 무승인 개시·상환·직접 부도 기록을 시도한다.
+// 실행: 무승인 개시·상환을 시도한다.
 // 기대 결과: 요청을 거부하고 포지션과 지급·정산 Mock 기록이 바뀌지 않는다.
 #[test]
-fn missing_authorization_rejects_open_repay_and_default_updates() {
+fn missing_authorization_rejects_open_and_repay() {
     let f = F::new();
     f.e.mock_auths(&[]);
     assert!(f
@@ -213,9 +211,68 @@ fn missing_authorization_rejects_open_repay_and_default_updates() {
     f.e.mock_auths(&[]);
     let before = f.client().position(&f.holder);
     assert!(f.client().try_repay(&f.holder, &f.holder).is_err());
-    assert!(f.client().try_mark_default(&f.holder, &f.holder).is_err());
     assert_eq!(f.client().position(&f.holder), before);
     assert_eq!(f.mock().accounting(), (9000, 0, 9090));
+}
+
+// [만기 경계] isMatured는 만기 직전 false, 정확한 만기와 이후 true이며 포지션은 변경하지 않는다.
+#[test]
+fn is_matured_tracks_time_without_a_controller_or_position_transition() {
+    let f = F::new();
+    f.open();
+    let before = f.client().position(&f.holder);
+    f.e.mock_auths(&[]);
+    for (at, expected) in [
+        (f.maturity - 1, false),
+        (f.maturity, true),
+        (f.maturity + 365 * DAY, true),
+    ] {
+        f.e.ledger().set_timestamp(at);
+        assert_eq!(f.client().isMatured(), expected);
+        assert_eq!(f.client().position(&f.holder), before);
+    }
+    assert_eq!(f.client().debtOf(&f.holder), 9090);
+}
+
+// [신규·추가 차입 경계] 만기부터 모든 차입을 거부하고 기존 포지션과 지급 장부를 보존한다.
+#[test]
+fn maturity_rejects_first_and_additional_draws() {
+    for existing in [false, true] {
+        let f = F::new();
+        if existing {
+            f.open();
+        }
+        let position = f.client().position(&f.holder);
+        let accounting = f.mock().accounting();
+        for at in [f.maturity, f.maturity + 365 * DAY] {
+            f.e.ledger().set_timestamp(at);
+            assert_eq!(
+                f.client().try_open_position(&f.holder, &10000, &9000),
+                Err(Ok(Error::Maturity.into()))
+            );
+            assert_eq!(f.client().position(&f.holder), position);
+            assert_eq!(f.mock().accounting(), accounting);
+        }
+    }
+}
+
+// [상환 개시 경계] 만기 1초 전에는 거부하고 정확한 만기에는 제3자 전액 상환을 즉시 허용한다.
+#[test]
+fn repayment_opens_at_exact_maturity_without_a_grace_period() {
+    let f = F::new();
+    f.open();
+    let payer = Address::generate(&f.e);
+    f.e.ledger().set_timestamp(f.maturity - 1);
+    assert_eq!(
+        f.client().try_repay(&f.holder, &payer),
+        Err(Ok(Error::NotMatured.into()))
+    );
+    assert_eq!(f.mock().accounting(), (9000, 0, 9090));
+    f.e.ledger().set_timestamp(f.maturity);
+    assert_eq!(f.client().repay(&f.holder, &payer), 9090);
+    assert!(f.client().position(&f.holder).is_none());
+    assert_eq!(f.client().debtOf(&f.holder), 0);
+    assert_eq!(f.mock().accounting(), (9000, 9090, 0));
 }
 
 // [유형: TTL]

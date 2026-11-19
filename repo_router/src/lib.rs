@@ -142,7 +142,6 @@ impl RepoRouter {
                 BatchAction::Lock(_, amount) => {
                     if let Some(p) = mc.position(&holder) {
                         require(&e, p.due > 0, Error::NoPosition);
-                        require(&e, p.default_at.is_none(), Error::AlreadyDefaulted);
                     } else {
                         config(&e, &market, &holder);
                     }
@@ -235,7 +234,7 @@ impl RepoRouter {
         collect_markets(&e, &v, &mut touched);
         check_markets(&e, &holder, &touched);
     }
-    // 보유자 승인으로 담보를 보충한다. 가격 검사 없이 일부 부족을 허용하며 부도 후에는 거부한다.
+    // 보유자 승인으로 담보를 보충한다. 만기 후에도 가격 검사 없이 일부 부족을 허용한다.
     // 신규 개시 pause는 이 경로를 막지 않지만 실제 토큰 전송에는 SAC 제한이 적용된다.
     pub fn top_up(e: Env, holder: Address, market: Address, deposit_amount: i128, amount: i128) {
         holder.require_auth();
@@ -248,8 +247,10 @@ impl RepoRouter {
         );
         let m = MarketClient::new(&e, &market);
         let c = m.config();
-        let p = m.position(&holder).unwrap();
-        require(&e, p.default_at.is_none(), Error::AlreadyDefaulted);
+        let p = m
+            .position(&holder)
+            .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::NoPosition));
+        require(&e, p.due > 0, Error::NoPosition);
         // Cure and repayment remain available during an openings pause or revoked eligibility.
         let v = VaultFactoryClient::new(&e, &addr(&e, Key::VaultFactory))
             .vault_of(&holder, &c.params.collateral)

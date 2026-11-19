@@ -25,7 +25,6 @@ radius-price-adapter = { path = "../price_adapter" }
 radius-repo-router = { path = "../repo_router" }
 radius-repo-market = { path = "../repo_market" }
 radius-market-factory = { path = "../market_factory" }
-radius-maturity-controller = { path = "../maturity_controller" }
 radius-collateral-vault = { path = "../collateral_vault" }
 radius-collateral-vault-factory = { path = "../collateral_vault_factory" }
 radius-lending-vault = { path = "../lending_vault" }

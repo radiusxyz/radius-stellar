@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""13종 컨트랙트를 빌드하고 로컬 테스트 결과를 JSON·HTML 보고서로 남긴다.
+"""12종 컨트랙트를 빌드하고 로컬 테스트 결과를 JSON·HTML 보고서로 남긴다.
 
 실행: make protocol-test 또는 python3 scripts/verify_protocol.py
 기존 WASM 재사용: python3 scripts/verify_protocol.py --skip-build
@@ -13,15 +13,15 @@ import argparse, hashlib, json, os, re, subprocess, sys
 
 # 실행한 터미널의 현재 위치와 관계없이 이 파일의 상위 저장소를 기준으로 작업한다.
 ROOT = Path(__file__).resolve().parents[1]
-# 빌드 결과와 해시를 보고서에 기록할 13종 컨트랙트 목록이다.
+# 빌드 결과와 해시를 보고서에 기록할 12종 컨트랙트 목록이다.
 CONTRACTS = ['price_feed_adapter', 'market_registry', 'protocol_config', 'collateral_vault', 'collateral_vault_factory', 'lending_vault',
              'permission_adapter', 'participant_registry', 'fixed_price_adapter', 'repo_router',
-             'repo_market', 'market_factory', 'maturity_controller']
+             'repo_market', 'market_factory']
 # 모든 기본 계약과 공통 계산·별도 가격 어댑터·통합 크레이트를 빠짐없이 실행한다.
 TEST_SUITES = ['price_feed_adapter', 'market_registry', 'protocol_config', 'repo_types', 'collateral_vault', 'collateral_vault_factory',
                'lending_vault', 'permission_adapter', 'participant_registry', 'fixed_price_adapter',
                'price_adapter', 'repo_router', 'repo_market', 'market_factory',
-               'maturity_controller', 'integration_tests']
+               'integration_tests']
 
 def run(args, log, env):
     """명령을 실행하고 전체 로그를 저장한다. 실패하면 검증을 즉시 중단한다."""
@@ -49,7 +49,7 @@ def main():
     # WASM 빌드 스크립트는 내부에서 별도의 target/protocol 경로를 설정한다.
     env['CARGO_TARGET_DIR'] = str(ROOT / 'collateral_vault/target')
     if not options.skip_build:
-        # 2. 13종 컨트랙트를 WASM으로 빌드하여 artifacts/에 저장한다.
+        # 2. 12종 컨트랙트를 WASM으로 빌드하여 artifacts/에 저장한다.
         # --skip-build는 기존 WASM을 재사용하므로 소스 변경 후에는 생략하지 않는다.
         run(['bash', 'scripts/build_protocol.sh'], out / 'build.log', env)
     suites = []
@@ -69,7 +69,7 @@ def main():
         if passed == 0:
             raise SystemExit(f'{name}: 실행된 테스트가 없습니다. #[cfg(test)] mod test 연결과 테스트 결과를 확인하세요.')
         suites.append({'name': name, 'passed': passed, 'failed': 0})
-        # 전체 WASM 테스트가 출력한 OPEN·REPAY·DEFAULT·LIQUIDATE별
+        # 전체 WASM 테스트가 출력한 OPEN·REPAY 등의 동작별
         # CPU 명령어, 메모리, 원장 읽기·쓰기 등의 수치를 추출한다.
         # SDK 로컬 측정값이며 실제 네트워크 수수료나 현재 한도를 조회하지 않는다.
         for label, fields in re.findall(r'ALL_WASM_(\w+) InvocationResources \{ ([^}]+) \}', text):
@@ -100,14 +100,14 @@ def main():
         for path in sorted((ROOT / directory).glob('*.json')):
             hashes[str(path.relative_to(ROOT))] = hashlib.sha256(path.read_bytes()).hexdigest()
     hashes['rust-toolchain.toml'] = hashlib.sha256((ROOT / 'rust-toolchain.toml').read_bytes()).hexdigest()
-    # 6. 10개 WASM 산출물의 파일 크기(바이트)와 SHA-256을 기록한다.
+    # 6. 12개 WASM 산출물의 파일 크기(바이트)와 SHA-256을 기록한다.
     artifacts = []
     for name in CONTRACTS:
         p = ROOT / f'artifacts/radius_{name}.wasm'
         artifacts.append({'name': name, 'bytes': p.stat().st_size, 'sha256': hashlib.sha256(p.read_bytes()).hexdigest()})
     # 7. 검증 범위, 통과 수, 산출물·소스 해시, 자원 측정값,
     # 실제 사용한 rustc 버전을 하나의 증빙 데이터로 묶는다.
-    evidence = {'scope': 'local SDK integration, all eleven WASM flow included; no network deployment or audit',
+    evidence = {'scope': 'local SDK integration, twelve protocol WASMs with mocked authorization and price feed; no network deployment or audit',
                 'suites': suites, 'total_passed': sum(s['passed'] for s in suites),
                 'artifacts': artifacts, 'all_wasm_resources': resources, 'source_sha256': hashes,
                 'rustc': subprocess.check_output(['rustc','--version'],cwd=ROOT,text=True).strip()}

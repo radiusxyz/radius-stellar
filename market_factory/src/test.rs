@@ -113,7 +113,6 @@ impl F {
                 registry.clone(),
                 registry.clone(),
                 registry.clone(),
-                registry.clone(),
                 pc.clone(),
                 mr.clone(),
                 mh,
@@ -131,7 +130,6 @@ impl F {
             adapter,
             maturity: 1000,
             apr: 1200,
-            grace_period: 0,
             year_basis_days: 360,
             borrow_ltv: 9200,
             min_first_draw_bps: 1,
@@ -219,7 +217,7 @@ fn pause_and_issuer_eligibility_gate_new_markets() {
 }
 
 // [유형: 파라미터 경계]
-// 검증 대상: 금리·LTV·할인·기간·원금·어댑터의 잘못된 설정을 각각 거부한다.
+// 검증 대상: 허용 범위를 넘는 금리와 미래가 아닌 만기를 거부한다.
 // 사전 조건: 정상 마켓 파라미터의 복사본들을 준비한다.
 // 실행: 허용 범위를 넘은 APR과 이미 도달한 만기를 지정한다.
 // 기대 결과: 각 설정은 InvalidConfig로 거부되고 정상 배포 주소를 선점하지 않는다.
@@ -241,6 +239,29 @@ fn invalid_parameter_matrix_rejects_before_deployment() {
     // 거부된 호출들이 정상 조건의 결정적 배포 주소를 선점하지 않았음을 확인한다.
     f.client()
         .create_market(&radius_repo_types::MarketRequest::from(&f.params));
+}
+
+// [생성 만기 경계] 현재 시각·과거·최대 기간 초과는 거부하고 max_term 경계는 허용한다.
+#[test]
+fn creation_requires_future_maturity_within_max_term() {
+    let f = F::new();
+    let now = f.e.ledger().timestamp();
+    let max_term = 365 * 86400;
+    let mut request = MarketRequest::from(&f.params);
+    for maturity in [now - 1, now, now + max_term + 1] {
+        request.maturity = maturity;
+        assert_eq!(
+            f.client().try_create_market(&request),
+            Err(Ok(Error::InvalidConfig.into()))
+        );
+    }
+    request.maturity = now + max_term;
+    let (market, _) = f.client().create_market(&request);
+    let client = MarketClient::new(&f.e, &market);
+    assert_eq!(client.config().params.maturity, request.maturity);
+    assert!(!client.isMatured());
+    f.e.ledger().set_timestamp(request.maturity);
+    assert!(client.isMatured());
 }
 
 // [유형: 재담보 경계]

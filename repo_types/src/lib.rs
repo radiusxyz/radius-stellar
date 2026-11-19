@@ -22,7 +22,7 @@ pub struct AssetConfig {
     // 재담보 깊이: 기초 자산은 0, 첫 시장·지분은 1
     pub depth: u32,
 }
-// 시장 생성 입력 10개. 어댑터·일수 기준은 ProtocolConfig에서 공급한다.
+// 시장 생성 입력 9개. 어댑터·일수 기준은 ProtocolConfig에서 공급한다.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MarketParams {
@@ -35,14 +35,12 @@ pub struct MarketParams {
     pub asset: Address,
     pub maturity: u64,
     pub apr: u32,
-    // 만기 이후 부도 선언까지의 상환 유예 기간(초).
-    pub grace_period: u64,
     // LV 지분을 발행한 하위 마켓. 기초 SAC 담보이면 None.
     pub collateral_market: Option<Address>,
     // 지정 차입자. None이면 첫 성공 차입자로 고정. 자격 검사는 매번 적용.
     pub designated_borrower: Option<Address>,
 }
-// 기존 Rust 호출부의 타입 별칭. 생성 요청은 위 10개 필드만 사용한다.
+// 기존 Rust 호출부의 타입 별칭. 생성 요청은 위 9개 필드만 사용한다.
 pub type MarketRequest = MarketParams;
 
 #[contracttype]
@@ -110,8 +108,6 @@ pub struct MarketTerms {
     pub maturity: u64,
     // 연 단리 금리: 10,000bps = 100%
     pub apr: u32,
-    // 만기 이후 부도 선언까지의 상환 유예 기간(초).
-    pub grace_period: u64,
     // LV 지분을 발행한 하위 마켓. 기초 SAC 담보이면 None.
     pub collateral_market: Option<Address>,
     // 지정 차입자. None이면 첫 성공 차입자로 고정. 자격 검사는 매번 적용.
@@ -131,7 +127,6 @@ impl From<&MarketTerms> for MarketRequest {
             asset: p.asset.clone(),
             maturity: p.maturity,
             apr: p.apr,
-            grace_period: p.grace_period,
             collateral_market: p.collateral_market.clone(),
             designated_borrower: p.designated_borrower.clone(),
         }
@@ -149,7 +144,6 @@ pub struct MarketConfig {
     pub vault_factory: Address,
     pub market_factory: Address,
     pub registry: Address,
-    pub controller: Address,
     // 재담보 깊이: 기초 자산은 0, 첫 시장·지분은 1
     pub depth: u32,
 }
@@ -158,13 +152,10 @@ pub struct MarketConfig {
 pub struct Position {
     // 현재 포지션의 누적 차입 원금 P1
     pub principal: i128,
-    // 잔여 채무: 개시 시 P2, 상환·청산·조기 부도에 따라 감소
+    // 만기에 갚을 원금+약정 이자(P2). 추가 차입 시 누적하고 전액 상환 시 포지션을 삭제한다.
     pub due: i128,
     // 포지션 개시 시각: Unix 초
     pub opened: u64,
-
-    // 부도 선언 시각. 정상 상태면 None
-    pub default_at: Option<u64>,
 }
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -207,16 +198,14 @@ pub enum Error {
     PositionExists = 106,
     NoPosition = 107,
     Undercollateralized = 108,
-    NotDefaultable = 109,
+    // 제거된 부도 상태 오류 코드 109·111·118은 재사용하지 않는다.
     NotClaimant = 110,
-    NotDefaulted = 111,
     Priority = 112,
     NotLiquidatable = 113,
     Depth = 114,
     UnsupportedAsset = 115,
     Overflow = 116,
     InvalidRecipient = 117,
-    AlreadyDefaulted = 118,
     NoCollateral = 119,
     AlreadyCreated = 120,
     MissingState = 121,
@@ -240,7 +229,7 @@ pub fn add(e: &Env, a: i128, b: i128) -> i128 {
     a.checked_add(b)
         .unwrap_or_else(|| panic_with_error!(e, Error::Overflow))
 }
-// 만기·통지·보충 기한의 초 단위 덧셈에서 오버플로를 방지한다.
+// 초 단위 시각 덧셈에서 오버플로를 방지한다.
 pub fn time_add(e: &Env, a: u64, b: u64) -> u64 {
     a.checked_add(b)
         .unwrap_or_else(|| panic_with_error!(e, Error::Overflow))
@@ -365,8 +354,11 @@ pub trait Lending {
 pub trait Market {
     // 배포 시 고정한 설정을 조회한다.
     fn config(e: Env) -> MarketConfig;
-    // 보유자의 원금·잔여 채무·개시·보충·부도 상태를 조회한다.
+    // 보유자의 원금·만기 채무·개시 시각을 조회한다.
     fn position(e: Env, holder: Address) -> Option<Position>;
+    // Ethereum과 동일하게 현재 시각이 만기 이상인지 조회한다.
+    #[allow(non_snake_case)]
+    fn isMatured(e: Env) -> bool;
     fn repay(e: Env, account: Address, payer: Address) -> i128;
     #[allow(non_snake_case)]
     fn debtOf(e: Env, account: Address) -> i128;
@@ -375,11 +367,10 @@ pub trait Market {
     fn check_position(e: Env, holder: Address) -> bool;
     // 채무가 없으면 가격 조회 없이 통과하는 계정 건전성 검사.
     fn check_account_status(e: Env, holder: Address) -> bool;
-    // 실제 담보 잔고를 동기화한 뒤 부족하면 보충 기한을 시작하고 충분하면 해제한다.
+    // 실제 담보 잔고를 동기화한 뒤 부족 여부를 이벤트로 알린다.
     fn check_margin(e: Env, holder: Address);
     // 지분 직접 보유 또는 본인의 지분 볼트 보유를 통해 현재 청구권자인지 확인한다.
     fn is_claimant(e: Env, who: Address) -> bool;
-    fn mark_default(e: Env, holder: Address, by: Address);
 }
 #[contractclient(name = "AdapterClient")]
 pub trait Adapter {

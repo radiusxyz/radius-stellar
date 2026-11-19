@@ -11,7 +11,7 @@ const server = new S.rpc.Server(RPC);
 const json = value => JSON.stringify(value, (_, v) => typeof v === 'bigint' ? v.toString() : v, 2);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const roles = ['issuer', 'borrower', 'lender', 'liquidator'];
-const modules = ['collateral_vault','collateral_vault_factory','lending_vault','participant_registry','fixed_price_adapter','repo_router','repo_market','market_factory','maturity_controller'];
+const modules = ['collateral_vault','collateral_vault_factory','lending_vault','participant_registry','fixed_price_adapter','repo_router','repo_market','market_factory'];
 export function units(value) {
   if (!/^(0|[1-9]\d*)(\.\d{1,7})?$/.test(String(value))) throw new Error('수량은 양수 소수점 7자리 이내로 입력하세요.');
   const [a,b=''] = String(value).split('.');
@@ -137,7 +137,7 @@ export class Engine {
       const hash=createHash('sha256').update(wasm).digest('hex');
       await this.transact(`${name} WASM 업로드`,'issuer',[S.Operation.uploadContractWasm({wasm})]);this.state.hashes[name]=hash;
     });
-    const names=['participant_registry','repo_router','maturity_controller','fixed_price_adapter','collateral_vault_factory','market_factory'];
+    const names=['participant_registry','repo_router','fixed_price_adapter','collateral_vault_factory','market_factory'];
     for(const name of names) {
       const salt=S.hash(Buffer.from(`${this.deploymentNamespace}:${name}`));
       this.state.contracts[name]=predictAddress(this.state.accounts.issuer,salt);
@@ -146,10 +146,9 @@ export class Engine {
     const configs={
       participant_registry:{admin:this.state.accounts.issuer,factory:c.market_factory},
       repo_router:{factory:c.market_factory,registry:c.participant_registry,vault_factory:c.collateral_vault_factory},
-      maturity_controller:{factory:c.market_factory,registry:c.participant_registry},
       fixed_price_adapter:{config:{factory:c.market_factory,assets:[c.collateral,c.cash]}},
       collateral_vault_factory:{wasm_hash:Buffer.from(this.state.hashes.collateral_vault,'hex'),router:c.repo_router,market_factory:c.market_factory},
-      market_factory:{router:c.repo_router,registry:c.participant_registry,vault_factory:c.collateral_vault_factory,controller:c.maturity_controller,adapter:c.fixed_price_adapter,market_hash:Buffer.from(this.state.hashes.repo_market,'hex'),vault_hash:Buffer.from(this.state.hashes.lending_vault,'hex'),base_assets:[c.collateral,c.cash],max_depth:3},
+      market_factory:{router:c.repo_router,registry:c.participant_registry,vault_factory:c.collateral_vault_factory,adapter:c.fixed_price_adapter,market_hash:Buffer.from(this.state.hashes.repo_market,'hex'),vault_hash:Buffer.from(this.state.hashes.lending_vault,'hex'),base_assets:[c.collateral,c.cash],max_depth:3},
     };
     for(const name of names)await this.once(`deploy-${name}`,async()=>{
       const wasm=await readFile(`${ROOT}artifacts/radius_${name}.wasm`);const spec=await S.contract.Spec.fromWasm(wasm);
@@ -199,7 +198,7 @@ export class Engine {
     const m=this.state.markets.find(m=>m.id===id);if(!m)return null;
     const c=this.state.contracts;const holder=this.state.accounts[m.holder],lender=this.state.accounts[m.lender];
     // SAC.balance는 id, LendingVault.balance는 account라는 ABI 인자를 사용한다.
-    const jobs={cash:()=>this.read(m.lendingVault,'available_cash'),debt:()=>this.read(m.lendingVault,'outstanding'),totalAssets:()=>this.read(m.lendingVault,'total_assets'),lenderShares:()=>this.read(m.lendingVault,'balance',{account:lender}),collateral:()=>this.read(m.collateralVault,'total_assets'),recorded:()=>this.read(m.collateralVault,'recorded_total'),free:()=>this.read(m.collateralVault,'unencumbered'),allocations:()=>this.read(m.collateralVault,'allocations'),position:()=>this.read(m.id,'position',{holder}),due:()=>this.read(m.id,'debtOf',{account:holder}),holderCash:()=>this.read(c.cash,'balance',{id:holder}),holderCollateral:()=>this.read(m.collateral,'balance',m.lowerMarket?{account:holder}:{id:holder}),lenderCash:()=>this.read(c.cash,'balance',{id:lender}),paused:()=>this.read(c.participant_registry,'openings_paused')};
+    const jobs={matured:()=>this.read(m.id,'isMatured'),cash:()=>this.read(m.lendingVault,'available_cash'),debt:()=>this.read(m.lendingVault,'outstanding'),totalAssets:()=>this.read(m.lendingVault,'total_assets'),lenderShares:()=>this.read(m.lendingVault,'balance',{account:lender}),collateral:()=>this.read(m.collateralVault,'total_assets'),recorded:()=>this.read(m.collateralVault,'recorded_total'),free:()=>this.read(m.collateralVault,'unencumbered'),allocations:()=>this.read(m.collateralVault,'allocations'),position:()=>this.read(m.id,'position',{holder}),due:()=>this.read(m.id,'debtOf',{account:holder}),holderCash:()=>this.read(c.cash,'balance',{id:holder}),holderCollateral:()=>this.read(m.collateral,'balance',m.lowerMarket?{account:holder}:{id:holder}),lenderCash:()=>this.read(c.cash,'balance',{id:lender}),paused:()=>this.read(c.participant_registry,'openings_paused')};
     if(m.collateral===c.collateral)jobs.authorized=()=>this.read(c.collateral,'authorized',{id:m.collateralVault});
     const values={},errors={};const entries=Object.entries(jobs);
     for(let i=0;i<entries.length;i+=concurrency)await Promise.all(entries.slice(i,i+concurrency).map(async([k,fn])=>{try{values[k]=await fn();}catch(e){errors[k]=e.message;}}));
@@ -220,7 +219,6 @@ export class Engine {
         case 'repay_accrued':throw new Error('TODO: 조기 상환은 현재 지원하지 않습니다. 만기 이후 repay를 사용하세요.');
         case 'margin':await this.invoke(m.id,'check_margin',{holder:h},m.holder,'담보 부족 검사');break;
         case 'top_up':await this.invoke(c.repo_router,'top_up',{holder:h,market:m.id,deposit_amount:0n,amount:amount()},m.holder,'자유 담보 추가 배정');break;
-        case 'default':{const r=input.actor||m.lender;if(!['borrower','lender','liquidator'].includes(r))throw new Error('선언자 오류');await this.invoke(c.maturity_controller,'declare_default',{market:m.id,holder:h,by:this.state.accounts[r],claimant:this.state.accounts[r]},r,'부도 선언');break;}
         case 'liquidate':{const r=input.actor||m.lender;if(!['borrower','lender','liquidator'].includes(r))throw new Error('청산인 오류');await this.invoke(m.id,'liquidate',{holder:h,liquidator:this.state.accounts[r],recipient:this.state.accounts[r],amount:amount(),claimant:this.state.accounts[r]},r,'담보 청산 / Step-in');break;}
         case 'freeze':case 'restore':case 'clawback':{
           if(m.collateral!==c.collateral)throw new Error('발행자 통제는 mock 담보 SAC 볼트에서 실행하세요.');

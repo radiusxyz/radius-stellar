@@ -69,3 +69,21 @@ test('담보 출금은 Router의 계정 건전성 검사 경로를 사용한다'
  await e.action({market:'M',action:'withdraw_collateral',amount:'1'});
  assert.deepEqual(call.slice(0,4),['R','withdraw',{holder:'B',market:'M',amount:10000000n},'borrower']);
 });
+
+// 이전 콘솔 요청이 남아 있어도 제거한 부도 선언 거래를 제출하지 않는다.
+test('부도 선언 요청은 거부하고 만기 여부는 Market에서 조회한다',async()=>{
+ const e=new Engine();e.state.accounts={borrower:'B',lender:'L'};
+ e.state.contracts={cash:'C',collateral:'SAC',participant_registry:'R'};
+ e.state.markets=[{id:'M',holder:'borrower',lender:'lender',lendingVault:'LV',collateralVault:'CV',collateral:'SAC'}];
+ e.rpc={getLatestLedger:async()=>({sequence:7})};e.save=async()=>{};
+ const calls=[];e.read=async(id,fn)=>{calls.push([id,fn]);return fn==='isMatured'?true:0n;};
+ e.invoke=async()=>{assert.fail('부도 선언 거래를 제출하면 안 됩니다.');};
+ const snapshot=await e.snapshot('M');assert.equal(snapshot.values.matured,true);
+ assert.ok(calls.some(([id,fn])=>id==='M'&&fn==='isMatured'));
+ await assert.rejects(e.action({market:'M',action:'default'}),/지원하지 않는 동작/);
+ const {readFile}=await import('node:fs/promises');
+ const spec=await S.contract.Spec.fromWasm(await readFile(new URL('../../artifacts/radius_repo_market.wasm',import.meta.url)));
+ const names=spec.funcs().map(f=>f.name().toString());
+ assert.ok(names.includes('isMatured'));assert.ok(!names.includes('mark_default'));
+ assert.equal(spec.funcArgsToScVals('isMatured',{}).length,0);
+});

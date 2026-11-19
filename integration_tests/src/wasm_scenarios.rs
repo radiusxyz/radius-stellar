@@ -105,12 +105,12 @@ mod authority {
     use super::*;
 
     // [유형: 전체 WASM·권한 거부]
-    // 검증 대상: 승인 대역을 비운 상태에서 개시·생성·부도 기록을 직접 시도한다.
+    // 검증 대상: 승인 대역을 비운 상태에서 개시·생성을 직접 시도한다.
     // 사전 조건: 전체 WASM의 정상 조건에서 모든 참여자 승인 대역을 비운다.
-    // 실행: 개시·새 마켓 생성·직접 부도 기록을 시도한다.
+    // 실행: 개시·새 마켓 생성을 시도한다.
     // 기대 결과: 무권한 요청이 모두 거부되고 업무 상태는 바뀌지 않는다.
     #[test]
-    fn unsigned_open_factory_creation_and_direct_default_are_rejected() {
+    fn unsigned_open_and_factory_creation_are_rejected() {
         let f = F::wasm();
         let mut params = f.market().config().params;
         params.maturity += 1;
@@ -122,7 +122,6 @@ mod authority {
         assert!(MarketFactoryClient::new(&f.e, &f.factory)
             .try_create_market(&radius_repo_types::MarketRequest::from(&params))
             .is_err());
-        assert!(f.market().try_mark_default(&f.a, &f.b).is_err());
         assert_eq!(snapshot(&f), before);
     }
 }

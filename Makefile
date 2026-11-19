@@ -13,7 +13,7 @@ build: protocol-build
 test: protocol-test
 
 fmt clean:
-	@for contract in price_feed_adapter market_registry protocol_config collateral_vault collateral_vault_factory lending_vault permission_adapter participant_registry fixed_price_adapter price_adapter repo_router repo_market market_factory maturity_controller repo_types integration_tests; do \
+	@for contract in price_feed_adapter market_registry protocol_config collateral_vault collateral_vault_factory lending_vault permission_adapter participant_registry fixed_price_adapter price_adapter repo_router repo_market market_factory repo_types integration_tests; do \
 		cargo $@ --manifest-path "$$contract/Cargo.toml" || exit $$?; \
 	done
 
@@ -28,7 +28,7 @@ protocol-report:
 
 # 모든 계약과 공통 계산의 개별 테스트. Factory/LendingVault 일부는 실제 WASM도 사용한다.
 test-unit: protocol-build
-	@for contract in price_feed_adapter market_registry protocol_config repo_types collateral_vault collateral_vault_factory lending_vault permission_adapter participant_registry fixed_price_adapter price_adapter repo_router repo_market market_factory maturity_controller; do \
+	@for contract in price_feed_adapter market_registry protocol_config repo_types collateral_vault collateral_vault_factory lending_vault permission_adapter participant_registry fixed_price_adapter price_adapter repo_router repo_market market_factory; do \
 		cargo test --manifest-path "$$contract/Cargo.toml" --locked --offline || exit $$?; \
 	done
 

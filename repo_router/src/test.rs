@@ -21,7 +21,7 @@ enum MockKey {
     Deposited,
     Locked,
     Principal,
-    Defaulted,
+    HasPosition,
 }
 
 #[contracterror]
@@ -65,13 +65,15 @@ impl MockServices {
         e.storage().instance().set(&MockKey::FailAt, &0u32);
         e.storage().instance().set(&MockKey::Paused, &false);
         e.storage().instance().set(&MockKey::Eligible, &true);
-        e.storage().instance().set(&MockKey::Defaulted, &false);
+        e.storage().instance().set(&MockKey::HasPosition, &true);
     }
-    pub fn policy(e: Env, fail_at: u32, paused: bool, eligible: bool, defaulted: bool) {
+    pub fn policy(e: Env, fail_at: u32, paused: bool, eligible: bool) {
         e.storage().instance().set(&MockKey::FailAt, &fail_at);
         e.storage().instance().set(&MockKey::Paused, &paused);
         e.storage().instance().set(&MockKey::Eligible, &eligible);
-        e.storage().instance().set(&MockKey::Defaulted, &defaulted);
+    }
+    pub fn clear_position(e: Env) {
+        e.storage().instance().set(&MockKey::HasPosition, &false);
     }
     pub fn trace(e: Env) -> Vec<Symbol> {
         e.storage().instance().get(&MockKey::Trace).unwrap()
@@ -163,13 +165,18 @@ impl MockServices {
     }
     pub fn position(e: Env, _holder: Address) -> Option<Position> {
         record(&e, "position");
-        let defaulted: bool = e.storage().instance().get(&MockKey::Defaulted).unwrap();
+        if !e
+            .storage()
+            .instance()
+            .get::<_, bool>(&MockKey::HasPosition)
+            .unwrap()
+        {
+            return None;
+        }
         Some(Position {
             principal: 50,
             due: 51,
             opened: 100,
-
-            default_at: if defaulted { Some(120) } else { None },
         })
     }
     pub fn check_margin(e: Env, _holder: Address) {
@@ -209,7 +216,6 @@ impl Fixture {
             adapter: Address::generate(&e),
             maturity: 200,
             apr: 100,
-            grace_period: 0,
             year_basis_days: 360,
             borrow_ltv: 9000,
             min_first_draw_bps: 1,
@@ -230,7 +236,6 @@ impl Fixture {
             vault_factory: services.clone(),
             market_factory: services.clone(),
             registry: services.clone(),
-            controller: services.clone(),
             depth: 1,
         });
         Self {
@@ -310,7 +315,7 @@ fn mock_zero_deposit_skips_only_the_deposit_call() {
 fn mock_each_open_stage_failure_reverts_all_mock_state() {
     for stage in 1..=4 {
         let f = Fixture::new();
-        f.mock().policy(&stage, &false, &true, &false);
+        f.mock().policy(&stage, &false, &true);
         let result = f
             .router()
             .try_open(&f.holder, &f.services, &100, &80, &50, &200);
@@ -333,13 +338,13 @@ fn mock_each_open_stage_failure_reverts_all_mock_state() {
 #[test]
 fn mock_pause_and_ineligibility_reject_opening() {
     let f = Fixture::new();
-    f.mock().policy(&0, &true, &true, &false);
+    f.mock().policy(&0, &true, &true);
     assert_eq!(
         f.router()
             .try_open(&f.holder, &f.services, &100, &80, &50, &200),
         Err(Ok(Error::Paused.into()))
     );
-    f.mock().policy(&0, &false, &false, &false);
+    f.mock().policy(&0, &false, &false);
     assert_eq!(
         f.router()
             .try_open(&f.holder, &f.services, &100, &80, &50, &200),
@@ -379,7 +384,7 @@ fn mock_maturity_guards_reject_mismatch_and_expired_market() {
 fn mock_top_up_skips_price_and_opening_eligibility_checks() {
     for deposit in [0, 10] {
         let f = Fixture::new();
-        f.mock().policy(&0, &true, &false, &false);
+        f.mock().policy(&0, &true, &false);
         f.router().top_up(&f.holder, &f.services, &deposit, &10);
         if deposit == 0 {
             f.trace(&["market_info", "config", "position", "vault_of", "lock"]);
@@ -400,23 +405,37 @@ fn mock_top_up_skips_price_and_opening_eligibility_checks() {
 #[test]
 fn mock_top_up_does_not_call_failing_margin_check() {
     let f = Fixture::new();
-    f.mock().policy(&5, &false, &true, &false);
+    f.mock().policy(&5, &false, &true);
     f.router().top_up(&f.holder, &f.services, &10, &10);
     assert_eq!(f.mock().balances(), (10, 10, 0));
 }
 
-// [유형: Mock 부도 제한]
-// 검증 대상: 이미 부도난 포지션에는 추가 담보를 잠그지 않는다.
-// 사전 조건: 이미 default_at이 설정된 포지션을 준비한다.
-// 실행: 담보 보충을 요청한다.
-// 기대 결과: AlreadyDefaulted 오류로 거부하고 추가 예치·잠금은 하지 않는다.
+// [만기 후 보충] 만기 경과는 담보 보충을 막지 않으며 가격·자격 검사 없이 일부 보충을 허용한다.
 #[test]
-fn mock_defaulted_position_rejects_top_up() {
+fn mock_top_up_remains_available_after_maturity() {
     let f = Fixture::new();
-    f.mock().policy(&0, &false, &true, &true);
+    f.mock().policy(&5, &true, &false);
+    f.e.ledger().set_timestamp(200 + 365 * 86400);
+    f.router().top_up(&f.holder, &f.services, &10, &10);
+    assert_eq!(f.mock().balances(), (10, 10, 0));
+    f.trace(&[
+        "market_info",
+        "config",
+        "position",
+        "vault_of",
+        "deposit",
+        "lock",
+    ]);
+}
+
+// [없는 포지션 보충 거부] 상환으로 삭제된 포지션에는 담보를 새로 잠그지 않는다.
+#[test]
+fn mock_missing_position_rejects_top_up() {
+    let f = Fixture::new();
+    f.mock().clear_position();
     assert_eq!(
         f.router().try_top_up(&f.holder, &f.services, &10, &10),
-        Err(Ok(Error::AlreadyDefaulted.into()))
+        Err(Ok(Error::NoPosition.into()))
     );
     assert_eq!(f.mock().balances(), (0, 0, 0));
 }

@@ -25,7 +25,7 @@ jobs:
           cargo fmt --manifest-path collateral_vault_factory/Cargo.toml --all -- --check
       - name: Check protocol formatting
         run: |
-          for contract in price_feed_adapter market_registry protocol_config permission_adapter repo_types participant_registry fixed_price_adapter price_adapter repo_router repo_market market_factory maturity_controller integration_tests; do
+          for contract in price_feed_adapter market_registry protocol_config permission_adapter repo_types participant_registry fixed_price_adapter price_adapter repo_router repo_market market_factory integration_tests; do
             cargo fmt --manifest-path "$contract/Cargo.toml" --all -- --check
           done
       - name: Validate oracle configuration

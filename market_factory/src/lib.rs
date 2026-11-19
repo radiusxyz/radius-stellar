@@ -14,7 +14,6 @@ enum Key {
     Router,
     Registry,
     VaultFactory,
-    Controller,
     ProtocolConfig,
     MarketRegistry,
     MarketHash,
@@ -47,7 +46,6 @@ impl MarketFactory {
         router: Address,
         registry: Address,
         vault_factory: Address,
-        controller: Address,
         protocol_config: Address,
         market_registry: Address,
         market_hash: BytesN<32>,
@@ -64,7 +62,6 @@ impl MarketFactory {
         e.storage()
             .instance()
             .set(&Key::VaultFactory, &vault_factory);
-        e.storage().instance().set(&Key::Controller, &controller);
         e.storage()
             .instance()
             .set(&Key::ProtocolConfig, &protocol_config);
@@ -220,7 +217,6 @@ impl MarketFactory {
             adapter: profile.price_adapter,
             maturity: request.maturity,
             apr: request.apr,
-            grace_period: request.grace_period,
             collateral_market: request.collateral_market,
             designated_borrower: request.designated_borrower,
             year_basis_days: lending.day_count_basis,
@@ -272,8 +268,6 @@ impl MarketFactory {
                 && matches!(params.year_basis_days, 360 | 365),
             Error::InvalidConfig,
         );
-        // 유예 종료 시각이 u64 범위를 넘으면 배포 전에 거부한다.
-        let _ = time_add(&e, params.maturity, params.grace_period);
         if collateral.kind == AssetKind::LendingShare {
             // 하위 마켓의 실제 조건과 기초 담보 출처를 비교한다.
             let lower = Self::share_market(e.clone(), params.collateral.clone()).unwrap();
@@ -349,7 +343,6 @@ impl MarketFactory {
             vault_factory: addr(&e, Key::VaultFactory),
             market_factory: e.current_contract_address(),
             registry,
-            controller: addr(&e, Key::Controller),
             depth,
         };
         let mh: BytesN<32> = e.storage().instance().get(&Key::MarketHash).unwrap();
