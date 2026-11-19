@@ -18,6 +18,26 @@ impl Dependencies {
     pub fn setup(e: Env, lender: Address) {
         e.storage().instance().set(&"allocation", &10000i128);
         e.storage().instance().set(&"lender", &lender);
+        Self::set_nav(e, 10_000_000, true);
+    }
+    // LV의 불변 NAV 정책과 피드 실패를 분리해 대역으로 제공한다.
+    pub fn nav_policy(e: Env) -> NavPolicy {
+        NavPolicy {
+            adapter: e.current_contract_address(),
+            floor: 9_500_000,
+        }
+    }
+    pub fn set_nav(e: Env, price: i128, available: bool) {
+        e.storage().instance().set(&"nav_price", &price);
+        e.storage().instance().set(&"nav_available", &available);
+    }
+    pub fn get_price(e: Env) -> i128 {
+        require(
+            &e,
+            e.storage().instance().get(&"nav_available").unwrap(),
+            Error::InvalidConfig,
+        );
+        e.storage().instance().get(&"nav_price").unwrap()
     }
     // 실제 Registry와 같은 진입 오류를 반환하는 검사 대역이다.
     pub fn can_enter(e: Env, participant: Address, asset: Address) -> Result<(), Error> {
@@ -169,6 +189,60 @@ fn opening_records_fixed_repurchase_price_and_payout_arguments() {
     assert_eq!(f.client().position(&f.holder).unwrap().principal, 9010);
     assert_eq!(f.client().debtOf(&f.holder), 9010);
     assert_eq!(f.client().position(&f.holder).unwrap().due, 9101);
+}
+
+// [NAV 진입 거부] 하한 미달·비정상 값·피드 오류는 첫/추가 차입을 막고 포지션·지급 기록을 보존한다.
+#[test]
+fn unavailable_nav_blocks_first_and_additional_draws_without_state_changes() {
+    for existing in [false, true] {
+        for (price, available) in [
+            (9_499_999, true),
+            (0, true),
+            (-1, true),
+            (10_000_000, false),
+        ] {
+            let f = F::new();
+            if existing {
+                f.open();
+            }
+            f.mock().set_nav(&price, &available);
+            let before = (f.client().position(&f.holder), f.mock().accounting());
+            assert!(!f.client().navAboveFloor());
+            assert_eq!(
+                f.client().try_open_position(&f.holder, &10000, &10),
+                Err(Ok(Error::NavUnavailable.into()))
+            );
+            assert_eq!(
+                (f.client().position(&f.holder), f.mock().accounting()),
+                before
+            );
+            assert_eq!(f.client().borrower(), existing.then(|| f.holder.clone()));
+        }
+    }
+}
+
+// [NAV 하한 포함] 가격이 정확히 floor이면 첫 차입과 추가 차입을 모두 허용한다.
+#[test]
+fn nav_at_floor_allows_first_and_additional_draws() {
+    let f = F::new();
+    f.mock().set_nav(&9_500_000, &true);
+    assert!(f.client().navAboveFloor());
+    f.open();
+    f.client().open_position(&f.holder, &10000, &10);
+    assert_eq!(f.client().position(&f.holder).unwrap().principal, 9010);
+}
+
+// [NAV 장애와 출구 분리] 피드 조회가 실패해도 고정 1:1 건전성 검사와 만기 전액 상환은 가능하다.
+#[test]
+fn health_and_maturity_repayment_do_not_depend_on_nav() {
+    let f = F::new();
+    f.open();
+    f.mock().set_nav(&0, &false);
+    assert!(!f.client().navAboveFloor());
+    assert!(f.client().check_account_status(&f.holder));
+    f.e.ledger().set_timestamp(f.maturity);
+    assert_eq!(f.client().repay(&f.holder, &f.holder), 9090);
+    assert!(f.client().position(&f.holder).is_none());
 }
 
 // [유형: 만기 후 상환]

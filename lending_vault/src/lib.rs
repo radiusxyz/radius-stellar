@@ -1,8 +1,8 @@
 #![no_std]
-use radius_repo_types::{NavClient, NavPolicy};
+use radius_repo_types::{LendingTerms, NavClient, NavPolicy};
 
 // 시장별 현금을 보관하고 대여자의 청구권을 지분 토큰으로 표현한다.
-// 지분 가격은 유휴 현금 + 잔여 청구권 장부값으로 계산하며, 출금은 실제 현금 한도에 묶인다.
+// 지분 가격은 내부 현금 + 현재 발생 채무 - 미정산 이자 수수료로 계산한다. 직접 기부는 장부에 포함하지 않는다.
 
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
@@ -37,6 +37,10 @@ pub enum Error {
     Matured = 13,
     // NAV 조회 실패·오래된 가격·하한 미달로 신규 예치를 거부한다.
     NavUnavailable = 14,
+    // 배포 시 금리·일수 기준·수수료 정책이 유효하지 않다.
+    InvalidTerms = 15,
+    // Market이 전달한 채권과 볼트의 원금·시간 장부가 일치하지 않는다.
+    AccountingMismatch = 16,
 }
 #[contractclient(name = "RegistryClient")]
 pub trait Registry {
@@ -53,7 +57,20 @@ enum Key {
     Registry,
     Debt,
     Position(Address),
+    Terms,
+    Cash,
+    Accrual,
+    HolderAccrual(Address),
 }
+// 원금과 각 차입 원금 × 실행 시각의 합. 전체 장부와 보유자별 장부를 함께 보존한다.
+#[contracttype]
+#[derive(Clone)]
+struct Accrual {
+    principal: i128,
+    principal_times_start: U256,
+}
+const VIRTUAL_SHARES: i128 = 1_000_000;
+
 #[contractevent]
 pub struct DebtChanged {
     pub holder: Address,
@@ -91,13 +108,98 @@ fn debt(e: &Env) -> i128 {
     bump(e, &Key::Debt);
     n
 }
-// 기초 SAC에서 이 볼트가 실제로 보유한 현금 잔고를 읽는다.
+// 기부를 제외한 내부 현금 장부. 실제 SAC 잔고는 전송 전후 정합성 검증에만 사용한다.
 fn cash(e: &Env) -> i128 {
+    let amount = e
+        .storage()
+        .persistent()
+        .get(&Key::Cash)
+        .unwrap_or_else(|| panic_with_error!(e, Error::MissingAccounting));
+    bump(e, &Key::Cash);
+    amount
+}
+fn set_cash(e: &Env, amount: i128) {
+    nonnegative(e, amount);
+    e.storage().persistent().set(&Key::Cash, &amount);
+    bump(e, &Key::Cash);
+}
+fn actual_cash(e: &Env) -> i128 {
     token::Client::new(e, &Vault::query_asset(e)).balance(&e.current_contract_address())
 }
-// 실제 현금과 잔여 채권을 더한 총자산 장부값이다. 전액이 즉시 출금 가능한 현금은 아니다.
+fn accrual(e: &Env, key: &Key) -> Accrual {
+    let value = e
+        .storage()
+        .persistent()
+        .get(key)
+        .unwrap_or_else(|| panic_with_error!(e, Error::MissingAccounting));
+    bump(e, key);
+    value
+}
+fn set_accrual(e: &Env, key: &Key, value: &Accrual) {
+    e.storage().persistent().set(key, value);
+    bump(e, key);
+}
+fn empty_accrual(e: &Env) -> Accrual {
+    Accrual {
+        principal: 0,
+        principal_times_start: U256::from_u128(e, 0),
+    }
+}
+fn accrue_draw(e: &Env, value: &Accrual, principal: i128) -> Accrual {
+    Accrual {
+        principal: add(e, value.principal, principal),
+        principal_times_start: value.principal_times_start.add(
+            &U256::from_u128(e, principal as u128)
+                .mul(&U256::from_u128(e, e.ledger().timestamp() as u128)),
+        ),
+    }
+}
+// Ethereum InterestMath와 같은 가중 단리. 개별 만기 채무는 올림, 전체 현재 채무는 내림한다.
+fn debt_at(e: &Env, value: &Accrual, at: u64, up: bool) -> i128 {
+    let terms: LendingTerms = e.storage().instance().get(&Key::Terms).unwrap();
+    let maturity: u64 = e.storage().instance().get(&Key::Maturity).unwrap();
+    let end = U256::from_u128(e, value.principal as u128)
+        .mul(&U256::from_u128(e, at.min(maturity) as u128));
+    if end < value.principal_times_start {
+        panic_with_error!(e, Error::AccountingMismatch);
+    }
+    let numerator = end
+        .sub(&value.principal_times_start)
+        .mul(&U256::from_u128(e, terms.apr as u128));
+    let denominator = U256::from_u128(e, 10000 * terms.year_basis_days as u128 * 86400);
+    let q = numerator.div(&denominator);
+    let interest = q
+        .to_u128()
+        .and_then(|v| i128::try_from(v).ok())
+        .unwrap_or_else(|| panic_with_error!(e, Error::Overflow));
+    add(
+        e,
+        value.principal,
+        if up && numerator != q.mul(&denominator) {
+            add(e, interest, 1)
+        } else {
+            interest
+        },
+    )
+}
+// 현재 발생 채무에서 프로토콜 몫을 내림 차감한다. 만기 P2 전체를 미리 지분 가격에 넣지 않는다.
 fn assets(e: &Env) -> i128 {
-    add(e, cash(e), debt(e))
+    let _ = debt(e); // P2 정산 증빙도 현재 평가 장부와 함께 연장한다.
+    let value = accrual(e, &Key::Accrual);
+    let borrows = debt_at(e, &value, e.ledger().timestamp(), false);
+    let terms: LendingTerms = e.storage().instance().get(&Key::Terms).unwrap();
+    let fee = ratio(
+        e,
+        borrows - value.principal,
+        terms.fee_bps as i128,
+        10000,
+        false,
+    );
+    add(e, cash(e), borrows - fee)
+}
+// 만기까지 이자가 누적되어도 i128 및 가상 자산 1을 넘지 않도록 입금 여유를 보수적으로 예약한다.
+fn asset_room(e: &Env) -> i128 {
+    i128::MAX - 1 - add(e, cash(e), debt(e))
 }
 // MarketFactory의 지분 수령 정책을 조회한다.
 fn eligible(e: &Env, to: &Address) -> bool {
@@ -135,12 +237,12 @@ fn capacity(e: &Env, x: i128, n: i128, d: i128) -> i128 {
         q.to_u128().unwrap() as i128
     }
 }
-// 자산을 지분으로 환산한다. 분자·분모에 가상 지분·자산 1을 더하고 지정된 반올림을 적용한다.
+// 자산을 지분으로 환산한다. 가상 지분 10^6·가상 자산 1과 지정된 반올림을 적용한다.
 fn shares(e: &Env, x: i128, up: bool) -> i128 {
     ratio(
         e,
         x,
-        add(e, TotalSupply::total_supply(e), 1),
+        add(e, TotalSupply::total_supply(e), VIRTUAL_SHARES),
         add(e, assets(e), 1),
         up,
     )
@@ -151,7 +253,7 @@ fn value(e: &Env, x: i128, up: bool) -> i128 {
         e,
         x,
         add(e, assets(e), 1),
-        add(e, TotalSupply::total_supply(e), 1),
+        add(e, TotalSupply::total_supply(e), VIRTUAL_SHARES),
         up,
     )
 }
@@ -217,8 +319,13 @@ impl LendingVault {
         registry: Address,
         maturity: u64,
         nav_policy: NavPolicy,
+        terms: LendingTerms,
     ) {
         lender.require_auth();
+        if terms.apr == 0 || !matches!(terms.year_basis_days, 360 | 365) || terms.fee_bps > 10000 {
+            panic_with_error!(&e, Error::InvalidTerms);
+        }
+        e.storage().instance().set(&Key::Terms, &terms);
         if nav_policy.floor <= 0
             || !matches!(nav_policy.adapter.executable(), Some(Executable::Wasm(_)))
         {
@@ -242,14 +349,44 @@ impl LendingVault {
         e.storage().instance().set(&Key::Registry, &registry);
         e.storage().persistent().set(&Key::Debt, &0i128);
         bump(&e, &Key::Debt);
+        set_cash(&e, 0);
+        set_accrual(&e, &Key::Accrual, &empty_accrual(&e));
         Vault::set_asset(&e, asset);
-        Vault::set_decimals_offset(&e, 0);
+        Vault::set_decimals_offset(&e, 6);
         Base::set_metadata(
             &e,
             Vault::decimals(&e),
             String::from_str(&e, "radius Lending Vault"),
             String::from_str(&e, "rlVault"),
         );
+    }
+    pub fn terms(e: Env) -> LendingTerms {
+        e.storage().instance().extend_ttl(100_000, 500_000);
+        e.storage().instance().get(&Key::Terms).unwrap()
+    }
+    // 현재 전체 채무: 개별 채무 올림과 달리 전체 원금·가중시각으로 한 번만 내림한다.
+    #[allow(non_snake_case)]
+    pub fn totalBorrows(e: Env) -> i128 {
+        let _ = debt(&e);
+        debt_at(
+            &e,
+            &accrual(&e, &Key::Accrual),
+            e.ledger().timestamp(),
+            false,
+        )
+    }
+    // 현재 발생 이자에 대한 프로토콜 수수료를 내림 계산한다.
+    #[allow(non_snake_case)]
+    pub fn accruedFees(e: Env) -> i128 {
+        let value = accrual(&e, &Key::Accrual);
+        let borrows = debt_at(&e, &value, e.ledger().timestamp(), false);
+        ratio(
+            &e,
+            borrows - value.principal,
+            Self::terms(e.clone()).fee_bps as i128,
+            10000,
+            false,
+        )
     }
     // 시장에 고정된 대여자 주소를 조회한다.
     pub fn nav_policy(e: Env) -> NavPolicy {
@@ -267,7 +404,7 @@ impl LendingVault {
     pub fn market(e: Env) -> Address {
         addr(&e, Key::Market)
     }
-    // 지금 실제로 보유한 현금 잔고를 반환한다.
+    // 기부를 제외하고 대여자에게 귀속된 내부 현금 잔고를 반환한다.
     pub fn available_cash(e: Env) -> i128 {
         cash(&e)
     }
@@ -283,62 +420,91 @@ impl LendingVault {
         }
         e.storage().persistent().get(&k).unwrap_or(0)
     }
-    /// Only the fixed Market may open a receivable and pay cash. It validates
-    /// Router authority, borrower consent, maturity, pricing and collateral.
-    // 고정 Market만 원금을 지급하고 상환 청구권을 기록할 수 있다. 추가 차입 청구권을 누적하고 잔고 부족·전송 불일치를 거부한다.
+    // 고정 Market만 호출한다. 자체 원금·실행시각 장부로 전달된 만기 채권 증가분을 교차 확인한다.
     pub fn pay_out(e: Env, holder: Address, principal: i128, due: i128) {
         addr(&e, Key::Market).require_auth();
         if principal <= 0 || due < principal || holder == e.current_contract_address() {
             panic_with_error!(&e, Error::InvalidAmount)
         }
+        if e.ledger().timestamp() >= Self::maturity(e.clone()) {
+            panic_with_error!(&e, Error::Matured);
+        }
         let old_due = Self::position_due(e.clone(), holder.clone());
+        let holder_key = Key::HolderAccrual(holder.clone());
+        let old_accrual = if old_due == 0 {
+            empty_accrual(&e)
+        } else {
+            accrual(&e, &holder_key)
+        };
+        let new_accrual = accrue_draw(&e, &old_accrual, principal);
         let new_due = add(&e, old_due, due);
+        if new_due != debt_at(&e, &new_accrual, Self::maturity(e.clone()), true) {
+            panic_with_error!(&e, Error::AccountingMismatch);
+        }
         let before = cash(&e);
         if principal > before {
             panic_with_error!(&e, Error::InsufficientCash)
         }
-        // Every conversion reserves one virtual asset. Reject an opening
-        // that would make pricing overflow after the cash payout.
         let projected = add(&e, before - principal, add(&e, debt(&e), due));
         let _ = add(&e, projected, 1);
+        let total = accrue_draw(&e, &accrual(&e, &Key::Accrual), principal);
+        set_accrual(&e, &Key::Accrual, &total);
+        set_accrual(&e, &holder_key, &new_accrual);
+        set_cash(&e, before - principal);
         put_debt(&e, &holder, old_due, new_due, principal);
+        let actual_before = actual_cash(&e);
         let t = token::Client::new(&e, &Vault::query_asset(&e));
         let b = t.balance(&holder);
         t.transfer(&e.current_contract_address(), &holder, &principal);
-        if cash(&e) != before - principal || t.balance(&holder) != add(&e, b, principal) {
+        if actual_cash(&e) != actual_before - principal
+            || t.balance(&holder) != add(&e, b, principal)
+        {
             panic_with_error!(&e, Error::TransferMismatch)
         }
     }
-    /// Market supplies settlement amount and remaining receivable after validating
-    /// repayment/accrued repayment/liquidation. No calls back into Market.
-    // 고정 Market이 검증한 상환·청산 금액을 수납하고 남은 청구권으로 장부를 갱신한다.
-    // 실제 지급액이 있으면 지급자 승인도 요구한다. 상환 할인·손실의 정당성은 Market이 판단한다.
+    // 만기 전액 상환만 수납한다. Market 역호출 없이 해당 원금·가중시각을 전체 장부에서 제거한다.
     pub fn settle(e: Env, holder: Address, payer: Address, paid: i128, remaining: i128) {
         addr(&e, Key::Market).require_auth();
         nonnegative(&e, paid);
-        nonnegative(&e, remaining);
         let old = Self::position_due(e.clone(), holder.clone());
         if old == 0 {
             panic_with_error!(&e, Error::UnknownPosition)
         }
-        if remaining >= old || paid > old - remaining || payer == e.current_contract_address() {
+        if remaining != 0
+            || paid != old
+            || payer == e.current_contract_address()
+            || e.ledger().timestamp() < Self::maturity(e.clone())
+        {
             panic_with_error!(&e, Error::InvalidSettlement)
         }
-        let before = cash(&e);
-        if paid > 0 {
-            payer.require_auth();
-            token::Client::new(&e, &Vault::query_asset(&e)).transfer(
-                &payer,
-                &e.current_contract_address(),
-                &paid,
-            );
+        let key = Key::HolderAccrual(holder.clone());
+        let position = accrual(&e, &key);
+        let mut total = accrual(&e, &Key::Accrual);
+        if total.principal < position.principal
+            || total.principal_times_start < position.principal_times_start
+        {
+            panic_with_error!(&e, Error::AccountingMismatch);
         }
-        if cash(&e) != add(&e, before, paid) {
+        total.principal -= position.principal;
+        total.principal_times_start = total
+            .principal_times_start
+            .sub(&position.principal_times_start);
+        let next_cash = add(&e, cash(&e), paid);
+        let _ = add(&e, add(&e, next_cash, debt(&e) - old), 1);
+        payer.require_auth();
+        let before = actual_cash(&e);
+        token::Client::new(&e, &Vault::query_asset(&e)).transfer(
+            &payer,
+            &e.current_contract_address(),
+            &paid,
+        );
+        if actual_cash(&e) != add(&e, before, paid) {
             panic_with_error!(&e, Error::TransferMismatch)
         }
-        let projected = add(&e, cash(&e), add(&e, debt(&e) - old, remaining));
-        let _ = add(&e, projected, 1);
-        put_debt(&e, &holder, old, remaining, paid);
+        set_cash(&e, next_cash);
+        set_accrual(&e, &Key::Accrual, &total);
+        e.storage().persistent().remove(&key);
+        put_debt(&e, &holder, old, 0, paid);
     }
     // 고정 Market이 계산한 상환 수수료를 전송한다. Market을 재호출하지 않는다.
     pub fn pay_fee(e: Env, recipient: Address, amount: i128) {
@@ -346,20 +512,28 @@ impl LendingVault {
         if amount <= 0 || recipient == e.current_contract_address() {
             panic_with_error!(&e, Error::InvalidSettlement);
         }
-        let before = cash(&e);
+        if amount > cash(&e) {
+            panic_with_error!(&e, Error::InsufficientCash);
+        }
+        let before = actual_cash(&e);
+        set_cash(&e, cash(&e) - amount);
         token::Client::new(&e, &Vault::query_asset(&e)).transfer(
             &e.current_contract_address(),
             &recipient,
             &amount,
         );
-        if cash(&e) != before - amount {
+        if actual_cash(&e) != before - amount {
             panic_with_error!(&e, Error::TransferMismatch);
         }
     }
     // 저장 상태를 읽어 TTL을 연장한다. 자산 이동이나 포지션 개시는 하지 않는다.
     pub fn keep_alive(e: Env, holder: Address) {
         let _ = debt(&e);
-        let _ = Self::position_due(e.clone(), holder);
+        let _ = cash(&e);
+        let _ = accrual(&e, &Key::Accrual);
+        if Self::position_due(e.clone(), holder.clone()) > 0 {
+            let _ = accrual(&e, &Key::HolderAccrual(holder));
+        }
     }
 }
 pub struct RepoVault;
@@ -405,7 +579,7 @@ impl FungibleVault for LendingVault {
     fn query_asset(e: &Env) -> Address {
         Vault::query_asset(e)
     }
-    // 현금 + 잔여 채권 장부값을 지분 가격 계산의 총자산으로 반환한다.
+    // 내부 현금 + 현재 발생 채무 - 미정산 수수료를 총자산으로 반환한다.
     fn total_assets(e: &Env) -> i128 {
         assets(e)
     }
@@ -413,7 +587,7 @@ impl FungibleVault for LendingVault {
     fn convert_to_shares(e: &Env, x: i128) -> i128 {
         shares(e, x, false)
     }
-    // 지분 수량을 현금과 잔여 청구권 장부값 기준의 자산 수량으로 내림 환산한다.
+    // 지분 수량을 현재 순자산 기준의 자산 수량으로 내림 환산한다.
     fn convert_to_assets(e: &Env, x: i128) -> i128 {
         value(e, x, false)
     }
@@ -444,8 +618,13 @@ impl FungibleVault for LendingVault {
         }
         let supply = TotalSupply::total_supply(e);
         let total = assets(e);
-        let room = i128::MAX - 1 - total;
-        room.min(capacity(e, i128::MAX - 1 - supply, total + 1, supply + 1))
+        let room = asset_room(e);
+        room.min(capacity(
+            e,
+            i128::MAX - VIRTUAL_SHARES - supply,
+            total + 1,
+            supply + VIRTUAL_SHARES,
+        ))
     }
     // 수령 자격과 정수 범위를 고려한 지분 발행 상한을 계산한다.
     fn max_mint(e: &Env, receiver: Address) -> i128 {
@@ -458,7 +637,12 @@ impl FungibleVault for LendingVault {
         }
         let supply = TotalSupply::total_supply(e);
         let total = assets(e);
-        (i128::MAX - 1 - supply).min(capacity(e, i128::MAX - 1 - total, supply + 1, total + 1))
+        (i128::MAX - VIRTUAL_SHARES - supply).min(capacity(
+            e,
+            asset_room(e),
+            supply + VIRTUAL_SHARES,
+            total + 1,
+        ))
     }
     // 소유자 지분의 가치와 실제 현금 중 작은 값을 출금 한도로 삼는다.
     fn max_withdraw(e: &Env, owner: Address) -> i128 {
@@ -476,14 +660,12 @@ impl FungibleVault for LendingVault {
             panic_with_error!(e, Error::Overflow)
         }
         let s = shares(e, amount, false);
-        if amount > 0 && s == 0 {
-            panic_with_error!(e, Error::InvalidAmount)
-        }
-        let before = cash(e);
+        let before = actual_cash(e);
         Vault::deposit_internal(e, &receiver, amount, s, &from, &operator);
-        if cash(e) != add(e, before, amount) {
+        if actual_cash(e) != add(e, before, amount) {
             panic_with_error!(e, Error::TransferMismatch)
         }
+        set_cash(e, add(e, cash(e), amount));
         emit_deposit(e, &operator, &from, &receiver, amount, s);
         s
     }
@@ -495,11 +677,12 @@ impl FungibleVault for LendingVault {
             panic_with_error!(e, Error::Overflow)
         }
         let amount = value(e, s, true);
-        let before = cash(e);
+        let before = actual_cash(e);
         Vault::deposit_internal(e, &receiver, amount, s, &from, &operator);
-        if cash(e) != add(e, before, amount) {
+        if actual_cash(e) != add(e, before, amount) {
             panic_with_error!(e, Error::TransferMismatch)
         }
+        set_cash(e, add(e, cash(e), amount));
         emit_deposit(e, &operator, &from, &receiver, amount, s);
         amount
     }
@@ -518,11 +701,12 @@ impl FungibleVault for LendingVault {
             panic_with_error!(e, Error::InsufficientCash)
         }
         let s = shares(e, amount, true);
-        let before = cash(e);
+        let before = actual_cash(e);
         Vault::withdraw_internal(e, &receiver, &owner, amount, s, &operator);
-        if cash(e) != before - amount {
+        if actual_cash(e) != before - amount {
             panic_with_error!(e, Error::TransferMismatch)
         }
+        set_cash(e, cash(e) - amount);
         emit_withdraw(e, &operator, &receiver, &owner, amount, s);
         s
     }
@@ -534,14 +718,12 @@ impl FungibleVault for LendingVault {
             panic_with_error!(e, Error::InsufficientCash)
         }
         let amount = value(e, s, false);
-        if s > 0 && amount == 0 {
-            panic_with_error!(e, Error::InvalidAmount)
-        }
-        let before = cash(e);
+        let before = actual_cash(e);
         Vault::withdraw_internal(e, &receiver, &owner, amount, s, &operator);
-        if cash(e) != before - amount {
+        if actual_cash(e) != before - amount {
             panic_with_error!(e, Error::TransferMismatch)
         }
+        set_cash(e, cash(e) - amount);
         emit_withdraw(e, &operator, &receiver, &owner, amount, s);
         amount
     }

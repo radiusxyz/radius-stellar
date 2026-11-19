@@ -185,7 +185,7 @@ impl MarketFactory {
         }
         let config_client = ProtocolConfigClient::new(&e, &addr(&e, Key::ProtocolConfig));
         let policy = config_client.policy();
-        // Future TODO: 수수료는 설정만 보관하며 현재 배포·정산에는 적용하지 않는다.
+        // 수수료 정책은 Market 정산과 LendingVault의 순청구권 평가에 같은 값으로 고정한다.
         let lending = config_client
             .lending_policy(&request.asset)
             .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::UnsupportedAsset));
@@ -374,6 +374,11 @@ impl MarketFactory {
                 e.current_contract_address(),
                 params.maturity,
                 nav_policy,
+                LendingTerms {
+                    apr: params.apr,
+                    year_basis_days: params.year_basis_days,
+                    fee_bps: policy.fee_bps,
+                },
             ),
         );
         // 배포된 Market/LV를 Registry가 읽어 등록한다. 실패하면 배포도 원자적으로 취소된다.

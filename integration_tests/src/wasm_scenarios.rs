@@ -130,10 +130,10 @@ mod accounting {
     use super::*;
 
     // [유형: 전체 WASM·회계 정상 흐름]
-    // 검증 대상: P1 지급 후 현금+P2 채권이 총자산이며 지분은 임의로 늘지 않는다.
+    // 검증 대상: P1 지급 직후 미래 이자를 자산에 넣지 않고 만기까지 순발생 채무를 인식한다.
     // 사전 조건: 현금 100,000이 공급된 전체 WASM 환경을 준비한다.
     // 실행: P1=9,000 개시 후 P2=9,090을 상환하고 담보를 인출한다.
-    // 기대 결과: 현금+채권 총자산 100,090이 일치하며 지분 공급이 임의 증가하지 않고 채무·할당이 정산된다.
+    // 기대 결과: 개시 직후 100,000, 만기 상환 후 100,090의 총자산이 일치하며 지분 공급이 임의 증가하지 않고 채무·할당이 정산된다.
     #[test]
     fn open_and_repay_reconcile_cash_receivables_shares_and_collateral() {
         let f = F::wasm();
@@ -146,7 +146,7 @@ mod accounting {
         assert_eq!(cash.balance(&f.a), borrower_cash + 9000);
         assert_eq!(cash.balance(&f.lv), 91000);
         assert_eq!(lv.outstanding(), 9090);
-        assert_eq!(lv.total_assets(), 100090);
+        assert_eq!(lv.total_assets(), 100000);
         assert_eq!(lv.balance(&f.b), lender_shares);
         assert_eq!(cv.recorded_total(), cv.unencumbered() + cv.allocation(&f.m));
         f.e.ledger().set_timestamp(
@@ -193,8 +193,8 @@ mod scenarios {
         RepoRouterClient::new(&f.e, &f.router).open(
             &f.b,
             &m2,
-            &10000,
-            &10000,
+            &(10000 * SHARE_SCALE),
+            &(10000 * SHARE_SCALE),
             &8000,
             &params.maturity,
         );
@@ -219,8 +219,8 @@ mod scenarios {
         RepoRouterClient::new(&f.e, &f.router).open(
             &f.third,
             &m3,
-            &10000,
-            &10000,
+            &(10000 * SHARE_SCALE),
+            &(10000 * SHARE_SCALE),
             &7000,
             &params.maturity,
         );

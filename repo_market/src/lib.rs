@@ -68,6 +68,11 @@ fn cfg(e: &Env) -> MarketConfig {
 fn is_matured(e: &Env, c: &MarketConfig) -> bool {
     e.ledger().timestamp() >= c.params.maturity
 }
+// 모든 단계는 Factory가 고정한 최하단 NAV 정책을 사용한다. 조회 실패도 진입 불가로 처리한다.
+fn nav_above_floor(e: &Env, c: &MarketConfig) -> bool {
+    let policy = LendingClient::new(e, &c.lending_vault).nav_policy();
+    matches!(NavClient::new(e, &policy.adapter).try_get_price(), Ok(Ok(price)) if price > 0 && price >= policy.floor)
+}
 // 보유자별 포지션을 읽고 존재하는 항목의 TTL을 연장한다.
 fn read(e: &Env, who: &Address) -> Option<Position> {
     let k = Key::Position(who.clone());
@@ -168,6 +173,11 @@ impl RepoMarket {
     pub fn isMatured(e: Env) -> bool {
         is_matured(&e, &cfg(&e))
     }
+    // 신규 예치·차입의 NAV 조건이다. 건전성·상환·담보 보충에서는 호출하지 않는다.
+    #[allow(non_snake_case)] // Ethereum 공개 인터페이스 이름을 유지한다.
+    pub fn navAboveFloor(e: Env) -> bool {
+        nav_above_floor(&e, &cfg(&e))
+    }
     // 지정 차입자 또는 처음 성공한 차입자를 조회한다. 상환 후에도 고정은 유지한다.
     pub fn borrower(e: Env) -> Option<Address> {
         let c = cfg(&e);
@@ -213,6 +223,8 @@ impl RepoMarket {
         let r = RegistryClient::new(&e, &c.registry);
         r.can_enter(&holder, &c.params.collateral);
         require(&e, !is_matured(&e, &c), Error::Maturity);
+        // 예치 이후 NAV가 악화되어도 첫 차입과 추가 차입을 모두 막는다.
+        require(&e, nav_above_floor(&e, &c), Error::NavUnavailable);
         let previous = read(&e, &holder).filter(|p| p.due > 0);
         let v = vault(&e, &c, &holder);
         require(

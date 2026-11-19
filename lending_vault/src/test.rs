@@ -53,11 +53,31 @@ impl Market {
         let c = LendingVaultClient::new(&e, &vault);
         c.settle(&holder, &payer, &c.position_due(&holder), &0);
     }
-    pub fn accrued(e: Env, vault: Address, holder: Address, payer: Address, amount: i128) {
+    pub fn settle_amount(
+        e: Env,
+        vault: Address,
+        holder: Address,
+        payer: Address,
+        paid: i128,
+        remaining: i128,
+    ) {
         payer.require_auth();
-        let l: Address = e.storage().instance().get(&1u32).unwrap();
-        l.require_auth();
-        LendingVaultClient::new(&e, &vault).settle(&holder, &payer, &amount, &0);
+        LendingVaultClient::new(&e, &vault).settle(&holder, &payer, &paid, &remaining);
+    }
+    pub fn repay_with_fee(
+        e: Env,
+        vault: Address,
+        holder: Address,
+        payer: Address,
+        recipient: Address,
+        fee: i128,
+    ) {
+        payer.require_auth();
+        let c = LendingVaultClient::new(&e, &vault);
+        c.settle(&holder, &payer, &c.position_due(&holder), &0);
+        if fee > 0 {
+            c.pay_fee(&recipient, &fee);
+        }
     }
     pub fn indirect(e: Env, proxy: Address, vault: Address, holder: Address) {
         ProxyClient::new(&e, &proxy).forward(&vault, &holder);
@@ -90,6 +110,9 @@ impl Proxy {
     }
 }
 // 실제 LendingVault와 현금 SAC에 Mock Router·Market·수령 정책을 연결한 단위 테스트 환경이다.
+const START: u64 = 1000;
+const DAY: u64 = 86400;
+const SHARE: i128 = 1_000_000;
 struct F {
     e: Env,
     l: Address,
@@ -99,15 +122,25 @@ struct F {
     m: Address,
     r: Address,
     g: Address,
+    maturity: u64,
 }
 impl F {
     fn new() -> Self {
+        Self::with_terms(LendingTerms {
+            apr: 1000,
+            year_basis_days: 360,
+            fee_bps: 0,
+        })
+    }
+    fn with_terms(terms: LendingTerms) -> Self {
         let mut e = Env::default();
         e.set_config(soroban_sdk::testutils::EnvTestConfig {
             capture_snapshot_at_drop: false,
             ..Default::default()
         });
         e.mock_all_auths();
+        e.ledger().set_timestamp(START);
+        let maturity = START + terms.year_basis_days as u64 * DAY;
         let l = Address::generate(&e);
         let b = Address::generate(&e);
         let sac = e.register_stellar_asset_contract_v2(Address::generate(&e));
@@ -124,11 +157,12 @@ impl F {
                 a.clone(),
                 m.clone(),
                 g.clone(),
-                u64::MAX,
+                maturity,
                 NavPolicy {
                     adapter: g.clone(),
                     floor: 9_500_000,
                 },
+                terms,
             ),
         );
         let t = token::StellarAssetClient::new(&e, &a);
@@ -147,14 +181,21 @@ impl F {
             m,
             r,
             g,
+            maturity,
         }
+    }
+    fn mature(&self) {
+        self.e.ledger().set_timestamp(self.maturity);
     }
     fn c(&self) -> LendingVaultClient<'_> {
         LendingVaultClient::new(&self.e, &self.v)
     }
     // 고정 대여자가 현금 1,000을 공급하고 지분을 받는 공통 준비 동작이다.
     fn fund(&self) {
-        assert_eq!(self.c().deposit(&1000, &self.l, &self.l, &self.l), 1000);
+        assert_eq!(
+            self.c().deposit(&1000, &self.l, &self.l, &self.l),
+            1000 * SHARE
+        );
     }
     // Mock 경로에서 원금 500을 지급하고 만기 채권 550을 기록한다. 남는 유휴 현금은 500이다.
     fn open(&self) {
@@ -199,7 +240,7 @@ fn lender_only_and_exact_deposit_tree() {
         address: &f.l,
         invoke: &full,
     }]);
-    assert_eq!(f.c().deposit(&100, &f.l, &f.l, &f.l), 100);
+    assert_eq!(f.c().deposit(&100, &f.l, &f.l, &f.l), 100 * SHARE);
 }
 // [유형: 계약 단위 · Mock 의존성 · 권한]
 // 검증 대상: 차입자의 개시 승인 트리와 시장의 직접 호출 권한으로 지급이 가능한지 확인한다.
@@ -242,7 +283,7 @@ fn borrower_only_open_tree_and_market_direct_authority() {
     f.open();
     assert_eq!(f.e.auths().len(), 1);
     assert_eq!(f.c().outstanding(), 550);
-    assert_eq!(f.c().total_assets(), 1050);
+    assert_eq!(f.c().total_assets(), 1000);
 }
 // [유형: 계약 단위 · Mock 의존성 · 권한]
 // 검증 대상: 중간 컨트랙트를 거친 시장 권한이 자동 전파되지 않는지 확인한다.
@@ -273,7 +314,7 @@ fn active_debt_allows_idle_cash_exit_and_lender_deposit() {
     assert_eq!(f.c().max_withdraw(&f.l), 500);
     assert!(f.c().try_withdraw(&501, &f.l, &f.l, &f.l).is_err());
     let burned = f.c().withdraw(&500, &f.l, &f.l, &f.l);
-    assert_eq!(burned, 477);
+    assert_eq!(burned, 500 * SHARE);
     assert_eq!(f.c().available_cash(), 0);
     assert_eq!(f.c().outstanding(), 550);
     assert!(f.c().try_redeem(&1, &f.l, &f.l, &f.l).is_err());
@@ -291,6 +332,7 @@ fn repayment_tree_has_payer_no_lender_and_exits_ignore_registry() {
     f.fund();
     f.open();
     RegistryMockClient::new(&f.e, &f.g).allow(&f.l, &false);
+    f.mature();
     f.e.mock_auths(&[]);
     let transfer = MockAuthInvoke {
         contract: &f.a,
@@ -330,71 +372,28 @@ fn repayment_tree_has_payer_no_lender_and_exits_ignore_registry() {
     }]);
     f.c().withdraw(&100, &f.l, &f.l, &f.l);
 }
-// [유형: 계약 단위 · Mock 의존성]
-// 검증 대상: 발생 이자 상환 경로에서 대여자와 지급자 승인 요구를 확인한다.
-// 사전 조건: 경과 이자 기준 상환을 처리하는 Market Mock과 활성 채권을 준비한다.
-// 실행: 지급자·대여자 승인 조합을 바꾸어 할인 상환한다.
-// 기대 결과: 필요한 양측 동의가 있을 때만 경과 금액 정산이 가능하다.
+// [정산 제한] 고정 Market을 통한 호출도 만기 전 상환·부분 상환·할인 상환은 허용하지 않는다.
 #[test]
-fn accrued_repayment_requires_lender_and_payer() {
+fn settlement_rejects_early_partial_or_discounted_payment() {
     let f = F::new();
     f.fund();
     f.open();
-    f.e.mock_auths(&[]);
-    assert!(MarketClient::new(&f.e, &f.m)
-        .try_accrued(&f.v, &f.b, &f.b, &510)
-        .is_err());
-    let transfers = [MockAuthInvoke {
-        contract: &f.a,
-        fn_name: "transfer",
-        args: (&f.b, &f.v, 510i128).into_val(&f.e),
-        sub_invokes: &[],
-    }];
-    let settlements = [MockAuthInvoke {
-        contract: &f.v,
-        fn_name: "settle",
-        args: (&f.b, &f.b, 510i128, 0i128).into_val(&f.e),
-        sub_invokes: &transfers,
-    }];
-    let payer_tree = MockAuthInvoke {
-        contract: &f.m,
-        fn_name: "accrued",
-        args: (&f.v, &f.b, &f.b, 510i128).into_val(&f.e),
-        sub_invokes: &settlements,
-    };
-    let lender_tree = MockAuthInvoke {
-        sub_invokes: &[],
-        ..payer_tree.clone()
-    };
-    f.e.mock_auths(&[MockAuth {
-        address: &f.b,
-        invoke: &payer_tree,
-    }]);
-    assert!(MarketClient::new(&f.e, &f.m)
-        .try_accrued(&f.v, &f.b, &f.b, &510)
-        .is_err());
-    f.e.mock_auths(&[MockAuth {
-        address: &f.l,
-        invoke: &lender_tree,
-    }]);
-    assert!(MarketClient::new(&f.e, &f.m)
-        .try_accrued(&f.v, &f.b, &f.b, &510)
-        .is_err());
-    f.e.mock_auths(&[
-        MockAuth {
-            address: &f.l,
-            invoke: &lender_tree,
-        },
-        MockAuth {
-            address: &f.b,
-            invoke: &payer_tree,
-        },
-    ]);
-    MarketClient::new(&f.e, &f.m).accrued(&f.v, &f.b, &f.b, &510);
-    let auth = f.e.auths();
-    assert!(auth.iter().any(|(a, _)| a == &f.l));
-    assert!(auth.iter().any(|(a, _)| a == &f.b));
-    assert_eq!(f.c().total_assets(), 1010);
+    let market = MarketClient::new(&f.e, &f.m);
+    assert_eq!(
+        market.try_settle_amount(&f.v, &f.b, &f.b, &550, &0),
+        Err(Ok(Error::InvalidSettlement.into()))
+    );
+    f.mature();
+    for (paid, remaining) in [(100, 450), (510, 0), (551, 0)] {
+        assert_eq!(
+            market.try_settle_amount(&f.v, &f.b, &f.b, &paid, &remaining),
+            Err(Ok(Error::InvalidSettlement.into()))
+        );
+        assert_eq!(f.c().outstanding(), 550);
+        assert_eq!(f.c().available_cash(), 500);
+    }
+    market.repay(&f.v, &f.b, &f.b);
+    assert_eq!(f.c().total_assets(), 1050);
 }
 // [유형: 계약 단위 · Mock 의존성]
 // 검증 대상: 직접·위임 지분 이전 모두 수령자 정책을 적용하는지 확인한다.
@@ -406,13 +405,16 @@ fn transfer_and_transfer_from_both_enforce_recipient_policy() {
     let f = F::new();
     f.fund();
     let to: MuxedAddress = f.b.clone().into();
-    assert!(f.c().try_transfer(&f.l, &to, &100).is_err());
-    f.c().approve(&f.l, &f.b, &100, &1000);
-    assert!(f.c().try_transfer_from(&f.b, &f.l, &f.b, &100).is_err());
-    assert_eq!(f.c().allowance(&f.l, &f.b), 100);
+    assert!(f.c().try_transfer(&f.l, &to, &(100 * SHARE)).is_err());
+    f.c().approve(&f.l, &f.b, &(100 * SHARE), &1000);
+    assert!(f
+        .c()
+        .try_transfer_from(&f.b, &f.l, &f.b, &(100 * SHARE))
+        .is_err());
+    assert_eq!(f.c().allowance(&f.l, &f.b), 100 * SHARE);
     RegistryMockClient::new(&f.e, &f.g).allow(&f.b, &true);
-    f.c().transfer_from(&f.b, &f.l, &f.b, &100);
-    assert_eq!(f.c().balance(&f.b), 100);
+    f.c().transfer_from(&f.b, &f.l, &f.b, &(100 * SHARE));
+    assert_eq!(f.c().balance(&f.b), 100 * SHARE);
     assert_eq!(f.c().allowance(&f.l, &f.b), 0);
     f.c().withdraw(&50, &f.b, &f.b, &f.b);
 }
@@ -426,7 +428,7 @@ fn delegated_exit_needs_allowance_and_signature() {
     let f = F::new();
     f.fund();
     assert!(f.c().try_withdraw(&100, &f.b, &f.l, &f.b).is_err());
-    f.c().approve(&f.l, &f.b, &100, &1000);
+    f.c().approve(&f.l, &f.b, &(100 * SHARE), &1000);
     f.e.mock_auths(&[]);
     assert!(f.c().try_withdraw(&100, &f.b, &f.l, &f.b).is_err());
     let root = MockAuthInvoke {
@@ -459,13 +461,14 @@ fn sac_freeze_rolls_back_debt_and_shares() {
     assert_eq!(f.c().outstanding(), 0);
     a.set_authorized(&f.b, &true);
     f.open();
+    f.mature();
     a.set_authorized(&f.v, &false);
     assert!(MarketClient::new(&f.e, &f.m)
         .try_repay(&f.v, &f.b, &f.b)
         .is_err());
     assert_eq!(f.c().outstanding(), 550);
     assert!(f.c().try_withdraw(&100, &f.l, &f.l, &f.l).is_err());
-    assert_eq!(f.c().balance(&f.l), 1000);
+    assert_eq!(f.c().balance(&f.l), 1000 * SHARE);
 }
 // [유형: 계약 단위 · Mock 의존성 · 회계·반올림]
 // 검증 대상: 예상 입출금의 반올림 방향과 보유자별 채권 분리를 검사한다.
@@ -479,7 +482,7 @@ fn previews_round_correctly_and_positions_are_separate() {
     f.open();
     assert!(f.c().preview_withdraw(&100) >= f.c().convert_to_shares(&100));
     assert!(f.c().preview_mint(&100) >= f.c().convert_to_assets(&100));
-    assert_eq!(f.c().mint(&100, &f.l, &f.l, &f.l), 105);
+    assert_eq!(f.c().mint(&(100 * SHARE), &f.l, &f.l, &f.l), 100);
     assert!(f.c().try_deposit(&-1, &f.l, &f.l, &f.l).is_err());
     RouterClient::new(&f.e, &f.r).open(&f.m, &f.v, &f.b, &10, &11);
     let other = Address::generate(&f.e);
@@ -517,26 +520,28 @@ fn actual_shares_enter_and_leave_collateral_vault() {
     c.deposit(&100);
     assert_eq!(c.total_assets(), 100);
     c.withdraw(&100);
-    assert_eq!(f.c().balance(&f.l), 1000);
+    assert_eq!(f.c().balance(&f.l), 1000 * SHARE);
 }
-// [유형: 계약 단위 · Mock 의존성 · 회계·반올림]
-// 검증 대상: 기부 뒤 소액 예치 거부와 직접·위임 소각의 총공급량 감소를 확인한다.
-// 사전 조건: 공급량 0인 Vault에 현금을 먼저 기부한 경우와 정상 지분 보유 경우를 준비한다.
-// 실행: 지분 0이 되는 소액 예치를 거부하고 직접·위임 소각을 실행한다.
-// 기대 결과: 빈 지분 발행으로 현금을 잃지 않으며 소각량만큼 총공급량이 감소한다.
+// [기부·소각] 직접 SAC 기부는 지분 가격·출금 현금에 포함하지 않고, 소각은 총지분만 줄인다.
 #[test]
-fn donation_rounding_and_supply_limits_do_not_break_deposits() {
+fn donation_does_not_change_price_cash_or_initial_share_issuance() {
     let f = F::new();
     token::Client::new(&f.e, &f.a).transfer(&f.l, &f.v, &1000);
-    assert!(f.c().try_deposit(&1, &f.l, &f.l, &f.l).is_err());
-    assert_eq!(f.c().total_supply(), 0);
+    assert_eq!(f.c().total_assets(), 0);
+    assert_eq!(f.c().available_cash(), 0);
+    assert_eq!(f.c().deposit(&1, &f.l, &f.l, &f.l), SHARE);
+    assert_eq!(f.c().convert_to_assets(&SHARE), 1);
+    assert_eq!(f.c().max_withdraw(&f.l), 1);
+    assert_eq!(f.c().redeem(&SHARE, &f.l, &f.l, &f.l), 1);
+    assert_eq!(token::Client::new(&f.e, &f.a).balance(&f.v), 1000);
+    assert_eq!(f.c().available_cash(), 0);
     let f = F::new();
     f.fund();
-    f.c().burn(&f.l, &10);
-    assert_eq!(f.c().total_supply(), 990);
-    f.c().approve(&f.l, &f.b, &10, &1000);
-    f.c().burn_from(&f.b, &f.l, &10);
-    assert_eq!(f.c().total_supply(), 980);
+    f.c().burn(&f.l, &(10 * SHARE));
+    assert_eq!(f.c().total_supply(), 990 * SHARE);
+    f.c().approve(&f.l, &f.b, &(10 * SHARE), &1000);
+    f.c().burn_from(&f.b, &f.l, &(10 * SHARE));
+    assert_eq!(f.c().total_supply(), 980 * SHARE);
 }
 
 // [유형: 실제 WASM 표준 인터페이스]
@@ -556,11 +561,12 @@ fn compiled_wasm_supports_standard_vault_and_token_paths() {
             f.a.clone(),
             f.m.clone(),
             f.g.clone(),
-            u64::MAX,
+            f.maturity,
             NavPolicy {
                 adapter: f.g.clone(),
                 floor: 9_500_000,
             },
+            f.c().terms(),
         ),
     );
     token::StellarAssetClient::new(&f.e, &f.a).set_authorized(&v, &true);
@@ -568,9 +574,10 @@ fn compiled_wasm_supports_standard_vault_and_token_paths() {
     let c = LendingVaultClient::new(&f.e, &v);
     c.deposit(&1000, &f.l, &f.l, &f.l);
     RouterClient::new(&f.e, &f.r).open(&f.m, &v, &f.b, &500, &550);
-    assert_eq!(c.total_assets(), 1050);
+    assert_eq!(c.total_assets(), 1000);
     assert_eq!(c.max_withdraw(&f.l), 500);
     c.withdraw(&100, &f.l, &f.l, &f.l);
+    f.mature();
     MarketClient::new(&f.e, &f.m).repay(&v, &f.b, &f.b);
     assert_eq!(c.outstanding(), 0);
     assert_eq!(c.total_assets(), 950);
@@ -599,9 +606,9 @@ fn deposit_and_mint_require_lender_as_sender_and_receiver() {
     assert_eq!(cash.balance(&f.l), before);
     assert_eq!(cash.balance(&f.v), 0);
     assert_eq!(c.total_supply(), 0);
-    assert_eq!(c.deposit(&10, &f.l, &f.l, &f.l), 10);
-    assert_eq!(c.mint(&10, &f.l, &f.l, &f.l), 10);
-    assert_eq!(c.balance(&f.l), 20);
+    assert_eq!(c.deposit(&10, &f.l, &f.l, &f.l), 10 * SHARE);
+    assert_eq!(c.mint(&(10 * SHARE), &f.l, &f.l, &f.l), 10);
+    assert_eq!(c.balance(&f.l), 20 * SHARE);
 }
 
 // NAV 하한 미달은 입금·발행만 막고 지분 잔고와 기존 환매는 유지한다.
@@ -621,8 +628,258 @@ fn nav_floor_blocks_new_deposits_but_preserves_exit() {
         c.try_mint(&10, &f.l, &f.l, &f.l),
         Err(Ok(Error::NavUnavailable.into()))
     );
-    assert_eq!(c.balance(&f.l), 1000);
+    assert_eq!(c.balance(&f.l), 1000 * SHARE);
     c.withdraw(&100, &f.l, &f.l, &f.l);
     RegistryMockClient::new(&f.e, &f.g).set_nav(&9_500_000);
     c.deposit(&10, &f.l, &f.l, &f.l);
+}
+
+// [현재 채권·수수료] 360/365 기준 모두 현재 이자만 평가하고 만기 이후 더 늘리지 않는다.
+#[test]
+fn current_accrual_and_fee_follow_weighted_draws_without_market_callbacks() {
+    for basis in [360u32, 365] {
+        let f = F::with_terms(LendingTerms {
+            apr: 1000,
+            year_basis_days: basis,
+            fee_bps: 1000,
+        });
+        f.fund();
+        f.open();
+        let c = f.c();
+        assert_eq!(c.decimals(), 13);
+        assert_eq!(c.totalBorrows(), 500);
+        assert_eq!(c.accruedFees(), 0);
+        assert_eq!(c.total_assets(), 1000);
+        f.e.ledger().set_timestamp(START + basis as u64 * DAY / 2);
+        assert_eq!(c.totalBorrows(), 525);
+        assert_eq!(c.accruedFees(), 2); // 25 × 10% = 2.5, 내림
+        assert_eq!(c.total_assets(), 1023);
+        assert_eq!(c.preview_redeem(&(100 * SHARE)), 102);
+        assert_eq!(c.preview_mint(&(100 * SHARE)), 103);
+        RouterClient::new(&f.e, &f.r).open(&f.m, &f.v, &f.b, &100, &105);
+        assert_eq!(c.position_due(&f.b), 655); // 500의 1년 이자 50 + 100의 반년 이자 5
+        assert_eq!(c.totalBorrows(), 625);
+        assert_eq!(c.total_assets(), 1023);
+        for timestamp in [f.maturity, f.maturity + 100 * DAY] {
+            f.e.ledger().set_timestamp(timestamp);
+            assert_eq!(c.totalBorrows(), 655);
+            assert_eq!(c.accruedFees(), 5);
+            assert_eq!(c.total_assets(), 1050);
+        }
+        let before = token::Client::new(&f.e, &f.a).balance(&f.l);
+        MarketClient::new(&f.e, &f.m).repay_with_fee(&f.v, &f.b, &f.b, &f.l, &5);
+        assert_eq!(c.totalBorrows(), 0);
+        assert_eq!(c.accruedFees(), 0);
+        assert_eq!(c.available_cash(), 1050);
+        assert_eq!(c.total_assets(), 1050);
+        assert_eq!(token::Client::new(&f.e, &f.a).balance(&f.l), before + 5);
+    }
+}
+
+// [합계 반올림] 개별 P2의 올림 합계를 미리 평가하지 않고 전체 현재 이자를 한 번만 내림한다.
+#[test]
+fn aggregate_floor_and_individual_ceil_reconcile_after_full_settlement() {
+    let f = F::with_terms(LendingTerms {
+        apr: 1,
+        year_basis_days: 360,
+        fee_bps: 0,
+    });
+    f.fund();
+    let other = Address::generate(&f.e);
+    let token = token::StellarAssetClient::new(&f.e, &f.a);
+    token.set_authorized(&other, &true);
+    token.mint(&other, &1);
+    let r = RouterClient::new(&f.e, &f.r);
+    for holder in [&f.b, &other] {
+        r.open(&f.m, &f.v, holder, &1, &2);
+    }
+    f.mature();
+    assert_eq!(f.c().outstanding(), 4);
+    assert_eq!(f.c().totalBorrows(), 2);
+    assert_eq!(f.c().total_assets(), 1000);
+    MarketClient::new(&f.e, &f.m).repay(&f.v, &f.b, &f.b);
+    assert_eq!(f.c().totalBorrows(), 1);
+    assert_eq!(f.c().total_assets(), 1001);
+    MarketClient::new(&f.e, &f.m).repay(&f.v, &other, &other);
+    assert_eq!(f.c().totalBorrows(), 0);
+    assert_eq!(f.c().outstanding(), 0);
+    assert_eq!(f.c().total_assets(), 1002);
+}
+
+// [OZ 가상 지분] 1 최소 지분의 환매가 0 자산이면 지분만 소각하며, 초기 환산은 자산 1:지분 10^6이다.
+#[test]
+fn virtual_offset_and_zero_asset_redemption_match_erc4626_rounding() {
+    let f = F::new();
+    f.fund();
+    let c = f.c();
+    assert_eq!(c.convert_to_shares(&1), SHARE);
+    assert_eq!(c.convert_to_assets(&1), 0);
+    assert_eq!(c.preview_mint(&1), 1);
+    assert_eq!(c.preview_withdraw(&1), SHARE);
+    let before = c.total_supply();
+    assert_eq!(c.redeem(&1, &f.l, &f.l, &f.l), 0);
+    assert_eq!(c.total_supply(), before - 1);
+    assert_eq!(c.available_cash(), 1000);
+    // 충분한 현금을 먼저 공급하고 지분 대부분을 소각하면 최소 자산 예치의 계산 지분이 0이 된다.
+    token::StellarAssetClient::new(&f.e, &f.a).mint(&f.l, &2_000_000);
+    c.deposit(&2_000_000, &f.l, &f.l, &f.l);
+    c.burn(&f.l, &(c.balance(&f.l) - 1));
+    let before = c.available_cash();
+    assert_eq!(c.preview_deposit(&1), 0);
+    assert_eq!(c.deposit(&1, &f.l, &f.l, &f.l), 0);
+    assert_eq!(c.total_supply(), 1);
+    assert_eq!(c.available_cash(), before + 1);
+}
+
+// [큰 금액] U256 환산과 i128 공급량 여유를 함께 검사하고 한도를 넘은 입금은 롤백한다.
+#[test]
+fn large_amounts_reserve_virtual_shares_and_keep_conversions_in_range() {
+    let f = F::new();
+    let c = f.c();
+    let limit = c.max_deposit(&f.l);
+    assert!(limit > i64::MAX as i128);
+    token::StellarAssetClient::new(&f.e, &f.a).mint(&f.l, &limit);
+    assert_eq!(c.deposit(&limit, &f.l, &f.l, &f.l), limit * SHARE);
+    let mint_room = c.max_mint(&f.l);
+    if mint_room > 0 {
+        c.mint(&mint_room, &f.l, &f.l, &f.l);
+    }
+    assert_eq!(c.total_supply(), i128::MAX - VIRTUAL_SHARES);
+    assert_eq!(c.max_deposit(&f.l), 0);
+    assert_eq!(c.max_mint(&f.l), 0);
+    let before = (c.available_cash(), c.total_supply());
+    assert_eq!(
+        c.try_deposit(&1, &f.l, &f.l, &f.l),
+        Err(Ok(Error::Overflow.into()))
+    );
+    assert_eq!((c.available_cash(), c.total_supply()), before);
+    let shares = c.max_redeem(&f.l);
+    let expected = c.preview_redeem(&shares);
+    assert_eq!(c.redeem(&shares, &f.l, &f.l, &f.l), expected);
+}
+
+// [회계 일치] 지정 Market도 잘못된 P2를 적을 수 없고 누락된 원금 장부를 0 채무로 취급하지 않는다.
+#[test]
+fn mismatched_p2_and_missing_accrual_fail_closed() {
+    let f = F::new();
+    f.fund();
+    assert_eq!(
+        RouterClient::new(&f.e, &f.r).try_open(&f.m, &f.v, &f.b, &500, &551),
+        Err(Ok(Error::AccountingMismatch.into()))
+    );
+    assert_eq!(f.c().available_cash(), 1000);
+    f.open();
+    f.e.as_contract(&f.v, || f.e.storage().persistent().remove(&Key::Accrual));
+    assert_eq!(
+        f.c().try_total_assets(),
+        Err(Ok(Error::MissingAccounting.into()))
+    );
+}
+
+// [TTL] 현금·P2·전체/개별 원금 가중합 모두 Keeper 호출로 갱신하고 상환 시 개별 장부는 제거한다.
+#[test]
+fn keep_alive_retains_all_accounting_keys_and_settlement_removes_holder_keys() {
+    use soroban_sdk::testutils::storage::Persistent;
+    let f = F::new();
+    f.fund();
+    f.open();
+    f.e.ledger()
+        .set_sequence_number(f.e.ledger().sequence() + 450_001);
+    f.c().keep_alive(&f.b);
+    f.e.as_contract(&f.v, || {
+        for key in [
+            Key::Cash,
+            Key::Debt,
+            Key::Accrual,
+            Key::Position(f.b.clone()),
+            Key::HolderAccrual(f.b.clone()),
+        ] {
+            assert!(f.e.storage().persistent().get_ttl(&key) > 490_000);
+        }
+    });
+    f.mature();
+    MarketClient::new(&f.e, &f.m).repay(&f.v, &f.b, &f.b);
+    f.e.as_contract(&f.v, || {
+        assert!(!f.e.storage().persistent().has(&Key::Position(f.b.clone())));
+        assert!(!f
+            .e
+            .storage()
+            .persistent()
+            .has(&Key::HolderAccrual(f.b.clone())));
+    });
+    assert_eq!(f.c().totalBorrows(), 0);
+}
+
+// [환매 한도] 유휴 현금 기준 max_redeem의 직전·정확한 경계는 성공하고 초과는 전체 상태를 보존한다.
+#[test]
+fn redemption_cash_boundary_matches_preview_and_burns_exact_shares() {
+    for delta in [-1i128, 0, 1] {
+        let f = F::new();
+        f.fund();
+        f.open();
+        f.e.ledger().set_timestamp(START + 180 * DAY);
+        let c = f.c();
+        let max = c.max_redeem(&f.l);
+        let requested = max + delta;
+        let expected = c.preview_redeem(&requested);
+        let token = token::Client::new(&f.e, &f.a);
+        let before = (
+            c.available_cash(),
+            c.total_supply(),
+            c.balance(&f.l),
+            token.balance(&f.l),
+        );
+        if delta > 0 {
+            assert_eq!(
+                c.try_redeem(&requested, &f.l, &f.l, &f.l),
+                Err(Ok(Error::InsufficientCash.into()))
+            );
+            assert_eq!(
+                (
+                    c.available_cash(),
+                    c.total_supply(),
+                    c.balance(&f.l),
+                    token.balance(&f.l)
+                ),
+                before
+            );
+        } else {
+            assert_eq!(c.redeem(&requested, &f.l, &f.l, &f.l), expected);
+            assert_eq!(c.available_cash(), before.0 - expected);
+            assert_eq!(c.total_supply(), before.1 - requested);
+            assert_eq!(c.balance(&f.l), before.2 - requested);
+            assert_eq!(token.balance(&f.l), before.3 + expected);
+        }
+    }
+}
+
+// [예치 후 기부] 기존 지분의 환산·환매 한도는 직접 기부 전후 같고 전액 환매해도 기부만 남는다.
+#[test]
+fn donation_after_deposit_preserves_previews_and_full_redemption_leaves_donation() {
+    let f = F::new();
+    f.fund();
+    let c = f.c();
+    let shares = c.balance(&f.l);
+    let before = (
+        c.preview_redeem(&shares),
+        c.preview_deposit(&1),
+        c.max_redeem(&f.l),
+        c.max_withdraw(&f.l),
+    );
+    let token = token::Client::new(&f.e, &f.a);
+    token.transfer(&f.l, &f.v, &77);
+    assert_eq!(
+        (
+            c.preview_redeem(&shares),
+            c.preview_deposit(&1),
+            c.max_redeem(&f.l),
+            c.max_withdraw(&f.l)
+        ),
+        before
+    );
+    assert_eq!(c.redeem(&shares, &f.l, &f.l, &f.l), before.0);
+    assert_eq!(c.total_supply(), 0);
+    assert_eq!(c.total_assets(), 0);
+    assert_eq!(c.available_cash(), 0);
+    assert_eq!(token.balance(&f.v), 77);
 }

@@ -25,6 +25,8 @@ const MR: &[u8] = include_bytes!("../../artifacts/radius_market_registry.wasm");
 const NAV_ADAPTER: &[u8] = include_bytes!("../../artifacts/radius_price_feed_adapter.wasm");
 const MF: &[u8] = include_bytes!("../../artifacts/radius_market_factory.wasm");
 const DAY: u64 = 86400;
+// Ethereum과 동일한 LV 추가 정밀도 6자리. 현금 SAC 7자리와 지분 13자리를 구분한다.
+const SHARE_SCALE: i128 = 1_000_000;
 const CV: &[u8] = include_bytes!("../../artifacts/radius_collateral_vault.wasm");
 const LV: &[u8] = include_bytes!("../../artifacts/radius_lending_vault.wasm");
 const MARKET: &[u8] = include_bytes!("../../artifacts/radius_repo_market.wasm");
@@ -349,7 +351,7 @@ fn real_factories_open_repay_and_exit() {
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.a), 1_000_000);
     assert_eq!(
         LendingClient::new(&f.e, &f.lv).withdraw(&1000, &f.b, &f.b, &f.b),
-        1000
+        (1000 * 100001 * SHARE_SCALE + 100090) / 100091
     );
     assert_eq!(f.market().debtOf(&f.a), 0);
 }
@@ -534,7 +536,7 @@ fn price_and_act360_reference_cases() {
     let f = F::new();
     let adapter = PriceAdapterClient::new(&f.e, &f.adapter);
     assert_eq!(adapter.quote(&f.coll, &f.cash, &12345), 12345);
-    assert_eq!(adapter.quote(&f.lv, &f.cash, &100), 100);
+    assert_eq!(adapter.quote(&f.lv, &f.cash, &(100 * SHARE_SCALE)), 100);
     for days in [1u64, 7, 30, 365] {
         for rate in [0u32, 1, 100, 1200, 10000] {
             let principal = 123456789i128;
@@ -720,8 +722,8 @@ fn review_revoked_holder_can_repay_and_receive_own_lender_shares() {
     RepoRouterClient::new(&f.e, &f.router).open(
         &f.b,
         &market,
-        &10000,
-        &10000,
+        &(10000 * SHARE_SCALE),
+        &(10000 * SHARE_SCALE),
         &8000,
         &params.maturity,
     );
@@ -734,13 +736,13 @@ fn review_revoked_holder_can_repay_and_receive_own_lender_shares() {
     let cv = radius_collateral_vault::CollateralVaultClient::new(&f.e, &share_vault);
     assert_eq!(m.debtOf(&f.b), 0);
     assert_eq!(cv.allocation(&market), 0);
-    assert_eq!(cv.unencumbered(), 10000);
+    assert_eq!(cv.unencumbered(), 10000 * SHARE_SCALE);
     let shares = token::Client::new(&f.e, &f.lv);
     let owner_before = shares.balance(&f.b);
-    RepoRouterClient::new(&f.e, &f.router).withdraw(&f.b, &market, &10000);
+    RepoRouterClient::new(&f.e, &f.router).withdraw(&f.b, &market, &(10000 * SHARE_SCALE));
     assert_eq!(cv.unencumbered(), 0);
     assert_eq!(shares.balance(&share_vault), 0);
-    assert_eq!(shares.balance(&f.b), owner_before + 10000);
+    assert_eq!(shares.balance(&f.b), owner_before + 10000 * SHARE_SCALE);
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.cv), 10000);
 }
 
@@ -762,7 +764,14 @@ fn three_actual_open_positions_keep_original_tokens_at_the_bottom() {
     let (m2, lv2) = f.create(&p);
     LendingClient::new(&f.e, &lv2).deposit(&20000, &f.third, &f.third, &f.third);
     let bcv = f.share_vault(&f.b, &f.lv);
-    RepoRouterClient::new(&f.e, &f.router).open(&f.b, &m2, &10000, &10000, &8000, &p.maturity);
+    RepoRouterClient::new(&f.e, &f.router).open(
+        &f.b,
+        &m2,
+        &(10000 * SHARE_SCALE),
+        &(10000 * SHARE_SCALE),
+        &8000,
+        &p.maturity,
+    );
     let d = Address::generate(&f.e);
     token::StellarAssetClient::new(&f.e, &f.coll).set_authorized(&d, &true);
     let u = token::StellarAssetClient::new(&f.e, &f.cash);
@@ -779,7 +788,14 @@ fn three_actual_open_positions_keep_original_tokens_at_the_bottom() {
     let (m3, lv3) = f.create(&p);
     LendingClient::new(&f.e, &lv3).deposit(&20000, &d, &d, &d);
     let ccv = f.share_vault(&f.third, &lv2);
-    RepoRouterClient::new(&f.e, &f.router).open(&f.third, &m3, &10000, &10000, &7000, &p.maturity);
+    RepoRouterClient::new(&f.e, &f.router).open(
+        &f.third,
+        &m3,
+        &(10000 * SHARE_SCALE),
+        &(10000 * SHARE_SCALE),
+        &7000,
+        &p.maturity,
+    );
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&bcv), 0);
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&ccv), 0);
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.cv), 10000);
@@ -855,21 +871,31 @@ fn arithmetic_property_sequences_preserve_rounding_and_monotonicity() {
     }
 }
 
-// [유형: 실제 계약 혼합 통합 · 회계·반올림]
-// 검증 대상: 큰 기부로 지분 가격이 오른 경우에도 압류 지분 수량을 과다 올림하지 않는지 검사한다.
-// 사전 조건: 현금 볼트에 큰 금액을 직접 기부해 지분 1개의 가치를 높인다.
-// 실행: 작은 현금 가치들을 압류 지분 수량으로 역환산한다.
-// 기대 결과: 0주가 필요한 경우를 포함해 지급 가치보다 큰 지분을 올림 지급하지 않는다.
+// [기부 격리·반올림] 직접 전송한 현금은 지분 가격과 역환산 수량을 바꾸지 않는다.
 #[test]
-fn share_seizure_conversion_rounds_down_even_after_large_donation() {
-    let f = F::new();
+fn fixed_share_conversion_ignores_direct_cash_donations() {
+    let f = F::wasm();
+    let adapter = radius_fixed_price_adapter::FixedPriceAdapterClient::new(&f.e, &f.adapter);
+    let lv = radius_lending_vault::LendingVaultClient::new(&f.e, &f.lv);
+    let before = (
+        lv.total_assets(),
+        lv.available_cash(),
+        adapter.quote(&f.lv, &f.cash, &(100 * SHARE_SCALE)),
+    );
     token::Client::new(&f.e, &f.cash).transfer(&f.b, &f.lv, &900000);
-    let adapter = PriceAdapterClient::new(&f.e, &f.adapter);
-    assert!(adapter.quote(&f.lv, &f.cash, &1) > 1);
-    assert_eq!(adapter.amount_for_value(&f.lv, &f.cash, &1), 0);
-    for n in [1, 10, 100, 12345] {
-        let shares = adapter.amount_for_value(&f.lv, &f.cash, &n);
-        assert!(adapter.quote(&f.lv, &f.cash, &shares) <= n);
+    assert_eq!(
+        (
+            lv.total_assets(),
+            lv.available_cash(),
+            adapter.quote(&f.lv, &f.cash, &(100 * SHARE_SCALE))
+        ),
+        before
+    );
+    assert_eq!(adapter.quote(&f.lv, &f.cash, &1), 0);
+    for value in [0, 1, 10, 100, 12345] {
+        let shares = adapter.amount_for_value(&f.lv, &f.cash, &value);
+        assert_eq!(shares, value * SHARE_SCALE);
+        assert!(adapter.quote(&f.lv, &f.cash, &shares) <= value);
     }
 }
 
@@ -910,7 +936,7 @@ fn fixed_adapter_values_only_the_immediate_lending_vault() {
     f.open();
     let adapter = FixedPriceAdapterClient::new(&f.e, &f.adapter);
     let vault = LendingClient::new(&f.e, &f.lv);
-    for shares in [0, 1, 123, 999] {
+    for shares in [0, 1, SHARE_SCALE, 123 * SHARE_SCALE, 999 * SHARE_SCALE] {
         assert_eq!(
             adapter.quote(&f.lv, &f.cash, &shares),
             vault.convert_to_assets(&shares)
@@ -1078,7 +1104,7 @@ fn oracle_mode_prices_both_sides_and_resolves_share_underlying() {
     let c = PriceAdapterClient::new(&f.e, &f.adapter);
     assert_eq!(c.quote(&f.coll, &f.cash, &100), 200);
     assert_eq!(c.amount_for_value(&f.coll, &f.cash, &101), 50);
-    assert_eq!(c.quote(&f.lv, &f.cash, &100), 100);
+    assert_eq!(c.quote(&f.lv, &f.cash, &(100 * SHARE_SCALE)), 100);
     MockFeedClient::new(&f.e, &feed_of(&f)).set(
         &OracleAsset::Stellar(f.cash.clone()),
         &Some(PriceData {
@@ -2288,7 +2314,7 @@ fn registry_rechecks_lower_market_terms() {
     let f = F::wasm();
     let registry_address = MarketFactoryClient::new(&f.e, &f.factory).market_registry();
     let registry = radius_market_registry::MarketRegistryClient::new(&f.e, &registry_address);
-    for case in 0..6 {
+    for case in 0..9 {
         let mut config = f.market().config();
         config.depth = 2;
         config.params.collateral = f.lv.clone();
@@ -2300,12 +2326,25 @@ fn registry_rechecks_lower_market_terms() {
             2 => config.params.maturity -= 1,
             3 => config.params.maturity += 1,
             4 => config.params.borrow_ltv = 9200,
-            _ => config.params.borrow_ltv = 9201,
+            5 => config.params.borrow_ltv = 9201,
+            _ => {}
         }
         let market = Address::generate(&f.e);
         let lv = Address::generate(&f.e);
         config.lending_vault = lv.clone();
         f.e.register_at(&market, MARKET, (config.clone(),));
+        let mut lending_terms = radius_repo_types::LendingTerms {
+            apr: config.params.apr,
+            year_basis_days: config.params.year_basis_days,
+            fee_bps: config.protocol_policy.fee_bps,
+        };
+        // 배포 연결은 같아도 지분 평가 조건이 다른 볼트는 등록하면 안 된다.
+        match case {
+            6 => lending_terms.apr += 1,
+            7 => lending_terms.year_basis_days = 365,
+            8 => lending_terms.fee_bps = 1000,
+            _ => {}
+        }
         f.e.register_at(
             &lv,
             LV,
@@ -2316,6 +2355,7 @@ fn registry_rechecks_lower_market_terms() {
                 f.factory.clone(),
                 config.params.maturity,
                 radius_lending_vault::LendingVaultClient::new(&f.e, &f.lv).nav_policy(),
+                lending_terms,
             ),
         );
         assert_eq!(
@@ -3179,3 +3219,6 @@ fn equality_in_shared_market_rolls_back_repay_and_withdraw() {
     assert_eq!(f.market().debtOf(&f.a), 0);
     assert_eq!(cv.allocation(&other), 10000);
 }
+
+#[path = "pricing_parity.rs"]
+mod pricing_parity;

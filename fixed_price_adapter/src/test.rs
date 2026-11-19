@@ -106,13 +106,66 @@ fn unknown_assets_and_negative_amounts_fail_closed() {
     let unknown =
         f.e.register_stellar_asset_contract_v2(Address::generate(&f.e))
             .address();
-    assert!(f.client().try_quote(&unknown, &f.cash, &1).is_err());
-    assert!(f.client().try_quote(&f.collateral, &unknown, &1).is_err());
-    assert!(f.client().try_quote(&f.collateral, &f.cash, &-1).is_err());
-    assert!(f
-        .client()
-        .try_amount_for_value(&f.collateral, &f.cash, &-1)
-        .is_err());
+    for (asset, cash) in [(&unknown, &f.cash), (&f.collateral, &unknown)] {
+        assert_eq!(
+            f.client().try_quote(asset, cash, &1),
+            Err(Ok(Error::UnsupportedAsset.into()))
+        );
+        assert_eq!(
+            f.client().try_amount_for_value(asset, cash, &1),
+            Err(Ok(Error::UnsupportedAsset.into()))
+        );
+    }
+    assert_eq!(
+        f.client().try_quote(&f.collateral, &f.cash, &-1),
+        Err(Ok(Error::InvalidAmount.into()))
+    );
+    assert_eq!(
+        f.client().try_amount_for_value(&f.collateral, &f.cash, &-1),
+        Err(Ok(Error::InvalidAmount.into()))
+    );
+}
+
+// Factory 등록만으로 고정가를 허용하지 않는다. 목록 밖 담보는 0 수량도 양방향 거부한다.
+#[test]
+fn registered_base_sac_outside_fixed_policy_is_rejected() {
+    let f = F::new();
+    let unlisted =
+        f.e.register_stellar_asset_contract_v2(Address::generate(&f.e))
+            .address();
+    DependenciesClient::new(&f.e, &f.factory).set(&unlisted, &AssetKind::BaseSac, &unlisted);
+    for amount in [0, 1] {
+        assert_eq!(
+            f.client().try_quote(&unlisted, &f.cash, &amount),
+            Err(Ok(Error::UnsupportedAsset.into()))
+        );
+        assert_eq!(
+            f.client().try_amount_for_value(&unlisted, &f.cash, &amount),
+            Err(Ok(Error::UnsupportedAsset.into()))
+        );
+    }
+}
+
+// 정식 지분이어도 기초 현금이 고정가 목록에 없으면 평가·역환산을 모두 거부한다.
+#[test]
+fn registered_share_with_unlisted_underlying_is_rejected() {
+    let f = F::new();
+    let share = f.e.register(Dependencies, ());
+    let unlisted =
+        f.e.register_stellar_asset_contract_v2(Address::generate(&f.e))
+            .address();
+    DependenciesClient::new(&f.e, &share).underlying(&unlisted);
+    DependenciesClient::new(&f.e, &f.factory).set(&share, &AssetKind::LendingShare, &f.collateral);
+    for amount in [0, 1, 10] {
+        assert_eq!(
+            f.client().try_quote(&share, &f.cash, &amount),
+            Err(Ok(Error::UnsupportedAsset.into()))
+        );
+        assert_eq!(
+            f.client().try_amount_for_value(&share, &f.cash, &amount),
+            Err(Ok(Error::UnsupportedAsset.into()))
+        );
+    }
 }
 
 // [유형: 지분 평가·반올림]
@@ -139,7 +192,7 @@ fn share_conversion_uses_immediate_vault_and_rounds_down() {
 // 실행: FixedPriceAdapter를 배포한다.
 // 기대 결과: 생성자에서 정책을 거부한다. should_panic은 이 거부가 있어야 테스트가 성공한다는 뜻이다.
 #[test]
-#[should_panic]
+#[should_panic(expected = "Error(Contract, #101)")]
 fn empty_policy_is_rejected() {
     let e = Env::default();
     e.register(
@@ -157,7 +210,7 @@ fn empty_policy_is_rejected() {
 // 실행: FixedPriceAdapter를 배포한다.
 // 기대 결과: 중복 정책을 생성자에서 거부한다.
 #[test]
-#[should_panic]
+#[should_panic(expected = "Error(Contract, #101)")]
 fn duplicate_sac_policy_is_rejected() {
     let f = F::new();
     f.e.register(
@@ -165,6 +218,86 @@ fn duplicate_sac_policy_is_rejected() {
         (FixedAdapterConfig {
             factory: f.factory.clone(),
             assets: soroban_sdk::vec![&f.e, f.cash.clone(), f.cash],
+        },),
+    );
+}
+
+// G 계정 주소는 자산 계약이 아니므로 생성자가 UnsupportedAsset으로 거부한다.
+#[test]
+#[should_panic(expected = "Error(Contract, #115)")]
+fn account_address_policy_is_rejected() {
+    let f = F::new();
+    let account = Address::from_str(
+        &f.e,
+        "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+    );
+    f.e.register(
+        FixedPriceAdapter,
+        (FixedAdapterConfig {
+            factory: f.factory,
+            assets: soroban_sdk::vec![&f.e, account],
+        },),
+    );
+}
+
+// 일반 컨트랙트가 자산 인터페이스를 흉내 내도 SAC 목록에는 등록할 수 없다.
+#[test]
+#[should_panic(expected = "Error(Contract, #115)")]
+fn non_sac_contract_policy_is_rejected() {
+    let f = F::new();
+    let non_sac = f.e.register(Dependencies, ());
+    f.e.register(
+        FixedPriceAdapter,
+        (FixedAdapterConfig {
+            factory: f.factory,
+            assets: soroban_sdk::vec![&f.e, non_sac],
+        },),
+    );
+}
+
+// 서로 다른 SAC 16개는 허용하고, 경계의 마지막 자산도 평가할 수 있다.
+#[test]
+fn sixteen_sac_assets_are_supported() {
+    let f = F::new();
+    let mut assets = soroban_sdk::vec![&f.e, f.collateral.clone(), f.cash.clone()];
+    for _ in 2..16 {
+        assets.push_back(
+            f.e.register_stellar_asset_contract_v2(Address::generate(&f.e))
+                .address(),
+        );
+    }
+    let last = assets.last().unwrap();
+    DependenciesClient::new(&f.e, &f.factory).set(&last, &AssetKind::BaseSac, &last);
+    let adapter = f.e.register(
+        FixedPriceAdapter,
+        (FixedAdapterConfig {
+            factory: f.factory,
+            assets: assets.clone(),
+        },),
+    );
+    let client = FixedPriceAdapterClient::new(&f.e, &adapter);
+    assert_eq!(client.config().assets, assets);
+    assert_eq!(client.quote(&last, &f.cash, &123), 123);
+    assert_eq!(client.amount_for_value(&last, &f.cash, &123), 123);
+}
+
+// 중복 없는 유효 SAC라도 17개면 목록 상한 오류로 배포를 거부한다.
+#[test]
+#[should_panic(expected = "Error(Contract, #101)")]
+fn seventeen_sac_assets_are_rejected() {
+    let f = F::new();
+    let mut assets = soroban_sdk::vec![&f.e, f.collateral.clone(), f.cash.clone()];
+    for _ in 2..17 {
+        assets.push_back(
+            f.e.register_stellar_asset_contract_v2(Address::generate(&f.e))
+                .address(),
+        );
+    }
+    f.e.register(
+        FixedPriceAdapter,
+        (FixedAdapterConfig {
+            factory: f.factory,
+            assets,
         },),
     );
 }

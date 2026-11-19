@@ -43,6 +43,15 @@ pub struct MarketParams {
 // 기존 Rust 호출부의 타입 별칭. 생성 요청은 위 9개 필드만 사용한다.
 pub type MarketRequest = MarketParams;
 
+// LendingVault가 Market 역호출 없이 현재 채권과 수수료를 계산하는 배포 고정 조건.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LendingTerms {
+    pub apr: u32,
+    pub year_basis_days: u32,
+    pub fee_bps: u32,
+}
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CollateralProfile {
@@ -217,6 +226,8 @@ pub enum Error {
     NoDebt = 124,
     /// 압류 진행 중에는 상환할 수 없다.
     SeizureInProgress = 125,
+    /// 기초 담보 NAV 조회 실패 또는 하한 미달로 신규 진입을 거부한다.
+    NavUnavailable = 126,
 }
 // 조건이 거짓이면 지정된 프로토콜 오류로 호출을 중단한다.
 pub fn require(e: &Env, ok: bool, err: Error) {
@@ -329,6 +340,11 @@ pub trait Collateral {
 }
 #[contractclient(name = "LendingClient")]
 pub trait Lending {
+    fn terms(e: Env) -> LendingTerms;
+    #[allow(non_snake_case)]
+    fn totalBorrows(e: Env) -> i128;
+    #[allow(non_snake_case)]
+    fn accruedFees(e: Env) -> i128;
     fn nav_policy(e: Env) -> NavPolicy;
     fn market(e: Env) -> Address;
     fn lender(e: Env) -> Address;
@@ -359,6 +375,8 @@ pub trait Market {
     // Ethereum과 동일하게 현재 시각이 만기 이상인지 조회한다.
     #[allow(non_snake_case)]
     fn isMatured(e: Env) -> bool;
+    #[allow(non_snake_case)]
+    fn navAboveFloor(e: Env) -> bool;
     fn repay(e: Env, account: Address, payer: Address) -> i128;
     #[allow(non_snake_case)]
     fn debtOf(e: Env, account: Address) -> i128;

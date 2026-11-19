@@ -226,12 +226,17 @@ impl MarketRegistry {
         let c = MarketClient::new(&e, &market).config();
         check(&e, c.market_factory == factory, Error::InvalidConfig);
         let lv = LendingClient::new(&e, &c.lending_vault);
+        // 지분 평가용 금리·일수·수수료도 Market의 불변 조건과 같아야 한다.
+        let terms = lv.terms();
         check(
             &e,
             lv.market() == market
                 && lv.query_asset() == c.params.asset
                 && lv.maturity() == c.params.maturity
-                && lv.lender() == c.params.lender,
+                && lv.lender() == c.params.lender
+                && terms.apr == c.params.apr
+                && terms.year_basis_days == c.params.year_basis_days
+                && terms.fee_bps == c.protocol_policy.fee_bps,
             Error::InvalidConfig,
         );
         check(
