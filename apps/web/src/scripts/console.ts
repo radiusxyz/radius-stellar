@@ -30,7 +30,7 @@ const actions:Record<string,{label:string;help:string;amount?:boolean;principal?
  deposit_collateral:{label:'담보 / 지분 예치 → CollateralVault',help:'보유자의 담보를 자유 잔액으로 예치합니다. 재담보 시장에서는 현금이 아닌 하위 DV 지분 수량입니다.',amount:true,signer:'holder'},
  open:{label:'Repo 개시 · 담보 잠금 + 원금 지급',help:'이미 예치된 자유 담보를 사용합니다(deposit_amount=0). 현재 상환 완료 포지션을 같은 시장에서 재개시할 수 없으므로 새 시장을 만드세요.',amount:true,principal:true,signer:'holder'},
  repay:{label:'만기 이후 전액 상환',help:'선택한 납부자가 차입자의 잔여 채무 전액을 대신 상환합니다. 만기 이후에만 가능하며 납부자가 서명합니다.',actor:true,signer:'actor'},
- withdraw_collateral:{label:'자유 담보 인출',help:'담보 볼트의 자유 잔액만 보유자에게 돌려줍니다. 동결 중이면 전송 실패를 확인할 수 있습니다.',amount:true,signer:'holder'},
+ withdraw_collateral:{label:'자유 담보 인출',help:'Router를 통해 자유 담보를 인출하고 관련 기존 채무의 건전성을 검사합니다. 부족·가격 오류 시 전체 취소됩니다.',amount:true,signer:'holder'},
  withdraw_cash:{label:'대여자 현금 인출',help:'대여자가 가진 지분 가치와 볼트의 유휴 현금 한도 내에서 출금합니다.',amount:true,signer:'lender'},
  margin:{label:'담보 부족 검사',help:'실제 잔고를 동기화하고 담보가 부족하면 보충 기한을 기록합니다.',signer:'holder'},
  top_up:{label:'자유 담보 추가 배정',help:'미리 예치한 자유 담보를 현재 시장에 추가로 잠급니다. 부족분이 해소되면 보충 기한이 해제됩니다.',amount:true,signer:'holder'},

@@ -74,6 +74,22 @@ fn batch_config(e: &Env, market: &Address, holder: &Address) -> (MarketConfig, A
     );
     (c, v)
 }
+// 변경 전후 배정을 합쳐, 동기화로 배정이 사라진 마켓도 검사 대상에 남긴다.
+fn collect_markets(e: &Env, vault: &Address, markets: &mut Map<Address, bool>) {
+    for a in CollateralClient::new(e, vault).allocations().iter() {
+        markets.set(a.market, true);
+    }
+}
+// 모든 CV 호출이 끝난 뒤 실행하여 CV → Market → CV 재진입을 피한다.
+fn check_markets(e: &Env, holder: &Address, markets: &Map<Address, bool>) {
+    for (market, _) in markets.iter() {
+        require(
+            e,
+            MarketClient::new(e, &market).check_account_status(holder),
+            Error::Undercollateralized,
+        );
+    }
+}
 #[contract]
 pub struct RepoRouter;
 #[contractimpl]
@@ -98,6 +114,7 @@ impl RepoRouter {
         let mut touched: Map<Address, bool> = Map::new(&e);
         let mut vaults: Vec<Address> = Vec::new(&e);
         let mut locked: Vec<Address> = Vec::new(&e);
+        let mut strict = false;
         for action in actions.iter() {
             let market = match &action {
                 BatchAction::Deposit(m, _)
@@ -108,6 +125,7 @@ impl RepoRouter {
             };
             let (c, v) = batch_config(&e, &market, &holder);
             if !vaults.contains(&v) {
+                collect_markets(&e, &v, &mut touched);
                 vaults.push_back(v.clone());
             }
             if !touched.contains_key(market.clone()) {
@@ -117,7 +135,10 @@ impl RepoRouter {
             let mc = MarketClient::new(&e, &market);
             match action {
                 BatchAction::Deposit(_, amount) => vc.deposit(&amount),
-                BatchAction::Withdraw(_, amount) => vc.withdraw(&amount),
+                BatchAction::Withdraw(_, amount) => {
+                    strict = true;
+                    vc.withdraw(&amount);
+                }
                 BatchAction::Lock(_, amount) => {
                     if let Some(p) = mc.position(&holder) {
                         require(&e, p.due > 0, Error::NoPosition);
@@ -131,6 +152,7 @@ impl RepoRouter {
                     }
                 }
                 BatchAction::Open(_, principal, maturity) => {
+                    strict = true;
                     config(&e, &market, &holder);
                     require(&e, maturity == c.params.maturity, Error::Maturity);
                     mc.open_position(&holder, &vc.allocation(&market), &principal);
@@ -161,18 +183,15 @@ impl RepoRouter {
                 Error::NoPosition,
             );
         }
-        for (market, opened) in touched.iter() {
-            let mc = MarketClient::new(&e, &market);
-            if let Some(p) = mc.position(&holder) {
-                if p.due > 0 {
-                    if opened {
-                        require(&e, mc.check_position(&holder), Error::Undercollateralized);
-                    }
-                    // Partial cures remain valid and preserve/start the cure period.
-                    mc.check_margin(&holder);
-                }
-            }
+        // 상환·보충만 하는 거래는 가격 장애나 남은 담보 부족으로 막지 않는다.
+        if strict {
+            check_markets(&e, &holder, &touched);
         }
+    }
+    // 출금을 배치와 같은 최종 검사 경로로 보낸다.
+    pub fn withdraw(e: Env, holder: Address, market: Address, amount: i128) {
+        let actions = soroban_sdk::vec![&e, BatchAction::Withdraw(market, amount)];
+        Self::batch(e, holder, actions);
     }
     // 보유자 승인을 받아 필요한 예치와 담보 잠금을 수행하고 대출을 연 뒤 최종 LTV를 검사한다.
     pub fn open(
@@ -197,6 +216,9 @@ impl RepoRouter {
             Error::Maturity,
         );
         let vc = CollateralClient::new(&e, &v);
+        let mut touched = Map::new(&e);
+        touched.set(market.clone(), true);
+        collect_markets(&e, &v, &mut touched);
         if deposit_amount > 0 {
             vc.deposit(&deposit_amount)
         }
@@ -209,9 +231,11 @@ impl RepoRouter {
         }
         let m = MarketClient::new(&e, &market);
         m.open_position(&holder, &vc.allocation(&market), &principal);
-        require(&e, m.check_position(&holder), Error::Undercollateralized);
+        vc.sync_balance();
+        collect_markets(&e, &v, &mut touched);
+        check_markets(&e, &holder, &touched);
     }
-    // 보유자 승인을 받아 기존 포지션의 담보를 늘리고 보충 상태를 재검사한다. 부도 후에는 거부한다.
+    // 보유자 승인으로 담보를 보충한다. 가격 검사 없이 일부 부족을 허용하며 부도 후에는 거부한다.
     // 신규 개시 pause는 이 경로를 막지 않지만 실제 토큰 전송에는 SAC 제한이 적용된다.
     pub fn top_up(e: Env, holder: Address, market: Address, deposit_amount: i128, amount: i128) {
         holder.require_auth();
@@ -235,7 +259,7 @@ impl RepoRouter {
             vc.deposit(&deposit_amount)
         }
         vc.lock(&market, &amount);
-        m.check_margin(&holder);
+        // 보충만으로 부족분을 모두 해소하지 못해도 허용한다. 가격 점검은 별도 호출한다.
     }
 }
 

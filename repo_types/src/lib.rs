@@ -370,6 +370,8 @@ pub trait Market {
     fn open_position(e: Env, holder: Address, collateral: i128, principal: i128);
     // 담보를 현금 가치로 환산하여 잔여 채무가 차입 LTV 이내인지 검사한다.
     fn check_position(e: Env, holder: Address) -> bool;
+    // 채무가 없으면 가격 조회 없이 통과하는 계정 건전성 검사.
+    fn check_account_status(e: Env, holder: Address) -> bool;
     // 실제 담보 잔고를 동기화한 뒤 부족하면 보충 기한을 시작하고 충분하면 해제한다.
     fn check_margin(e: Env, holder: Address);
     // 지분 직접 보유 또는 본인의 지분 볼트 보유를 통해 현재 청구권자인지 확인한다.

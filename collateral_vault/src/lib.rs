@@ -366,6 +366,8 @@ impl CollateralVault {
     }
     // 소유자 승인으로 자유 담보만 인출한다. 잠긴 배정분은 인출할 수 없고 SAC 동결 시 전송도 실패한다.
     pub fn withdraw(env: Env, amount: i128) {
+        // CV 호출 종료 후 Router가 최종 건전성을 검사한다. 직접 출금은 허용하지 않는다.
+        Self::router(env.clone()).require_auth();
         positive(&env, amount);
         let owner = Self::owner(env.clone());
         owner.require_auth();

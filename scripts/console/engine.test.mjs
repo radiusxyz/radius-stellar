@@ -60,3 +60,12 @@ test('조기 상환 API는 보류하고 상환 금액 입력은 사용하지 않
  await e.action({market:'M',action:'repay',amount:'1'});
  assert.deepEqual(call.slice(0,4),['M','repay',{account:'B',payer:'B'},'borrower']);
 });
+
+// 출금은 CV 직접 호출 대신 최종 검사를 수행하는 Router로 전달한다.
+test('담보 출금은 Router의 계정 건전성 검사 경로를 사용한다',async()=>{
+ const e=new Engine();e.state.accounts={borrower:'B',lender:'L'};
+ e.state.contracts={repo_router:'R'};e.state.markets=[{id:'M',holder:'borrower',lender:'lender',collateralVault:'CV'}];
+ e.snapshot=async()=>({values:{}});e.save=async()=>{};let call;e.invoke=async(...args)=>{call=args;};
+ await e.action({market:'M',action:'withdraw_collateral',amount:'1'});
+ assert.deepEqual(call.slice(0,4),['R','withdraw',{holder:'B',market:'M',amount:10000000n},'borrower']);
+});

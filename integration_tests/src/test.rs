@@ -367,7 +367,7 @@ fn real_factories_open_repay_and_exit() {
     );
     f.market().repay(&f.a, &f.a);
     assert_eq!(c.allocation(&f.m), 0);
-    CollateralClient::new(&f.e, &f.cv).withdraw(&10000);
+    RepoRouterClient::new(&f.e, &f.router).withdraw(&f.a, &f.m, &10000);
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.a), 1_000_000);
     assert_eq!(
         LendingClient::new(&f.e, &f.lv).withdraw(&1000, &f.b, &f.b, &f.b),
@@ -407,7 +407,7 @@ fn pause_blocks_opening_but_not_repayment_withdrawal() {
             .max(f.market().config().params.maturity),
     );
     f.market().repay(&f.a, &f.a);
-    CollateralClient::new(&f.e, &f.cv).withdraw(&10000);
+    RepoRouterClient::new(&f.e, &f.router).withdraw(&f.a, &f.m, &10000);
     assert!(RepoRouterClient::new(&f.e, &f.router)
         .try_open(&f.a, &f.m, &10000, &10000, &9000, &(1000 + 30 * DAY))
         .is_err());
@@ -525,7 +525,7 @@ fn matured_repayment_returns_collateral_and_redeems_all_lender_shares() {
             .max(f.market().config().params.maturity),
     );
     f.market().repay(&f.a, &f.a);
-    CollateralClient::new(&f.e, &f.cv).withdraw(&10000);
+    RepoRouterClient::new(&f.e, &f.router).withdraw(&f.a, &f.m, &10000);
     let cash = token::Client::new(&f.e, &f.cash);
     let vault = LendingClient::new(&f.e, &f.lv);
     let assets = cash.balance(&f.lv);
@@ -717,8 +717,8 @@ fn frozen_collateral_still_allows_cash_repayment_and_unlock() {
     );
     f.market().repay(&f.a, &f.a);
     assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
-    assert!(CollateralClient::new(&f.e, &f.cv)
-        .try_withdraw(&10000)
+    assert!(RepoRouterClient::new(&f.e, &f.router)
+        .try_withdraw(&f.a, &f.m, &10000)
         .is_err());
 }
 
@@ -760,7 +760,7 @@ fn review_revoked_holder_can_repay_and_receive_own_lender_shares() {
     assert_eq!(cv.unencumbered(), 10000);
     let shares = token::Client::new(&f.e, &f.lv);
     let owner_before = shares.balance(&f.b);
-    cv.withdraw(&10000);
+    RepoRouterClient::new(&f.e, &f.router).withdraw(&f.b, &market, &10000);
     assert_eq!(cv.unencumbered(), 0);
     assert_eq!(shares.balance(&share_vault), 0);
     assert_eq!(shares.balance(&f.b), owner_before + 10000);
@@ -1799,7 +1799,7 @@ fn grace_period_boundaries_keep_repayment_available_and_liquidation_disabled() {
         let repay_cost = f.e.cost_estimate().resources();
         assert_eq!(m.amount_due(&f.a), 0);
         assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&market), 0);
-        CollateralClient::new(&f.e, &f.cv).withdraw(&10000);
+        RepoRouterClient::new(&f.e, &f.router).withdraw(&f.a, &f.m, &10000);
         assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.a), 1_000_000);
         std::println!("ALL_WASM_OPEN {:?}", open_cost);
         std::println!("ALL_WASM_DEFAULT {:?}", default_cost);
@@ -2188,7 +2188,7 @@ fn market_registry_records_and_revocation_preserves_existing_exit() {
             .max(f.market().config().params.maturity),
     );
     f.market().repay(&f.a, &f.a);
-    CollateralClient::new(&f.e, &f.cv).withdraw(&10000);
+    RepoRouterClient::new(&f.e, &f.router).withdraw(&f.a, &f.m, &10000);
     LendingClient::new(&f.e, &f.lv).withdraw(&100000, &f.b, &f.b, &f.b);
     registry.propose_factory(&f.factory);
     assert!(registry.try_accept_factory(&f.factory).is_err());
@@ -2727,4 +2727,148 @@ fn third_party_repayment_insufficient_funds_preserves_position() {
     assert_eq!(m.position(&f.a), before);
     assert_eq!(cash.balance(&f.lv), vault_cash);
     assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 10000);
+}
+
+// [출금 우회 차단] 소유자 서명만으로 CV에 직접 출금하면 Router 승인이 없어 실패한다.
+#[test]
+fn direct_cv_withdraw_cannot_bypass_router_health_check() {
+    let f = F::wasm();
+    let cv = CollateralClient::new(&f.e, &f.cv);
+    cv.deposit(&100);
+    f.e.mock_auths(&[MockAuth {
+        address: &f.a,
+        invoke: &MockAuthInvoke {
+            contract: &f.cv,
+            fn_name: "withdraw",
+            args: (10i128,).into_val(&f.e),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(cv.try_withdraw(&10).is_err());
+    assert_eq!(cv.allocation(&f.m), 0);
+    assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.cv), 100);
+    // Router의 계약 권한은 실제 호출로 충족하고, 소유자는 출금 트리만 승인한다.
+    let inner = MockAuthInvoke {
+        contract: &f.cv,
+        fn_name: "withdraw",
+        args: (10i128,).into_val(&f.e),
+        sub_invokes: &[],
+    };
+    f.e.mock_auths(&[MockAuth {
+        address: &f.a,
+        invoke: &MockAuthInvoke {
+            contract: &f.router,
+            fn_name: "withdraw",
+            args: (f.a.clone(), f.m.clone(), 10i128).into_val(&f.e),
+            sub_invokes: &[inner],
+        },
+    }]);
+    RepoRouterClient::new(&f.e, &f.router).withdraw(&f.a, &f.m, &10);
+    assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.cv), 90);
+}
+
+// [최종 건강성] 자유 담보가 있어도 기존 채무가 담보 부족이면 출금 전체를 취소한다.
+// 보충만 하는 거래는 여전히 부족하더라도 성공하고, 보충+출금은 강제 검사한다.
+#[test]
+fn unhealthy_withdraw_rolls_back_but_partial_top_up_succeeds() {
+    use radius_repo_router::BatchAction::*;
+    let f = F::oracle();
+    f.open();
+    let r = RepoRouterClient::new(&f.e, &f.router);
+    let cv = CollateralClient::new(&f.e, &f.cv);
+    cv.deposit(&1000);
+    // 기존 채무가 건전하면 자유 담보 출금은 허용한다.
+    r.withdraw(&f.a, &f.m, &10);
+    assert!(f.market().check_account_status(&f.a));
+    MockFeedClient::new(&f.e, &feed_of(&f)).set(
+        &radius_price_adapter::OracleAsset::Stellar(f.coll.clone()),
+        &Some(radius_price_adapter::PriceData {
+            price: 50_000_000,
+            timestamp: 1000,
+        }),
+    );
+    assert!(!f.market().check_account_status(&f.a));
+    let before = token::Client::new(&f.e, &f.coll).balance(&f.a);
+    assert_eq!(
+        r.try_withdraw(&f.a, &f.m, &10),
+        Err(Ok(radius_repo_types::Error::Undercollateralized.into()))
+    );
+    assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.a), before);
+    r.top_up(&f.a, &f.m, &100, &100);
+    assert_eq!(cv.allocation(&f.m), 10100);
+    assert!(!f.market().check_account_status(&f.a));
+    let actions = soroban_sdk::vec![
+        &f.e,
+        Deposit(f.m.clone(), 100),
+        Lock(f.m.clone(), 100),
+        Withdraw(f.m.clone(), 10)
+    ];
+    assert!(r.try_batch(&f.a, &actions).is_err());
+    assert_eq!(cv.allocation(&f.m), 10100);
+}
+
+// [가격 장애 예외] 가격이 없어도 담보 보충·전액 상환은 가능하고, 채무 소멸 후 출금도 가능하다.
+#[test]
+fn missing_price_allows_cures_and_debt_free_exit_but_blocks_live_withdraw() {
+    use radius_repo_router::BatchAction::*;
+    let f = F::oracle();
+    f.open();
+    let r = RepoRouterClient::new(&f.e, &f.router);
+    MockFeedClient::new(&f.e, &feed_of(&f)).set(
+        &radius_price_adapter::OracleAsset::Stellar(f.coll.clone()),
+        &None,
+    );
+    r.top_up(&f.a, &f.m, &100, &100);
+    r.batch(
+        &f.a,
+        &soroban_sdk::vec![&f.e, Deposit(f.m.clone(), 100), Lock(f.m.clone(), 50)],
+    );
+    assert!(r.try_withdraw(&f.a, &f.m, &1).is_err());
+    f.e.ledger()
+        .set_timestamp(f.market().config().params.maturity);
+    ParticipantRegistryClient::new(&f.e, &f.registry).pause_openings(&true);
+    r.batch(
+        &f.a,
+        &soroban_sdk::vec![&f.e, Repay(f.m.clone()), Withdraw(f.m.clone(), 10200)],
+    );
+    assert!(f.market().check_account_status(&f.a));
+    assert!(f.market().position(&f.a).is_none());
+    assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.cv), 0);
+}
+
+// [공유 CV 검사] 요청에서 빠진 M2도 검사한다. M1 상환+출금 실패 시 M1 상환까지 복구한다.
+// 상환만 요청하면 M2 가격 장애가 있어도 M1은 닫을 수 있다.
+#[test]
+fn omitted_shared_market_blocks_exit_and_rolls_back_repayment() {
+    use radius_repo_router::BatchAction::*;
+    let f = F::oracle();
+    f.open();
+    let mut terms = f.market().config().params;
+    terms.apr = 900;
+    let (m2, lv2) = f.create(&terms);
+    LendingClient::new(&f.e, &lv2).deposit(&20000, &f.b, &f.b, &f.b);
+    let r = RepoRouterClient::new(&f.e, &f.router);
+    r.open(&f.a, &m2, &10000, &10000, &9000, &terms.maturity);
+    MockFeedClient::new(&f.e, &feed_of(&f)).set(
+        &radius_price_adapter::OracleAsset::Stellar(f.coll.clone()),
+        &None,
+    );
+    f.e.ledger().set_timestamp(terms.maturity);
+    let cash = token::Client::new(&f.e, &f.cash);
+    let before = cash.balance(&f.a);
+    assert!(r
+        .try_batch(
+            &f.a,
+            &soroban_sdk::vec![&f.e, Repay(f.m.clone()), Withdraw(f.m.clone(), 10000)]
+        )
+        .is_err());
+    assert_eq!(cash.balance(&f.a), before);
+    assert_eq!(f.market().amount_due(&f.a), 9090);
+    assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 10000);
+    r.batch(&f.a, &soroban_sdk::vec![&f.e, Repay(f.m.clone())]);
+    assert!(f.market().position(&f.a).is_none());
+    assert!(r.try_withdraw(&f.a, &f.m, &1).is_err());
+    radius_repo_market::RepoMarketClient::new(&f.e, &m2).repay(&f.a, &f.a);
+    r.withdraw(&f.a, &f.m, &20000);
+    assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.cv), 0);
 }

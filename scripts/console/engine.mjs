@@ -213,7 +213,7 @@ export class Engine {
       switch(input.action) {
         case 'deposit_cash':await this.invoke(m.lendingVault,'deposit',{amount:amount(),receiver:l,from:l,operator:l},m.lender,'대여자 현금 예치');break;
         case 'deposit_collateral':await this.invoke(m.collateralVault,'deposit',{amount:amount()},m.holder,'담보 예치');break;
-        case 'withdraw_collateral':await this.invoke(m.collateralVault,'withdraw',{amount:amount()},m.holder,'자유 담보 인출');break;
+        case 'withdraw_collateral':await this.invoke(c.repo_router,'withdraw',{holder:h,market:m.id,amount:amount()},m.holder,'자유 담보 인출·최종 건전성 검사');break;
         case 'withdraw_cash':await this.invoke(m.lendingVault,'withdraw',{amount:amount(),receiver:l,owner:l,operator:l},m.lender,'대여자 현금 인출');break;
         case 'open':await this.invoke(c.repo_router,'open',{holder:h,market:m.id,deposit_amount:0n,collateral:amount(),principal:units(input.principal),maturity:BigInt(m.maturity)},m.holder,'Repo 개시');break;
         case 'repay':{const r=input.actor||m.holder;if(!['borrower','lender','liquidator'].includes(r)||!this.state.accounts[r])throw new Error('납부자 오류');await this.invoke(m.id,'repay',{account:h,payer:this.state.accounts[r]},r,'만기 이후 전액 상환');break;}

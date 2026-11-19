@@ -257,6 +257,14 @@ impl RepoMarket {
         );
         p.due <= mul_div(&e, val, c.params.borrow_ltv as i128, 10000, false)
     }
+    // Router 최종 검사: 채무가 없으면 가격 조회 없이 통과한다.
+    pub fn check_account_status(e: Env, holder: Address) -> bool {
+        match read(&e, &holder) {
+            None => true,
+            Some(p) if p.due == 0 => true,
+            Some(_) => Self::check_position(e, holder),
+        }
+    }
     // 잔고를 동기화하고 부족 여부를 알린다. 조기 부도·보충 기한 정책은 추후 구현한다.
     pub fn check_margin(e: Env, holder: Address) {
         let c = cfg(&e);

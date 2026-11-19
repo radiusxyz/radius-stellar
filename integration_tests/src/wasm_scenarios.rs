@@ -163,7 +163,7 @@ mod accounting {
         assert_eq!(lv.balance(&f.b), lender_shares);
         assert_eq!(cv.allocation(&f.m), 0);
         assert_eq!(cv.unencumbered(), 10000);
-        cv.withdraw(&10000);
+        RepoRouterClient::new(&f.e, &f.router).withdraw(&f.a, &f.m, &10000);
         assert_eq!(cv.recorded_total(), 0);
         assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.a), 1_000_000);
     }

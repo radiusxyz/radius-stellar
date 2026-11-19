@@ -146,7 +146,13 @@ impl MockServices {
         e.storage().instance().set(&MockKey::Principal, &principal);
         fail_if(&e, 3);
     }
-    pub fn check_position(e: Env, _holder: Address) -> bool {
+    pub fn allocations(e: Env) -> Vec<VaultAllocation> {
+        Vec::new(&e)
+    }
+    pub fn sync_balance(_e: Env) -> (i128, i128) {
+        (0, 0)
+    }
+    pub fn check_account_status(e: Env, _holder: Address) -> bool {
         record(&e, "check");
         // 최종 검사를 제거한 경우에도 발견할 수 있도록, 앞선 상태 변경 후 false를 반환한다.
         e.storage()
@@ -365,25 +371,18 @@ fn mock_maturity_guards_reject_mismatch_and_expired_market() {
 }
 
 // [유형: Mock 치유 경로]
-// 검증 대상: pause·자격 철회 중 보충은 허용하고 신규 개시 검사 대신 check_margin을 호출한다.
+// 검증 대상: pause·자격 철회 중 보충은 허용하고 신규 개시 검사 대신 가격 검사를 생략한다.
 // 사전 조건: 활성 치유 대상 포지션에서 신규 개시는 중지하고 자격도 거부한다.
 // 실행: 추가 예치가 있는 경우와 없는 경우로 담보를 보충한다.
-// 기대 결과: 신규 진입 게이트를 호출하지 않고 필요한 잠금과 check_margin을 실행한다.
+// 기대 결과: 신규 진입 게이트를 호출하지 않고 필요한 예치·잠금만 실행한다.
 #[test]
-fn mock_top_up_checks_margin_without_opening_eligibility_gate() {
+fn mock_top_up_skips_price_and_opening_eligibility_checks() {
     for deposit in [0, 10] {
         let f = Fixture::new();
         f.mock().policy(&0, &true, &false, &false);
         f.router().top_up(&f.holder, &f.services, &deposit, &10);
         if deposit == 0 {
-            f.trace(&[
-                "market_info",
-                "config",
-                "position",
-                "vault_of",
-                "lock",
-                "margin",
-            ]);
+            f.trace(&["market_info", "config", "position", "vault_of", "lock"]);
         } else {
             f.trace(&[
                 "market_info",
@@ -392,27 +391,18 @@ fn mock_top_up_checks_margin_without_opening_eligibility_gate() {
                 "vault_of",
                 "deposit",
                 "lock",
-                "margin",
             ]);
         }
     }
 }
 
-// [유형: Mock 치유 실패·롤백]
-// 검증 대상: 마지막 증거금 검사 실패 시 추가 예치·잠금도 취소한다.
-// 사전 조건: 마지막 check_margin에서 실패하는 Mock을 준비한다.
-// 실행: 추가 예치·잠금 후 증거금 검사를 실행한다.
-// 기대 결과: 마지막 실패가 예치·잠금 상태와 호출 기록까지 되돌린다.
+// [보충의 가격 독립성] 가격 점검 대역이 실패하도록 설정해도 보충은 성공한다.
 #[test]
-fn mock_top_up_margin_failure_reverts_deposit_and_lock() {
+fn mock_top_up_does_not_call_failing_margin_check() {
     let f = Fixture::new();
     f.mock().policy(&5, &false, &true, &false);
-    assert!(f
-        .router()
-        .try_top_up(&f.holder, &f.services, &10, &10)
-        .is_err());
-    assert_eq!(f.mock().balances(), (0, 0, 0));
-    f.trace(&[]);
+    f.router().top_up(&f.holder, &f.services, &10, &10);
+    assert_eq!(f.mock().balances(), (10, 10, 0));
 }
 
 // [유형: Mock 부도 제한]
