@@ -40,7 +40,7 @@ OpenZeppelin transfer, approve, burn, deposit, withdraw 이벤트와
 이자·청산의 업무 이벤트는 실제 Market이 별도로 발행해야 합니다.
 
 자체 오류: InvalidAmount(1), InvalidContract(2), UnsupportedAsset(3), Ineligible(4),
-LenderOnly(5), InsufficientCash(6), Overflow(7), MissingAccounting(8),
+NotLenderAccount(5), InsufficientCash(6), Overflow(7), MissingAccounting(8),
 PositionExists(9), UnknownPosition(10), TransferMismatch(11), InvalidSettlement(12).
 OpenZeppelin 및 SAC가 발생시키는 오류는 호출자에게 전파됩니다.
 

@@ -551,3 +551,31 @@ fn compiled_wasm_supports_standard_vault_and_token_paths() {
     assert_eq!(c.outstanding(), 0);
     assert_eq!(c.total_assets(), 950);
 }
+
+// 예치·발행의 송신자와 수령자가 모두 대여자인지 검사한다.
+#[test]
+fn deposit_and_mint_require_lender_as_sender_and_receiver() {
+    let f = F::new();
+    RegistryMockClient::new(&f.e, &f.g).allow(&f.b, &true);
+    let c = f.c();
+    let cash = token::Client::new(&f.e, &f.a);
+    let before = cash.balance(&f.l);
+    for (from, receiver) in [(&f.l, &f.b), (&f.b, &f.l), (&f.b, &f.b)] {
+        assert_eq!(
+            c.try_deposit(&10, receiver, from, from),
+            Err(Ok(Error::NotLenderAccount.into()))
+        );
+        assert_eq!(
+            c.try_mint(&10, receiver, from, from),
+            Err(Ok(Error::NotLenderAccount.into()))
+        );
+    }
+    assert_eq!(c.max_deposit(&f.b), 0);
+    assert_eq!(c.max_mint(&f.b), 0);
+    assert_eq!(cash.balance(&f.l), before);
+    assert_eq!(cash.balance(&f.v), 0);
+    assert_eq!(c.total_supply(), 0);
+    assert_eq!(c.deposit(&10, &f.l, &f.l, &f.l), 10);
+    assert_eq!(c.mint(&10, &f.l, &f.l, &f.l), 10);
+    assert_eq!(c.balance(&f.l), 20);
+}

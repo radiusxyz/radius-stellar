@@ -23,7 +23,8 @@ pub enum Error {
     InvalidContract = 2,
     UnsupportedAsset = 3,
     Ineligible = 4,
-    LenderOnly = 5,
+    // 예치 자금 출처와 지분 수령자는 모두 고정 대여자여야 한다.
+    NotLenderAccount = 5,
     InsufficientCash = 6,
     Overflow = 7,
     MissingAccounting = 8,
@@ -150,7 +151,7 @@ fn value(e: &Env, x: i128, up: bool) -> i128 {
         up,
     )
 }
-// 입금 자금 출처는 고정 대여자만 허용한다. 대여자·별도 operator 승인과 지분 수령 자격을 검사한다.
+// 입금 자금 출처와 지분 수령자는 모두 고정 대여자만 허용한다. 대여자·별도 operator 승인과 지분 수령 자격을 검사한다.
 fn enter(e: &Env, receiver: &Address, from: &Address, operator: &Address) {
     if e.ledger().timestamp()
         >= e.storage()
@@ -160,8 +161,8 @@ fn enter(e: &Env, receiver: &Address, from: &Address, operator: &Address) {
     {
         panic_with_error!(e, Error::Matured)
     }
-    if *from != addr(e, Key::Lender) {
-        panic_with_error!(e, Error::LenderOnly)
+    if *from != addr(e, Key::Lender) || *receiver != addr(e, Key::Lender) {
+        panic_with_error!(e, Error::NotLenderAccount)
     }
     from.require_auth();
     if operator != from {
@@ -227,8 +228,8 @@ impl LendingVault {
         Base::set_metadata(
             &e,
             Vault::decimals(&e),
-            String::from_str(&e, "Radius Lending Share"),
-            String::from_str(&e, "rlSHARE"),
+            String::from_str(&e, "radius Lending Vault"),
+            String::from_str(&e, "rlVault"),
         );
     }
     // 시장에 고정된 대여자 주소를 조회한다.
@@ -396,7 +397,10 @@ impl FungibleVault for LendingVault {
     }
     // 수령 자격과 자산·지분의 정수 범위를 고려한 입금 상한을 계산한다.
     fn max_deposit(e: &Env, receiver: Address) -> i128 {
-        if e.ledger().timestamp() >= Self::maturity(e.clone()) || !eligible(e, &receiver) {
+        if receiver != addr(e, Key::Lender)
+            || e.ledger().timestamp() >= Self::maturity(e.clone())
+            || !eligible(e, &receiver)
+        {
             return 0;
         }
         let supply = TotalSupply::total_supply(e);
@@ -406,7 +410,10 @@ impl FungibleVault for LendingVault {
     }
     // 수령 자격과 정수 범위를 고려한 지분 발행 상한을 계산한다.
     fn max_mint(e: &Env, receiver: Address) -> i128 {
-        if e.ledger().timestamp() >= Self::maturity(e.clone()) || !eligible(e, &receiver) {
+        if receiver != addr(e, Key::Lender)
+            || e.ledger().timestamp() >= Self::maturity(e.clone())
+            || !eligible(e, &receiver)
+        {
             return 0;
         }
         let supply = TotalSupply::total_supply(e);
