@@ -156,6 +156,21 @@ pub struct MarketRecord {
     // 시장 만기: Unix 초
     pub maturity: u64,
 }
+// 중앙 Registry가 보관하는 마켓 출처와 하위 연결.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RegisteredMarket {
+    pub info: MarketRecord,
+    pub factory: Address,
+    pub collateral_market: Option<Address>,
+}
+#[contractclient(name = "MarketRegistryClient")]
+pub trait MarketRegistration {
+    fn is_factory(e: Env, factory: Address) -> bool;
+    fn register(e: Env, factory: Address, market: Address);
+    fn market_info(e: Env, market: Address) -> Option<MarketRecord>;
+    fn share_market(e: Env, share: Address) -> Option<Address>;
+}
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[repr(u32)]
@@ -296,6 +311,9 @@ pub trait Collateral {
 }
 #[contractclient(name = "LendingClient")]
 pub trait Lending {
+    fn market(e: Env) -> Address;
+    fn lender(e: Env) -> Address;
+    fn maturity(e: Env) -> u64;
     fn balance(e: Env, account: Address) -> i128;
     // LendingVault가 현금으로 사용하는 기초 SAC 주소를 조회한다.
     fn query_asset(e: Env) -> Address;
