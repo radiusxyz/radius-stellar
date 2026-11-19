@@ -7,17 +7,16 @@ P1·P2, 상환과 만기 유예 종료 후 부도를 관리합니다. Vault에 �
 ## 공개 인터페이스
 
 - `open_position(holder, collateral, principal)`
-- `repay(holder, payer)`
-- `repay_accrued_at(holder, payer, as_of)` — 양측이 승인한 이자 계산 시각을 고정하는 실행 경로
-- `repay_accrued(holder, payer)` — 기존 인터페이스. 원장 시간 변화로 중첩 승인 인자가 달라질 수 있어 새 클라이언트에서는 사용하지 않음
+- `repay(account, payer)`
 - `check_position(holder)`
+- `check_account_status(holder)` — 채무가 없으면 가격 조회 없이 통과
 - `check_margin(holder)`
 - `liquidate(holder, liquidator, recipient, amount, claimant)`
-- `amount_due(holder), accrued(holder), position(holder)`
+- `amount_due(holder), position(holder)`
 - `mark_default(holder, by)`
 - `settle_exhausted(holder)`
 
-승인: 개시: Router + holder / 상환: payer / 발생이자 상환: payer + lender.
+승인: 개시: Router + holder / 상환: payer 승인 (대리 상환 가능).
 
 ## 검증
 
@@ -34,7 +33,6 @@ ProtocolConfig 포함 10개 전체 WASM 경로도 실행합니다. 네트워크 
 
 `MarketTerms.year_basis_days`는 ProtocolConfig의 대출 자산별 `day_count_basis`에서 읽은 360 또는 365를 저장합니다. ACT/360 또는 ACT/365 Fixed의 초 단위 단리와 최소 단위 올림을 개시·발생 이자 정산에 공통 적용합니다. 365는 윤년에도 분모를 365일로 유지하며 ACT/ACT가 아닙니다. Config·Factory·Market 생성자·공통 계산 함수에서 360/365 이외의 기준을 거부합니다. 생성 입력과 저장 구조 변경으로 기존 ABI와 호환되지 않습니다. 기존 배포의 동작은 자동 변경되지 않습니다.
 
-공개 Testnet에서 기존 `repay_accrued`의 시뮬레이션 이후 실행 원장 시간이 달라져 `settle` 승인 인자가 불일치하는 실패를 확인했습니다. 콘솔은 원장의 최근 close time을 `as_of`로 고정해 `repay_accrued_at`을 호출합니다. 계산 시각은 개시 이후·실행 시각 이하여야 하며, 실제 실행도 만기 전 정상·미상환 포지션이어야 합니다. 고정 대여자는 해당 기준 시각까지의 이자로 정산하는 것에 공동 승인합니다. 기존 배포에는 이 함수가 없으므로 최신 WASM을 사용하는 별도 Factory·시장 배포가 필요합니다.
 
 ## 만기 유예와 보류 기능
 
@@ -48,4 +46,27 @@ ProtocolConfig 포함 10개 전체 WASM 경로도 실행합니다. 네트워크 
 
 `designated_borrower = None`이면 첫 성공 차입자를 instance storage에 고정합니다. `borrower()`는 개시 전 None, 이후 해당 주소를 반환합니다. 지정 차입자가 있으면 처음부터 지정 주소를 반환합니다.
 
-다른 주소의 개시는 Ineligible로 거절합니다. 지급·Router 최종 검사가 실패하면 고정도 롤백되며, 성공 이후 상환해도 고정은 풀리지 않습니다. 동일 주소의 재개시·추가 차입은 이번 변경 범위가 아니며 기존 포지션 검사 정책을 유지합니다.
+다른 주소의 개시는 Ineligible로 거절합니다. 지급·Router 최종 검사가 실패하면 고정도 롤백되며, 성공 이후 상환해도 고정은 풀리지 않습니다. 만기 전 동일 주소의 추가 차입을 허용합니다. 만기 이후 신규 차입은 거부합니다.
+
+## 채무 조회
+
+`amount_due(account)`는 만기 약정 원금+이자를 반환하며, 미차입·전액 상환 후에는 0입니다. `position(account)`는 상환 후 None입니다. 중도 발생액 조회 `accrued()`는 공개 API에서 제거했습니다.
+
+## 상환(Repay)
+
+`repay(account, payer) -> i128`: 누구나 만기 이후 account의 잔여 약정 채무 전액을 payer 자금으로 납부합니다.
+
+- **Ethereum과 차이**: fe209c2의 `repay(account)`는 `_msgSender()`로 납부자를 확인합니다. Stellar는 `payer` 주소를 명시하고 `payer.require_auth()`로 승인합니다. 차입자 account의 승인은 필요 없습니다.
+- 압류 진행 중에는 `SeizureInProgress`로 거부합니다. 현재 청산 실행은 미지원이며 향후 청산 경로에서 압류 상태의 시작·종료를 연결해야 합니다.
+- 만기 이전은 `NotMatured`, 채무가 없으면 `NoDebt`로 거부합니다.
+- 금액 인자가 없고 부분 상환은 지원하지 않습니다.
+- Registry 자격·NAV 검사를 하지 않습니다. 단, 현금 토큰 자체의 송금 제한은 우회하지 않습니다.
+- payer의 승인된 토큰 transfer로 수납하므로 별도 approve는 필요 없습니다. 잔액 부족·송금 실패 시 전체 거래가 취소됩니다.
+- 포지션과 이자 계산 보조 데이터를 삭제하고 LV 청구권을 정산한 뒤 담보 배정을 해제합니다. 담보 인출은 Router 경유로 수행하며 남은 관련 채무의 건전성을 검사합니다.
+- Router 배치 `Repay(market)`은 기존대로 배치 holder의 본인 상환입니다. 대리 상환은 Market을 직접 호출합니다.
+
+## Future TODO
+
+- [ ] 이자 × fee_bps를 fee_recipient로 즉시 전송. 수수료 전송 실패 시 전체 상환 취소. 현재는 수수료 차감 없이 전액 수납합니다.
+- [ ] 청산 구현 시 압류 상태의 시작·종료 및 상환 차단을 실제 청산 경로와 연결.
+- [ ] `repay_accrued` / `repay_accrued_at`: 조기 상환의 이자 할인·대여자 합의·시각 고정 정책 설계. 현재 공개 API에서 제외합니다.

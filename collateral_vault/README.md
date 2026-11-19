@@ -9,11 +9,11 @@
 - `deposit(amount)`
 - `withdraw(amount)`
 - `lock(market, amount)`
-- `release(market)`
+- `unlock(market)`
 - `seize(market, recipient, amount)`
 - `sync_balance()`
 
-승인: 예치·인출: owner / 잠금: Router + owner / 해제·압류: 해당 Market.
+승인: 예치: owner / 인출·잠금: Router + owner / 해제·압류: 해당 Market.
 
 ## 검증
 
@@ -27,3 +27,5 @@ make protocol-test
 
 고정 설정은 instance storage, 포지션·등록 항목·대리인은 persistent storage를 사용합니다.
 각 공개 조회·변경 경로는 접근 항목 TTL을 연장합니다. 업그레이드 함수는 없습니다.
+
+출금은 `RepoRouter.withdraw(holder, market, amount)` 또는 배치로 요청합니다. CV는 자유 잔고까지만 전송하고, 호출이 반환된 뒤 Router가 관련 마켓의 최종 건전성을 검사합니다. 실패 시 토큰 전송도 취소됩니다.

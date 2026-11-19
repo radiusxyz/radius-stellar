@@ -20,15 +20,17 @@ const walkthroughs=[
  step('repo_router','repo_market','open_position','holder: H, collateral: 기존+신규 총 배정량, principal: 이번 원금','고정 Router 직접 호출 권한 + holder.require_auth()','첫 차입 원금에만 min_debt·첫 차입 비율을 적용합니다. 추가 차입은 기존 담보를 사용하고 원금×실행 시각을 누적하여 360/365 기준 전체 이자를 한 번만 올림합니다.'),
  step('repo_market','lending_vault','pay_out','holder: H, principal: 이번 원금, due: 약정 채무 증가분','고정 Market 직접 호출 권한','신규·추가 차입 원금을 지급하고 증가한 약정 채무만 기존 청구권에 누적합니다.'),
  step('lending_vault','cash','transfer','from: LendingVault, to: H, amount: P1','LendingVault 직접 호출 권한','차입자에게 원금을 지급합니다.'),
- step('repo_router','repo_market','check_position','holder: H','공개 조회','기록된 마켓 할당과 P2의 차입 LTV를 확인하는 최종 검사입니다. 실제 잔고는 deposit/lock 또는 추가 담보 없는 경로의 sync_balance에서 동기화합니다.'),
+ step('repo_router','repo_market','check_account_status','holder: H','공개 조회','기록된 마켓 할당과 P2의 차입 LTV를 확인하는 최종 검사입니다. 실제 잔고는 deposit/lock 또는 추가 담보 없는 경로의 sync_balance에서 동기화합니다.'),
  step('repo_market','fixed_price_adapter','quote','asset: collateral, cash: cash, amount: allocation','공개 조회','P2 ≤ 담보 가치 × 차입 LTV를 확인합니다. 실패하면 이 거래의 예치·잠금·지급이 모두 롤백됩니다.') ]},
- {title:'상환과 퇴장',note:'일반 상환과 담보 인출은 별도 거래입니다. 발생이자 상환은 payer와 lender 공동 승인이 필요합니다. 자기 시장의 고정 대여자는 현금 SAC 자격을 유지하면 기초 담보 자격 없이 자기 LV 지분을 반환받을 수 있습니다.',steps:[
- step('user','repo_market','repay','holder: H, payer: payer','payer.require_auth()','약정 잔여 상환액을 확인합니다.'),
- step('repo_market','lending_vault','settle','holder: H, payer: payer, paid: due, remaining: 0','고정 Market 직접 호출 권한 + payer.require_auth()','상환금을 받고 잔여 채권을 정산합니다.'),
- step('lending_vault','cash','transfer','from: payer, to: LendingVault, amount: due','payer 승인 트리','현금을 수취합니다. 전송 실패 시 상환 거래를 롤백합니다.'),
- step('repo_market','collateral_vault','release','market: M','등록된 해당 Market 직접 호출 권한','배정 담보를 자유 담보로 돌립니다. 아직 토큰 인출은 아닙니다.'),
- step('user','collateral_vault','withdraw','amount: W (자유 담보 이하)','owner.require_auth() — 별도 거래 승인','거래 2: 보유자가 자유 담보 인출을 요청합니다.',2),
- step('collateral_vault','collateral','transfer','from: CollateralVault, to: owner, amount: W','CollateralVault 직접 호출 권한 · 토큰 전송 정책','기초 SAC 동결 시 인출 거래는 실패하지만 앞서 확정한 상환 거래는 유지됩니다. 자기 시장의 고정 대여자에 대한 LV 지분 반환은 현금 SAC 자격으로 허용합니다. 다른 수령자는 기존 자격 정책을 따릅니다.',2) ]},
+ {title:'상환과 퇴장',note:'만기 이후 repay(account, payer)로 납부자가 차입자 채무 전액을 상환합니다. Ethereum은 _msgSender()를 쓰지만 Stellar는 payer를 명시하고 승인합니다. 금액 인자와 부분 상환은 없으며, 수납 후 담보 배정을 해제합니다. 조기 상환은 Future TODO입니다.',steps:[
+ step('user','repo_market','repay','account: H (차입자), payer: P (납부자)','payer.require_auth()','압류 중 아님·현재 시각 ≥ 만기·채무 존재를 검사합니다. 납부자 자금 전액 수납 후 포지션을 삭제합니다. 자격·가격 검사는 없고 토큰 송금 제한은 적용됩니다.'),
+ step('repo_market','lending_vault','settle','holder: H, payer: P, paid: 실제 수납액, remaining: 0','고정 Market 직접 호출 권한 + payer.require_auth()','상환금을 받고 잔여 채권을 정산합니다.'),
+ step('lending_vault','cash','transfer','from: payer, to: LendingVault, amount: 실제 수납액','payer 승인 트리','현금을 수취합니다. 전송 실패 시 상환 거래를 롤백합니다.'),
+ step('repo_market','collateral_vault','unlock','market: M','등록된 해당 Market 직접 호출 권한','전액 수납 후 해당 마켓의 담보 배정을 해제합니다. 실제 담보 인출은 별도 거래입니다.'),
+ step('user','repo_router','withdraw','holder: H, market: M, amount: W','holder.require_auth() — 전체 승인 트리','거래 2: Router를 통해 출금합니다. repay와 Withdraw를 하나의 batch로 묶을 수도 있습니다.',2),
+ step('repo_router','collateral_vault','withdraw','amount: W (자유 담보 이하)','고정 Router + owner 승인','자유 담보만 전송합니다. CV 직접 호출은 Router 승인 없이는 거부합니다.',2),
+ step('collateral_vault','collateral','transfer','from: CollateralVault, to: owner, amount: W','CollateralVault 직접 호출 권한 · 토큰 전송 정책','기초 SAC 동결 시 인출 거래는 실패하지만 앞서 확정한 상환 거래는 유지됩니다. 자기 시장의 고정 대여자에 대한 LV 지분 반환은 현금 SAC 자격으로 허용합니다. 다른 수령자는 기존 자격 정책을 따릅니다.',2),
+ step('repo_router','repo_market','check_account_status','변경 전후 공유 CV의 관련 마켓, holder: H','공개 조회 · Router가 성공 강제','CV 호출 종료 후 검사합니다. 채무 없음은 가격 조회 없이 통과. 남은 채무의 담보 부족·가격 오류는 전체 거래를 취소합니다.',2) ]},
  {title:'부도·청산',note:'부도 선언과 청산은 별도 거래입니다. 만기·보충 기한·통지 기간·청구권자·ladder 조건은 실제 계약에서 검사합니다.',steps:[
  step('user','maturity_controller','declare_default','market: M, holder: H, by: by, claimant: claimant','by.require_auth()','기한 도달 및 통지 기간의 청구권자·대리인 권한을 검사합니다.'),
  step('maturity_controller','repo_market','mark_default','holder: H, by: by','고정 Controller 직접 호출 권한','부도 시각을 기록합니다.'),
@@ -52,6 +54,8 @@ for(const index of [0,1]){
 }
 // Explain the purpose of each call independently from its arguments and effects.
 const callPurposes={
+ 'user:repo_router:withdraw':'출금과 관련 마켓의 최종 건전성 검사를 한 거래로 묶고 실패 시 토큰 전송까지 취소합니다.',
+ 'repo_router:collateral_vault:withdraw':'Router와 소유자의 승인으로 자유 담보를 전송합니다. CV 호출 종료 후 Router가 최종 검사를 수행합니다.',
  'lending_vault:lending_vault:SEP-41 지분 발행 · 내부 처리':'예치자가 Vault 총자산에 대해 갖는 비례 청구권을 토큰 잔액으로 기록하기 위해 발행합니다. SEP-41은 받는 자산의 이름이 아니라 balance·transfer·approve 등의 인터페이스 표준입니다. 현금 SAC와 지분은 서로 다른 자산입니다. 각 시장의 지분은 이름이 같아도 LendingVault 주소로 구분합니다. 담보를 직접 소유하는 토큰이나 회사 주식은 아닙니다.',
  'user:lending_vault:deposit':'대출에 사용할 현금을 Vault에 공급하고, 공급한 자금에 대한 대여자의 청구권을 지분으로 기록하기 위해 호출합니다. 고정 대여자와 승인 주체를 확인해 허용되지 않은 자금 출처의 예치를 막습니다.',
  'lending_vault:cash:transfer':'Vault 장부만 갱신하는 것이 아니라 실제 현금을 이동시키기 위해 호출합니다. 예치·상환·청산에서는 Vault가 현금을 받고, 대출 지급에서는 차입자가 원금을 받습니다. 누가 자금을 내는지에 따라 필요한 승인도 달라집니다.',
@@ -66,11 +70,11 @@ const callPurposes={
  'repo_router:collateral_vault:lock':'예치된 담보 중 얼마를 이번 Repo 대출의 담보로 사용할지 확정하고, 임의로 인출하거나 다른 대출에 중복 사용하는 것을 막기 위해 호출합니다. 예를 들어 자유 담보 100 중 80을 잠그면 총액은 100 그대로이고, 자유 담보는 20, 해당 시장 배정분은 80이 됩니다.',
  'repo_router:repo_market:open_position':'누가 얼마를 빌렸고 얼마를 갚아야 하는지를 시장의 포지션으로 확정하기 위해 호출합니다. Router 권한·보유자 승인과 담보 배정을 확인하고 약정 상환액을 기록한 뒤 원금 지급을 요청합니다.',
  'repo_market:lending_vault:pay_out':'시장이 검증한 대출에 대해서만 Vault의 현금을 지급하고 그에 대응하는 채권을 기록하기 위해 호출합니다. 고정 Market 권한을 요구하므로 사용자가 이 함수를 직접 호출해 원금을 꺼낼 수 없습니다.',
- 'repo_router:repo_market:check_position':'대출 지급까지 반영된 상태에서 담보가 약정 상환액을 충분히 뒷받침하는지 최종 확인하기 위해 호출합니다. 단순히 담보가 예치되어 있다는 사실만으로는 대출의 담보비율 충족을 보장할 수 없습니다.',
+ 'repo_router:repo_market:check_account_status':'대출 지급까지 반영된 상태에서 담보가 약정 상환액을 충분히 뒷받침하는지 최종 확인하기 위해 호출합니다. 단순히 담보가 예치되어 있다는 사실만으로는 대출의 담보비율 충족을 보장할 수 없습니다.',
  'repo_market:fixed_price_adapter:quote':'담보 수량을 대출 현금과 비교할 수 있는 가치로 환산하기 위해 호출합니다. Market은 반환된 가치에 차입 LTV를 적용해 약정 상환액을 감당하는지 판단합니다.',
  'user:repo_market:repay':'시장이 정한 잔여 상환액을 지급하고 해당 대출을 종료하기 위해 호출합니다. 실제 수납과 채권 정산을 거친 뒤 담보를 해제하여, 현금을 갚지 않고 잠금만 풀 수 없게 합니다.',
  'repo_market:lending_vault:settle':'시장이 판단한 지급액과 남은 채무를 Vault의 현금·채권 장부에 함께 반영하기 위해 호출합니다. 상환이면 잔여 채권을 0으로, 부분 청산이면 남은 채권을 기록해 이미 정산한 금액을 중복 계산하지 않게 합니다.',
- 'repo_market:collateral_vault:release':'상환 등으로 더 이상 해당 시장의 담보로 묶어둘 필요가 없는 배정분을 자유 담보로 돌려주기 위해 호출합니다. 다른 시장의 배정분은 유지하며, 소유자는 해제된 담보를 다시 배정하거나 별도로 인출할 수 있습니다.',
+ 'repo_market:collateral_vault:unlock':'상환 등으로 더 이상 해당 시장의 담보로 묶어둘 필요가 없는 배정분을 자유 담보로 돌려주기 위해 호출합니다. 다른 시장의 배정분은 유지하며, 소유자는 해제된 담보를 다시 배정하거나 별도로 인출할 수 있습니다.',
  'user:collateral_vault:withdraw':'소유자가 자유 담보를 자신의 지갑으로 회수하기 위해 호출합니다. 소유자 승인과 자유 잔액 한도를 검사하여 대출에 잠긴 담보가 빠져나가지 않게 합니다.',
  'user:maturity_controller:declare_default':'만기 미상환 또는 해결되지 않은 보충 기한 경과를 확인한 뒤 청산 가능한 부도 상태로 전환하기 위해 호출합니다. 통지 기간에는 청구권자·대리인 권한을 검사해 아직 권한이 없는 선언을 막습니다.',
  'maturity_controller:repo_market:mark_default':'Controller가 검증한 부도를 시장에 기록하고, 부도 후 우선 기간과 청산 기준 하락의 기준 시점을 남기기 위해 호출합니다. 고정 Controller 권한으로 임의의 부도 기록을 막습니다.',
@@ -120,10 +124,10 @@ const connectorRoles={
  'repo_router:collateral_vault:lock':'Router가 잠금을 요청하고 CollateralVault가 시장별 배정분을 보관합니다. 고정 Router 권한과 소유자 승인을 요구해 자유 담보를 해당 시장에만 배정합니다.',
  'repo_router:repo_market:open_position':'RepoMarket이 담보 배정을 확인한 뒤 LendingVault에 지급을 요청하여 담보 측과 현금 측을 연결합니다. 단일 VaultConnector를 경유하는 대신 Market이 Vault를 직접 호출합니다.',
  'repo_market:lending_vault:pay_out':'LendingVault가 고정 Market 권한을 확인하고 원금을 지급합니다. 개시 거래 안에서 담보 잠금과 현금 지급이 연결되며, 뒤의 최종 검사가 실패하면 지급도 롤백됩니다.',
- 'repo_router:repo_market:check_position':'RepoRouter가 마지막 검사 결과를 요구합니다. 담보비율이 부족하면 이번 개시 거래의 예치·잠금·지급·포지션 기록을 모두 롤백하는 연결 역할입니다.',
- 'repo_market:fixed_price_adapter:quote':'Market의 최종 담보 평가에 사용할 가치를 계산합니다. Router는 check_position 결과가 실패하면 전체 개시 거래를 거절합니다.',
+ 'repo_router:repo_market:check_account_status':'RepoRouter가 마지막 검사 결과를 요구합니다. 담보비율이 부족하면 이번 개시 거래의 예치·잠금·지급·포지션 기록을 모두 롤백하는 연결 역할입니다.',
+ 'repo_market:fixed_price_adapter:quote':'Market의 최종 담보 평가에 사용할 가치를 계산합니다. Router는 check_account_status 결과가 실패하면 전체 개시 거래를 거절합니다.',
  'repo_market:lending_vault:settle':'RepoMarket이 현금 수납·잔여 채권 정산을 담보 해제 또는 압류와 같은 거래에서 연결합니다. 후속 담보 이전이 실패하면 같은 거래의 현금 정산도 롤백됩니다.',
- 'repo_market:collateral_vault:release':'CollateralVault가 해당 등록 Market의 승인을 확인하고 그 시장 배정분만 해제합니다. 다른 시장에 잠긴 담보는 그대로 유지됩니다.',
+ 'repo_market:collateral_vault:unlock':'CollateralVault가 해당 등록 Market의 승인을 확인하고 그 시장 배정분만 해제합니다. 다른 시장에 잠긴 담보는 그대로 유지됩니다.',
  'repo_market:collateral_vault:seize':'CollateralVault가 해당 등록 Market의 승인과 그 시장 배정 한도를 검사합니다. Market A가 Market B의 주소를 넣어도 B의 승인 없이 담보를 압류할 수 없습니다. 청산인은 Market.liquidate를 호출하며, 검증을 마친 Market이 자신의 권한으로 seize를 호출합니다.'
 };
 const connectorExplanation=s=>{const role=connectorRoles[`${s.from}:${s.to}:${s.fn}`];return role?`<div class="connector-role"><h3>이 단계의 VaultConnector 역할</h3><p>${esc(role)}</p><a class="small" href="#connector-overview">역할 분담 전체 보기 ↓</a></div>`:'';};
@@ -159,7 +163,7 @@ oldFlows.liquidate.title='6. 부도·청산';
 walkthroughs.splice(0,walkthroughs.length,marketSetup,oldFlows['cash-deposit'],oldFlows['delegated-deposit'],collateralSetup,oldFlows['collateral-deposit'],oldFlows.open,oldFlows.repay,oldFlows.liquidate);
 // Architecture sections 4.1–4.6: source walkthroughs, not live transaction traces.
 oldFlows.open.note+=' 설계 §4.1 · 구현·로컬 테스트 있음. Testnet 대체 자산 개시 실거래 기록 있음.';
-oldFlows.repay.note+=' 설계 §4.2 · Testnet 기록은 만기 전 약정액 전액 상환·담보 반환입니다. 실제 만기 대기 및 최종 지분 환매의 실거래 검증은 별도입니다.';
+oldFlows.repay.note+=' 현재 만기 이후 전액 상환은 Soroban 테스트 환경에서 검증했습니다. 과거 만기 전 상환 기록은 이전 버전 증빙이며 현재 동작의 증빙이 아닙니다.';
 oldFlows.liquidate.note+=' 설계 §4.3 · 구현·로컬 통합 테스트 있음. 공개 Testnet 청산 실거래는 확인된 검증 기록에 포함되지 않습니다.';
 oldFlows.repay.steps.push(
  prepStep('user','lending_vault','redeem','shares: S, receiver: lender, owner: lender, operator: lender','지분 소유자 승인','거래 3: 유휴 현금 한도 내에서 지분을 소각하고 현금을 반환합니다. 담보 인출과는 별도 거래입니다.','상환으로 회수된 현금을 현재 지분 보유자가 회수하는 출구입니다.',3),
@@ -172,7 +176,7 @@ const rehypothecationFlow={id:'rehypothecation',title:'7. 재담보와 승계 ·
  prepStep('repo_router','collateral_vault','deposit','B의 지분 Vault, amount: S','B 승인 트리','M1 지분을 B의 지분 Vault 자유 잔고에 수취합니다. 원본 WTGXX는 A의 Vault에 남습니다.','실제로 보유한 지분을 담보로 사용합니다.',3),
  prepStep('repo_router','collateral_vault','lock','market: M2, amount: S','고정 Router + B 승인','M2에 지분 담보를 배정합니다.','지분 담보의 중복 사용을 막습니다.',3),
  prepStep('repo_router','repo_market','open_position','market: M2, holder: B, collateral: S, principal: P1','Router 직접 호출 권한 + B 승인','M2 채무 기록 후 LendingVault2가 B에게 현금을 지급합니다.','재담보 대출의 현금 측을 실행합니다.',3),
- prepStep('repo_router','repo_market','check_position','market: M2, holder: B','공개 조회','M1 LendingVault의 장부상 총자산·지분을 기반으로 평가합니다. 실패하면 TX 3 전체 롤백입니다.','하위 Vault만 읽어 재담보 건전성을 확인합니다.',3),
+ prepStep('repo_router','repo_market','check_account_status','market: M2, holder: B','공개 조회','M1 LendingVault의 장부상 총자산·지분을 기반으로 평가합니다. 실패하면 TX 3 전체 롤백입니다.','하위 Vault만 읽어 재담보 건전성을 확인합니다.',3),
  prepStep('user','maturity_controller','declare_default','market: M2, holder: B, by: C, claimant: C','C.require_auth()','M2의 만기 미상환 또는 미해결 보충 기한 등 부도 조건을 검사하고 기록합니다.','승계는 정상 예치가 아니라 부도 후 청산을 통해 발생합니다.',4),
  prepStep('user','repo_market','liquidate','market: M2, holder: B, liquidator: C, recipient: C, amount: 지급 현금, claimant: C','C.require_auth()','M2가 현금 정산 후 B의 지분 Vault에 seize를 요청합니다. 청구권자 경로는 무할인입니다.','C가 지급한 현금에 대응하는 M1 지분을 취득합니다.',5),
  prepStep('repo_market','collateral_vault','seize','market: M2, recipient: C, amount: 계산된 지분 수량','M2 직접 호출 권한 · 배정 한도','M1 지분이 C에게 이동합니다. A의 WTGXX와 M1 채무는 그대로 유지됩니다.','원본 담보를 매각하지 않고 하위 시장 청구권을 이전합니다.',5),
@@ -182,23 +186,23 @@ const multiRepoFlow={id:'multi-repo',title:'8. 하나의 볼트로 여러 Repo �
  prepStep('user','collateral_vault','deposit','owner: A, amount: 300','A.require_auth()','자유 300 / M1 0 / M5 0.','한 보유자의 담보를 여러 거래에 나누어 사용할 준비입니다.'),
  prepStep('user','repo_router','open','holder: A, market: M1, deposit_amount: 0, collateral: 100, principal: P1, maturity: M1 만기','A.require_auth()','Router가 같은 Vault에 lock(M1,100)을 호출하고 대출·최종 검사를 수행합니다. 자유 200 / M1 100 / M5 0.','첫 시장의 담보를 명시적으로 배정합니다.',2),
  prepStep('user','repo_router','open','holder: A, market: M5, deposit_amount: 0, collateral: 150, principal: P1, maturity: M5 만기','A.require_auth()','같은 Vault에 lock(M5,150). 자유 50 / M1 100 / M5 150.','다른 대여자의 대출은 별도 시장·별도 배정으로 분리합니다.',3),
- prepStep('user','repo_market','repay','market: M1, holder: A, payer: A','A.require_auth()','M1의 현금·채권 정산 뒤 해당 배정만 해제합니다.','한 거래 종료가 다른 거래를 해제하지 않도록 합니다.',4),
- prepStep('repo_market','collateral_vault','release','market: M1','M1 직접 호출 권한','자유 150 / M1 0 / M5 150. M5 채무는 유지됩니다.','시장별 배정 격리를 확인합니다.',4),
+ prepStep('user','repo_market','repay','market: M1, account: A, payer: A','A.require_auth()','M1의 현금·채권 정산 뒤 해당 배정만 해제합니다.','한 거래 종료가 다른 거래를 해제하지 않도록 합니다.',4),
+ prepStep('repo_market','collateral_vault','unlock','market: M1','M1 직접 호출 권한','자유 150 / M1 0 / M5 150. M5 채무는 유지됩니다.','시장별 배정 격리를 확인합니다.',4),
  prepStep('user','collateral_vault','allocations','A의 WTGXX Vault','공개 조회','M5의 배정 150이 남아 있는지 조회합니다. 청산도 자기 시장 배정만 압류합니다. 단, 발행자의 Vault 동결·회수는 공유 담보 전체에 영향을 줄 수 있습니다.','시장 부도 격리와 발행자 조치의 공통 영향을 구분합니다.',5)
 ]};
 const freezeFlow={id:'issuer-freeze',title:'9. 발행자 동결·복구 · §4.6',note:'구현·로컬 테스트 및 Testnet 동결 중 상환 → 인출 차단 → 승인 복구 → 담보 반환 기록 있음. 담보 SAC만 동결하고 현금 전송은 가능한 예시입니다. 각 TX는 독립 거래입니다.',steps:[
  prepStep('user','collateral','set_authorized','id: A의 CollateralVault, authorize: false','담보 SAC 관리자 승인','Vault의 담보 수신·송신을 차단합니다. 시장별 배정과 채무를 자동 삭제하지 않습니다.','발행자의 자산 통제를 반영합니다.'),
- prepStep('user','repo_market','repay','holder: A, payer: A','A.require_auth()','현금 전송 조건이 충족되면 동결 중에도 상환·채권 정산이 가능합니다.','담보 이동과 현금 상환을 분리합니다.',2),
- prepStep('repo_market','collateral_vault','release','market: M1','M1 직접 호출 권한','토큰 전송 없이 해당 배정을 자유 잔고로 돌립니다.','상환은 완료하되 실제 담보 반환은 SAC 전송 가능 여부에 따릅니다.',2),
- prepStep('user','collateral_vault','withdraw','amount: 해제된 자유 담보','A.require_auth()','예상 실패: 하위 SAC.transfer가 동결 때문에 거부됩니다. TX 3은 롤백되지만 TX 2의 상환은 유지됩니다.','프로토콜의 출구 허용과 발행자의 전송 제한이 별개임을 보여줍니다.',3),
+ prepStep('user','repo_market','repay','account: A, payer: A','A.require_auth()','현금 전송 조건이 충족되면 동결 중에도 상환·채권 정산이 가능합니다.','담보 이동과 현금 상환을 분리합니다.',2),
+ prepStep('repo_market','collateral_vault','unlock','market: M1','M1 직접 호출 권한','토큰 전송 없이 해당 배정을 자유 잔고로 돌립니다.','상환은 완료하되 실제 담보 반환은 SAC 전송 가능 여부에 따릅니다.',2),
+ prepStep('user','repo_router','withdraw','holder: A, market: M1, amount: 해제된 자유 담보','A.require_auth()','예상 실패: 하위 SAC.transfer가 동결 때문에 거부됩니다. TX 3은 롤백되지만 TX 2의 상환은 유지됩니다.','프로토콜의 출구 허용과 발행자의 전송 제한이 별개임을 보여줍니다.',3),
  prepStep('user','collateral','set_authorized','id: A의 CollateralVault, authorize: true','담보 SAC 관리자 승인','담보 전송 승인을 복구합니다.','실제 담보 반환이 가능한 상태를 준비합니다.',4),
- prepStep('user','collateral_vault','withdraw','amount: 자유 담보','A.require_auth()','Vault가 A에게 담보를 전송합니다. A도 필요한 수령 승인을 갖춰야 합니다.','보유자에게 담보를 반환합니다.',5)
+ prepStep('user','repo_router','withdraw','amount: 자유 담보','A.require_auth()','Vault가 A에게 담보를 전송합니다. A도 필요한 수령 승인을 갖춰야 합니다.','보유자에게 담보를 반환합니다.',5)
 ]};
 const clawbackFlow={id:'issuer-clawback',title:'10. 발행자 회수·담보 보충 · §4.6',note:'구현·로컬 통합 테스트 있음. Testnet clawback·보충 실거래 검증은 별도. 이 흐름은 미상환·미부도 포지션에서 시작합니다. 회수는 자동 콜백을 일으키지 않으며 운영 키퍼 자동화 완료를 뜻하지 않습니다.',steps:[
  prepStep('user','collateral','clawback','from: CollateralVault, amount: 회수 수량','담보 SAC 관리자 승인 · 회수 가능 자산','실제 담보 수량이 감소합니다. Radius 장부는 아직 동기화되지 않았습니다.','발행자의 회수 조치를 모델링합니다.'),
  prepStep('user','repo_market','check_margin','holder: A','누구나 호출 가능 · 보유자 별도 승인 없음','거래 2: 미상환 포지션의 담보 동기화와 재평가를 시작합니다.','회수로 인한 담보 부족을 발견합니다.',2),
  prepStep('repo_market','collateral_vault','sync_balance','A의 담보 Vault','누구나 호출 가능 · 장부 변경','부족분을 자유 잔고 우선 차감하고 남은 손실을 시장 배정에 비례 배분합니다.','실제 잔고에 맞춰 장부를 수정합니다.',2),
- prepStep('repo_market','repo_market','check_position','holder: A','Market 내부 판단 · 별도 서명 없음','실패하면 cure_until을 기록하고, 회복됐다면 기존 부족 표시를 해제합니다. 자유 잔고가 손실을 모두 흡수하면 마진콜이 없을 수 있습니다.','담보 가치 × borrow_ltv와 잔여 채무를 비교합니다.',2),
+ prepStep('repo_market','repo_market','check_account_status','holder: A','Market 내부 판단 · 별도 서명 없음','실패하면 cure_until을 기록하고, 회복됐다면 기존 부족 표시를 해제합니다. 자유 잔고가 손실을 모두 흡수하면 마진콜이 없을 수 있습니다.','담보 가치 × borrow_ltv와 잔여 채무를 비교합니다.',2),
  prepStep('user','repo_router','top_up','holder: A, market: M1, deposit_amount: D, amount: 추가 잠금량','A.require_auth()','거래 3: 부도 전 추가 담보를 넣습니다. 기존 자유 잔고만 사용하면 D=0입니다.','같은 자산으로 담보를 보충합니다. 다른 자산 대체는 제공하지 않습니다.',3),
  prepStep('repo_router','collateral_vault','deposit','amount: D (0이면 생략)','A 승인 트리','SAC 전송 후 자유 잔고를 늘립니다. 동결되어 있으면 실패합니다.','새 담보를 준비합니다.',3),
  prepStep('repo_router','collateral_vault','lock','market: M1, amount: 추가 잠금량','Router + A 승인','자유 담보를 M1 배정에 더합니다.','보충 자산을 해당 대출에 배정합니다.',3),
@@ -229,7 +233,7 @@ rehypothecationFlow.steps=rehypothecationFlow.steps.filter(s=>s.tx<4);
 clawbackFlow.note='잔고 동기화·담보 추가 예치는 유지합니다. cure 기한과 담보 부족에 따른 조기 부도는 제거했습니다. 유예 종료 전에는 담보 부족만으로 부도를 선언하지 않습니다.';
 clawbackFlow.steps=clawbackFlow.steps.filter(s=>s.fn!=='declare_default');
 for(const s of clawbackFlow.steps){
- if(s.fn==='check_position'){s.effect='현재 담보 가치와 채무를 비교합니다. 보충 기한이나 조기 부도 상태를 만들지 않습니다.';s.purpose='담보 부족을 확인합니다.';}
+ if(s.fn==='check_account_status'){s.effect='현재 담보 가치와 채무를 비교합니다. 보충 기한이나 조기 부도 상태를 만들지 않습니다.';s.purpose='담보 부족을 확인합니다.';}
  if(s.fn==='check_margin'){s.effect='실제 잔고를 동기화하고 담보 부족 여부를 알립니다. 별도 보충 기한은 저장하지 않습니다.';s.purpose='담보 상태를 갱신합니다.';}
 }
 
@@ -458,3 +462,6 @@ $('#admin-next').onclick=()=>{adminStep=Math.min(adminFlows[adminFlow].steps.len
 $('#admin-reset').onclick=()=>{adminStep=0;renderAdmin();};
 $('#admin-steps').onclick=e=>{const b=e.target.closest('[data-index]');if(b){adminStep=+b.dataset.index;renderAdmin();}};
 renderAdmin();
+
+// 출금·차입은 최종 강제 검사, 상환·보충만 하는 거래는 가격 검사 예외다.
+oldFlows.repay.note += ' 출금은 Router 경유이며 변경 전후 공유 CV의 모든 관련 마켓을 검사합니다. 기존 채무도 부족하면 전체 취소합니다. 상환·보충만 하는 배치는 가격 검사 없이 허용합니다.';

@@ -8,6 +8,7 @@
 
 - `open(holder, market, deposit_amount, collateral, principal, maturity)`
 - `top_up(holder, market, deposit_amount, amount)`
+- `withdraw(holder, market, amount)`
 
 승인: 개시·보충: holder 승인 트리.
 
@@ -46,10 +47,12 @@ make protocol-test
   각 계약의 기존 승인 및 SAC 제한도 유지합니다.
 - 신규 개시는 pause·자격·만기를 검사합니다. 상환·부분 보충·자유 잔고 인출은
   openings pause와 독립적입니다. 부도 포지션에 대한 추가 Lock은 금지합니다.
-- 사용자가 검사 대상을 지정하지 않습니다. Router가 접근한 Vault의 모든 할당과
-  직접 호출한 시장을 추적합니다. 실제 잔고 동기화 후 신규 대출은 최종 LTV를
-  강제하고, 기존 활성 포지션은 check_margin으로 치유 기간을 갱신합니다.
-  부분 보충 후 여전히 부족하다는 이유만으로 거래를 거부하지 않습니다.
+- 출금은 Router.withdraw 또는 batch의 Withdraw를 사용합니다. CV 직접 출금은 고정 Router 승인 없이는 거부합니다.
+- 변경 전후 CV 배정 목록과 요청 마켓의 합집합을 검사합니다. 출금·신규/추가 차입이 있으면 기존 미상환 포지션도 check_account_status 실패 시 전체 취소합니다.
+- 모든 CV 호출이 종료된 뒤 Router → Market → CV 조회 순으로 검사하여 재진입을 피합니다.
+- 포지션 없음·채무 0은 가격 조회 없이 통과합니다. 채무가 있는 경우 가격 오류도 출금·차입 거래를 거부합니다.
+- 상환·보충만 있는 거래는 가격 검사를 하지 않습니다. 보충 후 부족이 남아도 허용하며 별도 check_margin 호출로 부족 여부를 점검합니다. 보충+출금은 강제 검사 대상입니다.
+- 이 검사는 해당 거래가 접근한 CV에 연결된 마켓을 대상으로 하며 사용자의 모든 CV를 전역으로 검사하지 않습니다.
 - 포지션 없는 Lock만 남기는 배치는 거부합니다. 잠긴 담보는 Withdraw로 인출할 수
   없으며 상환 후 해제되어야 합니다. 중간 호출이나 최종 검사 실패는 전체를 롤백합니다.
 - Radius의 지원 작업만 조합합니다. 외부 임의 계약 호출·타인 대신 상환·LendingVault

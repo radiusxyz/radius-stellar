@@ -78,7 +78,7 @@
               "자유 잔고를 해당 마켓의 할당으로 옮김"
             ],
             [
-              "release(market)",
+              "unlock(market)",
               "해당 마켓",
               "할당을 자유 잔고로 되돌림. 포지션이 전액 상환되면 마켓이 호출"
             ],
@@ -132,7 +132,7 @@
             [
               "top_up(market, deposit_amount, amount)",
               "보유자",
-              "예치하고 해당 마켓의 할당에 더한 뒤 check_margin을 호출. 치유 기간(4.6절) 동안 사용"
+              "예치하고 해당 마켓의 할당에 추가. 가격 검사 없이 일부 부족을 허용하며 부도 후에는 거부"
             ]
           ]
         },
@@ -212,14 +212,9 @@
               "만기 전에만 받아들임. P1과 P2를 기록(3절). LendingVault가 보유자에게 P1을 지급"
             ],
             [
-              "repay(holder, payer)",
-              "지급자",
-              "상환액을 LendingVault에 지급. 보유자 볼트의 release를 호출"
-            ],
-            [
-              "repay_accrued(holder, payer)",
-              "지급자와 마켓의 대여자가 함께 서명",
-              "만기 전, P2 대신 경과 이자 기준 금액을 지급"
+              "repay(account, payer)",
+              "payer 승인 (차입자 승인 불필요)",
+              "만기 이후 payer 자금으로 account 채무 전액 상환. 포지션 삭제 및 담보 배정 해제"
             ],
             [
               "check_position(holder) → bool",
@@ -229,7 +224,7 @@
             [
               "check_margin(holder)",
               "누구나",
-              "볼트의 sync_balance를 호출. 포지션이 check_position을 통과하지 못하면 치유 기간을 시작하고, 통과하면 해제"
+              "잔고 동기화 후 담보 부족·해소 이벤트를 발행. 가격 장애 시 실패하며 보충 성공 조건으로 사용하지 않음"
             ],
             [
               "liquidate(holder, recipient, amount)",
@@ -237,7 +232,7 @@
               "4.3절"
             ],
             [
-              "amount_due(holder), accrued(holder), position(holder)",
+              "amount_due(holder), position(holder)",
               "누구나(읽기)",
               "금액과 상태"
             ]
