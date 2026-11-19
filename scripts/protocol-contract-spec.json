@@ -219,7 +219,7 @@
             [
               "check_position(holder) → bool",
               "누구나(읽기)",
-              "P2 ≤ 할당 가치 × 차입 LTV이면 true"
+              "P2 × 10000 < 할당 가치 × borrow_ltv이면 true (동률 거부)"
             ],
             [
               "check_margin(holder)",

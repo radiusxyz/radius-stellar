@@ -273,3 +273,32 @@ fn seizure_in_progress_rejects_repayment() {
     assert_eq!(f.client().debtOf(&f.holder), 9090);
     assert_eq!(f.mock().accounting(), (9000, 0, 9090));
 }
+
+// [건전성 경계] 정확한 동률은 거부하고, 소수 인정액과 i128 최대 금액도 내림·오버플로 없이 비교한다.
+#[test]
+fn health_uses_strict_cross_products_without_rounding_or_overflow() {
+    let f = F::new();
+    f.open();
+    for (due, value, ltv, expected) in [
+        (8999, 10000, 9000, true),
+        (9000, 10000, 9000, false),
+        (9001, 10000, 9000, false),
+        (9000, 10001, 9000, true), // 9000 < 9000.9: floor 후 < 비교하면 잘못 거부한다.
+        (1, 0, 9000, false),
+        (1, -1, 9000, false),
+        (i128::MAX - 1, i128::MAX, 10000, true),
+        (i128::MAX, i128::MAX, 10000, false),
+        (i128::MAX, i128::MAX, 9999, false),
+    ] {
+        f.e.as_contract(&f.market, || {
+            let mut c = cfg(&f.e);
+            c.params.borrow_ltv = ltv;
+            f.e.storage().instance().set(&Key::Config, &c);
+            let mut p = read(&f.e, &f.holder).unwrap();
+            p.due = due;
+            save(&f.e, &f.holder, &p);
+        });
+        f.mock().set_allocation(&value);
+        assert_eq!(f.client().check_account_status(&f.holder), expected);
+    }
+}

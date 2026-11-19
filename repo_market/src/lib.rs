@@ -268,7 +268,7 @@ impl RepoMarket {
         }
         .publish(&e);
     }
-    // 담보를 현금 가치로 환산하여 잔여 채무가 차입 LTV 이내인지 검사한다.
+    // 만기 채무가 담보 인정액보다 엄격히 작은지 검사한다. 동일한 값은 거부한다.
     pub fn check_position(e: Env, holder: Address) -> bool {
         let c = cfg(&e);
         let p = match read(&e, &holder) {
@@ -285,7 +285,14 @@ impl RepoMarket {
             &c.params.asset,
             &amount,
         );
-        p.due <= mul_div(&e, val, c.params.borrow_ltv as i128, 10000, false)
+        if val <= 0 {
+            return false;
+        }
+        // Ethereum과 같은 교차 곱 비교. LTV 내림 손실과 i128 곱셈 오버플로를 피한다.
+        let liability = U256::from_u128(&e, p.due as u128).mul(&U256::from_u128(&e, 10000));
+        let capacity =
+            U256::from_u128(&e, val as u128).mul(&U256::from_u128(&e, c.params.borrow_ltv as u128));
+        liability < capacity
     }
     // Router 최종 검사: 채무가 없으면 가격 조회 없이 통과한다.
     pub fn check_account_status(e: Env, holder: Address) -> bool {

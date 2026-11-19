@@ -21,7 +21,7 @@ const walkthroughs=[
  step('repo_market','lending_vault','pay_out','holder: H, principal: 이번 원금, due: 약정 채무 증가분','고정 Market 직접 호출 권한','신규·추가 차입 원금을 지급하고 증가한 약정 채무만 기존 청구권에 누적합니다.'),
  step('lending_vault','cash','transfer','from: LendingVault, to: H, amount: P1','LendingVault 직접 호출 권한','차입자에게 원금을 지급합니다.'),
  step('repo_router','repo_market','check_account_status','holder: H','공개 조회','기록된 마켓 할당과 P2의 차입 LTV를 확인하는 최종 검사입니다. 실제 잔고는 deposit/lock 또는 추가 담보 없는 경로의 sync_balance에서 동기화합니다.'),
- step('repo_market','fixed_price_adapter','quote','asset: collateral, cash: cash, amount: allocation','공개 조회','P2 ≤ 담보 가치 × 차입 LTV를 확인합니다. 실패하면 이 거래의 예치·잠금·지급이 모두 롤백됩니다.') ]},
+ step('repo_market','fixed_price_adapter','quote','asset: collateral, cash: cash, amount: allocation','공개 조회','P2 × 10000 < 담보 가치 × borrow_ltv를 확인합니다. 동률은 거부하며 LTV 적용 전 교차 곱으로 소수 인정액을 보존합니다. 실패하면 이 거래의 예치·잠금·지급이 모두 롤백됩니다.') ]},
  {title:'상환과 퇴장',note:'만기 이후 repay(account, payer)로 납부자가 차입자 채무 전액을 상환합니다. Ethereum은 _msgSender()를 쓰지만 Stellar는 payer를 명시하고 승인합니다. 금액 인자와 부분 상환은 없으며, 수납·수수료 전송 후 담보 배정을 해제합니다. debtOf는 현재 발생액(만기 상한)을 조회하고 position.due는 만기 약정액을 유지합니다. 조기 상환은 Future TODO입니다.',steps:[
  step('user','repo_market','repay','account: H (차입자), payer: P (납부자)','payer.require_auth()','압류 중 아님·현재 시각 ≥ 만기·채무 존재를 검사합니다. 납부자 자금 전액 수납 후 포지션을 삭제합니다. 자격·가격 검사는 없고 토큰 송금 제한은 적용됩니다.'),
  step('repo_market','lending_vault','settle','holder: H, payer: P, paid: 실제 수납액, remaining: 0','고정 Market 직접 호출 권한 + payer.require_auth()','상환금을 받고 잔여 채권을 정산합니다.'),

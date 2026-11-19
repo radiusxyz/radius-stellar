@@ -3084,3 +3084,114 @@ fn fee_transfer_and_later_batch_failure_restore_all_balances() {
         before
     );
 }
+
+// 담보 가격만 변경한다. 가격 단위는 이 테스트 피드의 소수점 8자리다.
+fn set_boundary_collateral_price(f: &F, price: i128) {
+    MockFeedClient::new(&f.e, &feed_of(f)).set(
+        &radius_price_adapter::OracleAsset::Stellar(f.coll.clone()),
+        &Some(radius_price_adapter::PriceData {
+            price,
+            timestamp: f.e.ledger().timestamp(),
+        }),
+    );
+}
+
+// [출금 경계] 채무=인정액 및 초과는 전송까지 취소하고, 소수 단위만큼 여유가 있으면 출금한다.
+#[test]
+fn withdrawal_strict_ltv_boundary_and_fractional_headroom() {
+    let f = F::oracle();
+    set_boundary_collateral_price(&f, 101_000_000);
+    let mut terms = f.market().config().params;
+    terms.borrow_ltv = 9090;
+    let (market, lv) = f.create(&terms);
+    LendingClient::new(&f.e, &lv).deposit(&20000, &f.b, &f.b, &f.b);
+    let r = RepoRouterClient::new(&f.e, &f.router);
+    let cv = radius_collateral_vault::CollateralVaultClient::new(&f.e, &f.cv);
+    r.open(&f.a, &market, &11000, &10000, &9000, &terms.maturity);
+    let m = radius_repo_market::RepoMarketClient::new(&f.e, &market);
+    assert_eq!(m.position(&f.a).unwrap().due, 9090);
+    let token = token::Client::new(&f.e, &f.coll);
+    let before = (token.balance(&f.a), token.balance(&f.cv), cv.unencumbered());
+    for price in [100_000_000, 99_990_000] {
+        set_boundary_collateral_price(&f, price);
+        assert!(!m.check_account_status(&f.a));
+        assert_eq!(
+            r.try_withdraw(&f.a, &market, &10),
+            Err(Ok(radius_repo_types::Error::Undercollateralized.into()))
+        );
+        assert!(f.e.events().all().events().is_empty());
+        assert_eq!(
+            (token.balance(&f.a), token.balance(&f.cv), cv.unencumbered()),
+            before
+        );
+        assert_eq!(cv.allocation(&market), 10000);
+    }
+    // 담보 가치 10001 × 90.9% = 9090.909 > 채무 9090.
+    set_boundary_collateral_price(&f, 100_010_000);
+    assert!(m.check_account_status(&f.a));
+    r.withdraw(&f.a, &market, &10);
+    assert_eq!(token.balance(&f.a), before.0 + 10);
+    assert_eq!(cv.unencumbered(), before.2 - 10);
+}
+
+// [배치 경계 롤백] 다른 마켓의 동률 판정 실패가 앞선 상환·잠금 해제·출금·이벤트도 취소한다.
+#[test]
+fn equality_in_shared_market_rolls_back_repay_and_withdraw() {
+    use radius_repo_router::BatchAction::*;
+    let f = F::oracle();
+    set_boundary_collateral_price(&f, 101_000_000);
+    f.open();
+    let mut terms = f.market().config().params;
+    terms.borrow_ltv = 9090;
+    let (other, lv) = f.create(&terms);
+    LendingClient::new(&f.e, &lv).deposit(&20000, &f.b, &f.b, &f.b);
+    let r = RepoRouterClient::new(&f.e, &f.router);
+    r.open(&f.a, &other, &10000, &10000, &9000, &terms.maturity);
+    f.e.ledger().set_timestamp(terms.maturity);
+    MockFeedClient::new(&f.e, &feed_of(&f)).set(
+        &radius_price_adapter::OracleAsset::Stellar(f.cash.clone()),
+        &Some(radius_price_adapter::PriceData {
+            price: 100_000_000,
+            timestamp: terms.maturity,
+        }),
+    );
+    set_boundary_collateral_price(&f, 100_000_000);
+    let cv = radius_collateral_vault::CollateralVaultClient::new(&f.e, &f.cv);
+    let cash = token::Client::new(&f.e, &f.cash);
+    let coll = token::Client::new(&f.e, &f.coll);
+    let before = (
+        cash.balance(&f.a),
+        cash.balance(&f.lv),
+        coll.balance(&f.a),
+        coll.balance(&f.cv),
+    );
+    assert_eq!(
+        r.try_batch(
+            &f.a,
+            &soroban_sdk::vec![&f.e, Repay(f.m.clone()), Withdraw(f.m.clone(), 10000)]
+        ),
+        Err(Ok(radius_repo_types::Error::Undercollateralized.into()))
+    );
+    assert!(f.e.events().all().events().is_empty());
+    assert_eq!(
+        (
+            cash.balance(&f.a),
+            cash.balance(&f.lv),
+            coll.balance(&f.a),
+            coll.balance(&f.cv)
+        ),
+        before
+    );
+    assert_eq!(f.market().debtOf(&f.a), 9090);
+    assert_eq!(cv.allocation(&f.m), 10000);
+    assert_eq!(cv.allocation(&other), 10000);
+    assert_eq!(cv.unencumbered(), 0);
+    // 동률을 벗어나면 같은 배치가 성공한다.
+    set_boundary_collateral_price(&f, 100_010_000);
+    r.batch(
+        &f.a,
+        &soroban_sdk::vec![&f.e, Repay(f.m.clone()), Withdraw(f.m.clone(), 10000)],
+    );
+    assert_eq!(f.market().debtOf(&f.a), 0);
+    assert_eq!(cv.allocation(&other), 10000);
+}
