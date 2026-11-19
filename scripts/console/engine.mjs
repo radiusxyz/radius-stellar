@@ -216,8 +216,8 @@ export class Engine {
         case 'withdraw_collateral':await this.invoke(m.collateralVault,'withdraw',{amount:amount()},m.holder,'자유 담보 인출');break;
         case 'withdraw_cash':await this.invoke(m.lendingVault,'withdraw',{amount:amount(),receiver:l,owner:l,operator:l},m.lender,'대여자 현금 인출');break;
         case 'open':await this.invoke(c.repo_router,'open',{holder:h,market:m.id,deposit_amount:0n,collateral:amount(),principal:units(input.principal),maturity:BigInt(m.maturity)},m.holder,'Repo 개시');break;
-        case 'repay':await this.invoke(m.id,'repay',{holder:h,payer:h},m.holder,'전액 상환');break;
-        case 'repay_accrued':{const ledger=await this.rpc.getLatestLedger();await this.invoke(m.id,'repay_accrued_at',{holder:h,payer:h,as_of:BigInt(ledger.closeTime)},m.holder,'발생 이자 상환',[m.holder,m.lender]);break;}
+        case 'repay':{const r=input.actor||m.holder;if(!['borrower','lender','liquidator'].includes(r)||!this.state.accounts[r])throw new Error('납부자 오류');await this.invoke(m.id,'repay',{account:h,payer:this.state.accounts[r]},r,'만기 이후 전액 상환');break;}
+        case 'repay_accrued':throw new Error('TODO: 조기 상환은 현재 지원하지 않습니다. 만기 이후 repay를 사용하세요.');
         case 'margin':await this.invoke(m.id,'check_margin',{holder:h},m.holder,'담보 부족 검사');break;
         case 'top_up':await this.invoke(c.repo_router,'top_up',{holder:h,market:m.id,deposit_amount:0n,amount:amount()},m.holder,'자유 담보 추가 배정');break;
         case 'default':{const r=input.actor||m.lender;if(!['borrower','lender','liquidator'].includes(r))throw new Error('선언자 오류');await this.invoke(c.maturity_controller,'declare_default',{market:m.id,holder:h,by:this.state.accounts[r],claimant:this.state.accounts[r]},r,'부도 선언');break;}

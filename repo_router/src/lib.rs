@@ -136,7 +136,9 @@ impl RepoRouter {
                     mc.open_position(&holder, &vc.allocation(&market), &principal);
                     touched.set(market.clone(), true);
                 }
-                BatchAction::Repay(_) => mc.repay(&holder, &holder),
+                BatchAction::Repay(_) => {
+                    mc.repay(&holder, &holder);
+                }
             }
         }
         // Synchronization may affect every allocation in a shared vault,

@@ -16,7 +16,7 @@ const flows=[
  ['3','담보 Vault 준비','CollateralVaultFactory · 보유자와 자산별 Vault를 준비합니다. 현재 실행기는 시장 생성 후 이 절차를 이어서 수행합니다.',['Vault 주소 예측 또는 기존 Vault 조회','mock 발행자의 보유 승인','보유자 승인 배포 또는 기존 Vault 재사용'],'deposit_collateral'],
  ['3-A','담보 사전 예치','CollateralVault.deposit · 담보는 자유 담보 잔고(Unencumbered Balance)에 들어갑니다.',['보유자 승인과 토큰 잔고 확인','담보 전송 → 자유 잔고 증가','시장별 Allocation은 아직 증가하지 않음'],'deposit_collateral'],
  ['4','Repo 개시','RepoRouter.open · 현재 콘솔은 사전 예치된 담보를 사용합니다.',['사용자 승인·자격·만기 검사','lock → Allocation 증가 → open_position','P1 지급 → P2 기록 → 최종 LTV 검사, 실패 시 전체 롤백'],'open'],
- ['5','상환과 담보 반환','RepoMarket.repay → release · 상환과 담보 반환은 별도 거래입니다.',['잔여 상환액과 보유자 현금 확인','전액 상환 → 시장 할당을 자유 잔고로 해제','withdraw → 보유자에게 담보 반환. 만기 자동 실행 없음'],'repay'],
+ ['5','상환과 담보 반환','RepoMarket.repay → release · 상환과 담보 반환은 별도 거래입니다.',['만기 도달·잔여 채무와 보유자 현금 확인','전액 상환 → 시장 할당을 자유 잔고로 해제','withdraw → 보유자에게 담보 반환. 만기 자동 실행 없음'],'repay'],
  ['6','부도와 청산','MaturityController → RepoMarket.liquidate · 실제 Testnet 시간과 권한 조건을 검사합니다.',['만기 또는 치유 기한 경과 → 부도 선언','청구권자 할인 0 / 제3자는 우선 기간·ladder 검사','현금 정산 → 담보 압류·전송 → 잔여 채무 확인'],'default'],
  ['7','재담보 · Step-in','LendingVault 지분으로 상위 시장을 만들고 청구권 승계를 확인합니다.',['새 시장 담보로 하위 LendingVault 지분 선택','하위 대여자를 보유자로 지정 → 현금 공급·지분 예치·개시','상위 시장 부도·청산 → 지분 취득. 하위 시장 선택 후 권한 확인'],'deposit_collateral'],
  ['8','여러 Repo 운영','하나의 CollateralVault에서 시장별 Allocation을 분리합니다.',['같은 보유자·담보로 다른 시장 생성','시장별 현금 공급 → 담보 할당·개시','한 시장 정산 후 다른 시장의 할당·채무 유지 확인'],'open'],
@@ -24,13 +24,12 @@ const flows=[
  ['10','발행자 회수 · 치유','clawback → sync_balance → check_margin · 회수 자체는 마진콜을 자동 호출하지 않습니다.',['실제 담보 회수 → 장부와 차이 확인','동기화·담보 검사 → cure_until 기록','담보 예치·top_up 또는 미치유 시 부도 선언'],'clawback'],
  ['11','대여자 지분 환매','LendingVault.withdraw · 현금 수량을 지정하면 필요한 지분을 소각합니다.',['대여자 지분과 Available Cash 확인','현금 인출 → 지분 소각','대여자 현금 증가와 지분 감소 확인'],'withdraw_cash'],
 ] as const;
-const flowActions=[['create_market'],['deposit_cash'],['inspect'],['deposit_collateral'],['open'],['repay','repay_accrued','withdraw_collateral'],['default','liquidate','settle_exhausted'],['create_market','deposit_cash','deposit_collateral','open','default','liquidate'],['create_market','deposit_cash','deposit_collateral','open','repay'],['freeze','repay','withdraw_collateral','restore'],['clawback','sync','margin','deposit_collateral','top_up','default'],['withdraw_cash']];
+const flowActions=[['create_market'],['deposit_cash'],['inspect'],['deposit_collateral'],['open'],['repay','withdraw_collateral'],['default','liquidate','settle_exhausted'],['create_market','deposit_cash','deposit_collateral','open','default','liquidate'],['create_market','deposit_cash','deposit_collateral','open','repay'],['freeze','repay','withdraw_collateral','restore'],['clawback','sync','margin','deposit_collateral','top_up','default'],['withdraw_cash']];
 const actions:Record<string,{label:string;help:string;amount?:boolean;principal?:boolean;actor?:boolean;signer:string}>={
  deposit_cash:{label:'현금 예치 → LendingVault',help:'고정 대여자의 USDM1 (mock: RCASH)를 현금 볼트로 보내고 대여자에게 지분을 발행합니다.',amount:true,signer:'lender'},
  deposit_collateral:{label:'담보 / 지분 예치 → CollateralVault',help:'보유자의 담보를 자유 잔액으로 예치합니다. 재담보 시장에서는 현금이 아닌 하위 DV 지분 수량입니다.',amount:true,signer:'holder'},
  open:{label:'Repo 개시 · 담보 잠금 + 원금 지급',help:'이미 예치된 자유 담보를 사용합니다(deposit_amount=0). 현재 상환 완료 포지션을 같은 시장에서 재개시할 수 없으므로 새 시장을 만드세요.',amount:true,principal:true,signer:'holder'},
- repay:{label:'전액 상환 · 담보 배정 해제',help:'현재 잔여 상환액을 차입자 지갑에서 지급합니다. 만기 전 일반 상환도 약정 P2 기준입니다.',signer:'holder'},
- repay_accrued:{label:'발생 이자 상환 · 차입자 + 대여자',help:'만기 전 부도 없는 포지션만 가능합니다. 최근 원장 시각을 이자 계산 기준으로 고정하고 차입자·대여자가 공동 승인합니다. 최신 시장 계약이 필요합니다.',signer:'both'},
+ repay:{label:'만기 이후 전액 상환',help:'선택한 납부자가 차입자의 잔여 채무 전액을 대신 상환합니다. 만기 이후에만 가능하며 납부자가 서명합니다.',actor:true,signer:'actor'},
  withdraw_collateral:{label:'자유 담보 인출',help:'담보 볼트의 자유 잔액만 보유자에게 돌려줍니다. 동결 중이면 전송 실패를 확인할 수 있습니다.',amount:true,signer:'holder'},
  withdraw_cash:{label:'대여자 현금 인출',help:'대여자가 가진 지분 가치와 볼트의 유휴 현금 한도 내에서 출금합니다.',amount:true,signer:'lender'},
  margin:{label:'담보 부족 검사',help:'실제 잔고를 동기화하고 담보가 부족하면 보충 기한을 기록합니다.',signer:'holder'},
@@ -51,7 +50,7 @@ function current(){return state?.markets.find(m=>m.id===selected);}
 function toggleBusy(){for(const id of ['execute','new-market'])$(id).toggleAttribute('disabled',busy||!state?.ready);$('execute').textContent=busy?'거래 실행 / 원장 확정 대기…':($<HTMLSelectElement>('action').value==='create_market'?'시장 생성 입력창 열기 →':$<HTMLSelectElement>('action').value==='inspect'?'주소·잔고 조회 →':'Testnet에서 실행 →');}
 // 현금과 DV 지분은 같은 소수점 정밀도를 사용하지만 서로 다른 자산이다.
 const collateralUnit=(m:Market|undefined)=>m?.lowerMarket?'DV SHARE':'WTGXX (mock: RCOLL)';
-const amountUnit=(action:string,m=current())=>['deposit_cash','withdraw_cash','liquidate'].includes(action)?'USDM1 (mock: RCASH)':collateralUnit(m);
+const amountUnit=(action:string,m=current())=>['deposit_cash','withdraw_cash','liquidate','repay'].includes(action)?'USDM1 (mock: RCASH)':collateralUnit(m);
 const valueUnit=(key:string,m:Market|undefined)=>key==='lenderShares'?'DV SHARE':['collateral','recorded','free','holderCollateral'].includes(key)?collateralUnit(m):'USDM1 (mock: RCASH)';
 const withUnit=(value:unknown,unit:string)=>`${fmt(value)} ${unit}`;
 function actionLabel(key:string){return key==='create_market'?'시장 생성 입력':key==='inspect'?'주소·잔고 조회':actions[key].label;}

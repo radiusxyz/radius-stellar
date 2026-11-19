@@ -76,7 +76,7 @@ const addr=role=>e.state.accounts[role];
 const v=s=>s.values;
 const n=x=>BigInt(x);
 async function call(name,id,method,args,actor='borrower',signers=[actor]){return step(name,()=>e.invoke(id,method,args,actor,name,signers));}
-async function act(name,m,action,extra={}){return step(name,()=>e.action({market:m.id,action,...extra}));}
+async function act(name,m,action,extra={}){if(action==='repay')await waitUntil(name,m.maturity);return step(name,()=>e.action({market:m.id,action,...extra}));}
 async function market(name,opts={}){return step(`market:${name}`,()=>e.createMarket({label:`실거래 검증 · ${name}`,duration:'3600',...opts}));}
 async function funded(name,m,principal='80',collateral='100'){
   await act(`${name}:cash`,m,'deposit_cash',{amount:'100'});
@@ -110,18 +110,11 @@ try {
   });
   const c=e.state.contracts;
 
-  // 조기 상환: 실제 원장 시각으로 이자를 독립 계산한다.
-  const a=await market('발생 이자 조기 상환');await funded('accrued',a);
-  const a0=await snap('accrued-before',a);
-  const quote=await step('accrued:quote-time',async()=>Number((await e.rpc.getLatestLedger()).closeTime));
-  await reject('accrued-missing-lender',()=>e.invoke(a.id,'repay_accrued_at',{holder:addr(a.holder),payer:addr(a.holder),as_of:BigInt(quote)},a.holder,'검증: 대여자 서명 누락',[a.holder]),/허용하지 않은 추가 서명/);
-  await call('accrued:repay',a.id,'repay_accrued_at',{holder:addr(a.holder),payer:addr(a.holder),as_of:BigInt(quote)},a.holder,[a.holder,a.lender]);const a1=await snap('accrued-after',a);
-  await check('accrued-independent-interest-and-release',async()=>{
-    const p=v(a0).position;const seconds=n(quote)-n(p.opened);const denominator=10000n*360n*86400n;
-    const interest=(n(p.principal)*1200n*seconds+denominator-1n)/denominator;
-    const paid=n(v(a0).holderCash)-n(v(a1).holderCash);
-    assert.equal(paid,n(p.principal)+interest);assert.ok(paid<n(p.due));assert.equal(n(v(a1).due),0n);assert.equal(n(v(a1).free),units('100'));assert.equal(n(v(a1).debt),0n);
-  });await closeFree('accrued',a);await passed('발생 이자 조기 상환',{market:a.id});
+  // TODO: 조기 상환 검증은 보류. 만기 이후 전액 상환으로 환매 시나리오를 준비한다.
+  const a=await market('만기 이후 상환');await funded('mature',a);
+  await waitUntil('mature-repayment',a.maturity);
+  await act('mature:repay',a,'repay');
+  await closeFree('mature',a);await passed('만기 이후 상환',{market:a.id});
 
   // 11번: 현금 한도와 전체 지분 환매. 기존 정상 상환 시장의 지분을 전부 소각한다.
   const dv0=await snap('redeem-before',a);

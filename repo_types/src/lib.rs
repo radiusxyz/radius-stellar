@@ -222,6 +222,12 @@ pub enum Error {
     MissingState = 121,
     // 청산 정책이 확정되지 않아 담보 처리를 지원하지 않음.
     LiquidationNotSupported = 122,
+    /// 상환 가능한 만기에 도달하지 않았다.
+    NotMatured = 123,
+    /// 상환할 채무가 없다.
+    NoDebt = 124,
+    /// 압류 진행 중에는 상환할 수 없다.
+    SeizureInProgress = 125,
 }
 // 조건이 거짓이면 지정된 프로토콜 오류로 호출을 중단한다.
 pub fn require(e: &Env, ok: bool, err: Error) {
@@ -360,7 +366,7 @@ pub trait Market {
     fn config(e: Env) -> MarketConfig;
     // 보유자의 원금·잔여 채무·개시·보충·부도 상태를 조회한다.
     fn position(e: Env, holder: Address) -> Option<Position>;
-    fn repay(e: Env, holder: Address, payer: Address);
+    fn repay(e: Env, account: Address, payer: Address) -> i128;
     fn open_position(e: Env, holder: Address, collateral: i128, principal: i128);
     // 담보를 현금 가치로 환산하여 잔여 채무가 차입 LTV 이내인지 검사한다.
     fn check_position(e: Env, holder: Address) -> bool;

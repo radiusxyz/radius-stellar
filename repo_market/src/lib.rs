@@ -10,6 +10,8 @@ use soroban_sdk::{contract, contractevent, contractimpl, contracttype, Address, 
 enum Key {
     Config,
     FirstBorrower,
+    // Future 청산 경로는 압류 시작/종료 시 이 상태를 관리해야 한다.
+    Seizing,
     Position(Address),
     PrincipalTimesStart(Address),
     LastDraw(Address),
@@ -121,23 +123,6 @@ fn draw_debt(e: &Env, c: &MarketConfig, principal: i128, ps: &U256, at: u64) -> 
         },
     )
 }
-// 현금 볼트에 상환을 수납시키고 채무를 0으로 만든 뒤 해당 시장의 담보 배정을 해제한다.
-fn settle(e: &Env, holder: &Address, payer: &Address, amount: i128) {
-    let c = cfg(e);
-    let mut p = read(e, holder).unwrap();
-    let due = p.due;
-    LendingClient::new(e, &c.lending_vault).settle(holder, payer, &amount, &0);
-    p.due = 0;
-    save(e, holder, &p);
-    CollateralClient::new(e, &vault(e, &c, holder)).unlock(&e.current_contract_address());
-    require(e, due > 0, Error::NoPosition);
-    Repaid {
-        holder: holder.clone(),
-        payer: payer.clone(),
-        amount,
-    }
-    .publish(e);
-}
 #[contract]
 pub struct RepoMarket;
 #[contractimpl]
@@ -171,25 +156,6 @@ impl RepoMarket {
     // 저장된 잔여 상환액을 조회한다. 포지션이 없으면 0이다.
     pub fn amount_due(e: Env, holder: Address) -> i128 {
         read(&e, &holder).map(|p| p.due).unwrap_or(0)
-    }
-    // 만기 전 발생 이자를 계산한다. 만기 도달 또는 부도 선언 후에는 저장된 잔여 채무를 반환한다.
-    pub fn accrued(e: Env, holder: Address) -> i128 {
-        let c = cfg(&e);
-        let p = read(&e, &holder).unwrap();
-        if p.due == 0 {
-            return 0;
-        }
-        if p.default_at.is_some() || e.ledger().timestamp() >= c.params.maturity {
-            return p.due;
-        }
-        draw_debt(
-            &e,
-            &c,
-            p.principal,
-            &weighted_start(&e, &holder, &p),
-            e.ledger().timestamp(),
-        )
-        .min(p.due)
     }
     // 고정 Router와 보유자의 승인을 요구한다. 담보 배정·만기·자격을 검사하고 P2 기록 후 P1을 지급한다.
     // 최종 담보 가치 검사는 이 호출을 감싼 Router가 수행하며 실패 시 전체 거래가 되돌아간다.
@@ -303,57 +269,48 @@ impl RepoMarket {
             MarginDeficit { holder }.publish(&e);
         }
     }
-    // 약정 채무 전액을 상환한다. 만기·유예 기간 이후에도 상환할 수 있다.
-    pub fn repay(e: Env, holder: Address, payer: Address) {
+    // TODO: 대여자 합의에 의한 조기 상환(repay_accrued / repay_accrued_at)은 이후 별도 설계한다.
+    // Ethereum은 _msgSender()로 납부자를 얻지만 Stellar는 payer 인자와 승인으로 확인한다.
+    // 누구나 account의 채무 전액을 대신 납부할 수 있다. account의 승인은 요구하지 않는다.
+    // Future TODO: 이자 × fee_bps를 fee_recipient로 즉시 전송하고 실패 시 전체 취소한다.
+    pub fn repay(e: Env, account: Address, payer: Address) -> i128 {
         payer.require_auth();
-        let p = read(&e, &holder).unwrap();
-        require(&e, p.due > 0, Error::NoPosition);
-        settle(&e, &holder, &payer, p.due);
-    }
-    // 만기 전 정상 포지션을 발생 이자로 상환한다. 지급자와 고정 대여자 모두 동의해야 한다.
-    pub fn repay_accrued(e: Env, holder: Address, payer: Address) {
+        require(
+            &e,
+            !e.storage()
+                .instance()
+                .get::<_, bool>(&Key::Seizing)
+                .unwrap_or(false),
+            Error::SeizureInProgress,
+        );
         let c = cfg(&e);
-        payer.require_auth();
-        if c.params.lender != payer {
-            c.params.lender.require_auth()
+        require(
+            &e,
+            e.ledger().timestamp() >= c.params.maturity,
+            Error::NotMatured,
+        );
+        let p =
+            read(&e, &account).unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::NoDebt));
+        require(&e, p.due > 0, Error::NoDebt);
+        let paid = p.due;
+        LendingClient::new(&e, &c.lending_vault).settle(&account, &payer, &paid, &0);
+        e.storage()
+            .persistent()
+            .remove(&Key::Position(account.clone()));
+        e.storage()
+            .persistent()
+            .remove(&Key::PrincipalTimesStart(account.clone()));
+        e.storage()
+            .persistent()
+            .remove(&Key::LastDraw(account.clone()));
+        CollateralClient::new(&e, &vault(&e, &c, &account)).unlock(&e.current_contract_address());
+        Repaid {
+            holder: account.clone(),
+            payer,
+            amount: paid,
         }
-        let p = read(&e, &holder).unwrap();
-        require(
-            &e,
-            p.due > 0 && p.default_at.is_none() && e.ledger().timestamp() < c.params.maturity,
-            Error::Maturity,
-        );
-        let amount = Self::accrued(e.clone(), holder.clone());
-        settle(&e, &holder, &payer, amount);
-    }
-    // 양측이 승인한 계산 시각으로 금액을 고정한다. 원장 사이의 시간 변화가
-    // settle·토큰 전송의 서명된 승인 인자를 바꾸지 않도록 하는 공개 네트워크 경로다.
-    // 과거 기준 시각의 이자 할인을 수락하는 고정 대여자의 공동 승인이 반드시 필요하다.
-    pub fn repay_accrued_at(e: Env, holder: Address, payer: Address, as_of: u64) {
-        let c = cfg(&e);
-        payer.require_auth();
-        if c.params.lender != payer {
-            c.params.lender.require_auth()
-        }
-        let p = read(&e, &holder).unwrap();
-        require(
-            &e,
-            p.due > 0 && p.default_at.is_none() && e.ledger().timestamp() < c.params.maturity,
-            Error::Maturity,
-        );
-        require(
-            &e,
-            as_of
-                >= e.storage()
-                    .persistent()
-                    .get::<_, u64>(&Key::LastDraw(holder.clone()))
-                    .unwrap_or(p.opened)
-                && as_of <= e.ledger().timestamp(),
-            Error::Maturity,
-        );
-        let amount =
-            draw_debt(&e, &c, p.principal, &weighted_start(&e, &holder, &p), as_of).min(p.due);
-        settle(&e, &holder, &payer, amount);
+        .publish(&e);
+        paid
     }
     // 지분 직접 보유 또는 본인의 지분 볼트 보유를 통해 현재 청구권자인지 확인한다.
     pub fn is_claimant(e: Env, who: Address) -> bool {

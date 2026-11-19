@@ -11,6 +11,8 @@ try {
  await act('deposit_cash',{amount:'100'});await act('deposit_collateral',{amount:'100'});
  let s=await e.snapshot(m.id);assert.deepEqual(s.errors,{});assert.equal(s.values.cash,units('100'));assert.equal(s.values.free,units('100'));
  await act('open',{amount:'100',principal:'90'});s=await e.snapshot(m.id);assert.equal(s.values.cash,units('10'));assert.equal(s.values.free,0n);assert.ok(s.values.due>=units('90'));
+ // 현재 repay는 만기 이후만 허용한다. 실제 원장 시각을 기다린다.
+ while(Number((await e.rpc.getLatestLedger()).closeTime)<Number(m.maturity))await new Promise(resolve=>setTimeout(resolve,15000));
  await act('freeze');await act('repay');s=await e.snapshot(m.id);assert.equal(s.values.due,0n);assert.equal(s.values.free,units('100'));
  await assert.rejects(e.action({market:m.id,action:'withdraw_collateral',amount:'100'}),/balance is deauthorized/);
  steps.push({action:'frozen_withdraw_rejected',status:e.state.transactions[0].status});

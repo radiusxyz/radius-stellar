@@ -150,6 +150,11 @@ mod accounting {
         assert_eq!(lv.total_assets(), 100090);
         assert_eq!(lv.balance(&f.b), lender_shares);
         assert_eq!(cv.recorded_total(), cv.unencumbered() + cv.allocation(&f.m));
+        f.e.ledger().set_timestamp(
+            f.e.ledger()
+                .timestamp()
+                .max(f.market().config().params.maturity),
+        );
         f.market().repay(&f.a, &f.a);
         assert_eq!(cash.balance(&f.a), borrower_cash - 90);
         assert_eq!(cash.balance(&f.lv), 100090);

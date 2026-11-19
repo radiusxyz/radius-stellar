@@ -175,21 +175,21 @@ fn opening_records_fixed_repurchase_price_and_payout_arguments() {
 // [유형: 만기 후 상환]
 // 검증 대상: 만기 후 시간이 지나도 P2를 더 늘리지 않고 전액 상환 후 할당을 해제한다.
 // 사전 조건: 정상 개시 후 원장 시각을 만기 100일 뒤로 옮긴다.
-// 실행: 발생 금액 조회, 전액 상환, 중복 상환을 순서대로 실행한다.
+// 실행: 약정 채무 조회, 전액 상환, 중복 상환을 순서대로 실행한다.
 // 기대 결과: 상환액은 P2=9,090으로 유지되고 채권·할당을 정산한 뒤 재상환은 거부한다.
 #[test]
 fn repayment_after_maturity_uses_fixed_due_and_rejects_double_payment() {
     let f = F::new();
     f.open();
     f.e.ledger().set_timestamp(f.maturity + 100 * DAY);
-    assert_eq!(f.client().accrued(&f.holder), 9090);
+    assert_eq!(f.client().amount_due(&f.holder), 9090);
     f.client().repay(&f.holder, &f.holder);
     assert_eq!(f.client().amount_due(&f.holder), 0);
     assert_eq!(f.mock().allocation(&f.market), 0);
     assert_eq!(f.mock().accounting(), (9000, 9090, 0));
     assert_eq!(
         f.client().try_repay(&f.holder, &f.holder),
-        Err(Ok(Error::NoPosition.into()))
+        Err(Ok(Error::NoDebt.into()))
     );
 }
 
@@ -253,4 +253,22 @@ fn keep_alive_extends_only_the_requested_position_and_instance() {
             other_before
         );
     });
+}
+
+// [압류 중 상환 거부] 향후 청산 상태가 활성화되면 수납·포지션 변경 없이 거부한다.
+// 현재 공개 청산 함수는 미지원이므로 테스트에서만 내부 상태를 설정한다.
+#[test]
+fn seizure_in_progress_rejects_repayment() {
+    let f = F::new();
+    f.open();
+    f.e.ledger().set_timestamp(f.maturity);
+    f.e.as_contract(&f.market, || {
+        f.e.storage().instance().set(&Key::Seizing, &true)
+    });
+    assert_eq!(
+        f.client().try_repay(&f.holder, &f.holder),
+        Err(Ok(Error::SeizureInProgress.into()))
+    );
+    assert_eq!(f.client().amount_due(&f.holder), 9090);
+    assert_eq!(f.mock().accounting(), (9000, 0, 9090));
 }
