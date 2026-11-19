@@ -156,7 +156,7 @@ impl F {
 // 검증 대상: ACT/360의 P2를 개시 때 고정하고 볼트에 같은 원금·채권을 전달한다.
 // 사전 조건: 원금 9,000, 30일, 연 12%, ACT/360 조건과 담보 10,000을 준비한다.
 // 실행: 포지션을 열고 지급 Mock 기록을 확인한 뒤 같은 보유자로 재개시한다.
-// 기대 결과: P2=9,090과 개시 시각을 기록하고 정확한 원금·채권을 전달하며 중복 포지션은 거부한다.
+// 기대 결과: P2=9,090과 개시 시각을 기록하고 정확한 원금·채권을 전달하며 추가 차입은 원금·채무를 누적한다.
 #[test]
 fn opening_records_fixed_repurchase_price_and_payout_arguments() {
     let f = F::new();
@@ -167,10 +167,9 @@ fn opening_records_fixed_repurchase_price_and_payout_arguments() {
     assert_eq!(p.opened, 1000);
     assert_eq!(f.mock().accounting(), (9000, 0, 9090));
     assert!(f.client().check_position(&f.holder));
-    assert_eq!(
-        f.client().try_open_position(&f.holder, &10000, &9000),
-        Err(Ok(Error::PositionExists.into()))
-    );
+    f.client().open_position(&f.holder, &10000, &10);
+    assert_eq!(f.client().position(&f.holder).unwrap().principal, 9010);
+    assert_eq!(f.client().amount_due(&f.holder), 9101);
 }
 
 // [유형: 만기 후 상환]

@@ -185,7 +185,7 @@ impl RepoRouter {
         holder.require_auth();
         require(
             &e,
-            deposit_amount >= 0 && collateral > 0 && principal > 0,
+            deposit_amount >= 0 && collateral >= 0 && principal > 0,
             Error::InvalidAmount,
         );
         let (c, v) = config(&e, &market, &holder);
@@ -198,9 +198,15 @@ impl RepoRouter {
         if deposit_amount > 0 {
             vc.deposit(&deposit_amount)
         }
-        vc.lock(&market, &collateral);
+        // 추가 차입은 기존 배정 담보를 재사용할 수 있다. collateral은 추가 잠금량이다.
+        if collateral > 0 {
+            vc.lock(&market, &collateral);
+        } else {
+            // 추가 예치·잠금이 없어도 발행자 회수 등 실제 잔고 변화를 반영한다.
+            vc.sync_balance();
+        }
         let m = MarketClient::new(&e, &market);
-        m.open_position(&holder, &collateral, &principal);
+        m.open_position(&holder, &vc.allocation(&market), &principal);
         require(&e, m.check_position(&holder), Error::Undercollateralized);
     }
     // 보유자 승인을 받아 기존 포지션의 담보를 늘리고 보충 상태를 재검사한다. 부도 후에는 거부한다.

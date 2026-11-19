@@ -2450,3 +2450,88 @@ fn nav_policy_snapshot_and_missing_configuration() {
         .try_create_market(&radius_repo_types::MarketRequest::from(&params))
         .is_err());
 }
+
+// [원금 하한] P2가 최소 채무에 도달해도 첫 지급 원금이 부족하면 전체 거래를 취소한다.
+#[test]
+fn first_draw_min_debt_uses_principal_not_interest() {
+    let f = F::wasm();
+    let pc = radius_protocol_config::ProtocolConfigClient::new(&f.e, &f.protocol_config);
+    pc.set_lending_asset(
+        &f.cash,
+        &radius_repo_types::LendingPolicy {
+            min_debt: 20,
+            day_count_basis: 360,
+        },
+    );
+    let params = f.market().config().params;
+    let (market, lv) = f.create(&params);
+    token::StellarAssetClient::new(&f.e, &f.cash).set_authorized(&lv, &true);
+    LendingClient::new(&f.e, &lv).deposit(&100, &f.b, &f.b, &f.b);
+    let m = radius_repo_market::RepoMarketClient::new(&f.e, &market);
+    let r = RepoRouterClient::new(&f.e, &f.router);
+    // 현금 비율 하한은 1이며 P2=20. min_debt만이 원금 19를 거부하는 조건이다.
+    assert!(r
+        .try_open(&f.a, &market, &100, &100, &19, &params.maturity)
+        .is_err());
+    assert_eq!(m.position(&f.a), None);
+    assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&market), 0);
+    r.open(&f.a, &market, &100, &100, &20, &params.maturity);
+    assert_eq!(m.amount_due(&f.a), 21);
+}
+
+// [추가 차입] 서로 다른 실행 시각의 가중합으로 한 번만 올림하며 최소 차입 기준은 재적용하지 않는다.
+#[test]
+fn additional_draw_weights_interest_and_reconciles_vault() {
+    use radius_repo_router::BatchAction;
+    let f = F::wasm();
+    let r = RepoRouterClient::new(&f.e, &f.router);
+    let m = f.market();
+    let maturity = m.config().params.maturity;
+    let lv = radius_lending_vault::LendingVaultClient::new(&f.e, &f.lv);
+    r.open(&f.a, &f.m, &10000, &10000, &1000, &maturity);
+    f.e.ledger().set_timestamp(1000 + 15 * DAY);
+    // 최소 원금 10보다 작은 추가 차입도 허용하며 추가 담보 없이 기존 배정분을 사용한다.
+    r.open(&f.a, &f.m, &0, &0, &9, &maturity);
+    r.batch(
+        &f.a,
+        &soroban_sdk::vec![&f.e, BatchAction::Open(f.m.clone(), 1, maturity)],
+    );
+    assert_eq!(m.position(&f.a).unwrap().principal, 1010);
+    // 1000의 30일 이자 10 + 10의 15일 이자 0.05 → 전체 이자 올림 11.
+    assert_eq!(m.amount_due(&f.a), 1021);
+    assert_eq!(m.accrued(&f.a), 1015);
+    assert_eq!(lv.position_due(&f.a), 1021);
+    assert_eq!(lv.available_cash(), 100000 - 1010);
+    assert!(m.try_repay_accrued_at(&f.a, &f.a, &1000).is_err());
+    m.repay_accrued(&f.a, &f.a);
+    assert_eq!(m.amount_due(&f.a), 0);
+    assert_eq!(lv.position_due(&f.a), 0);
+    assert_eq!(lv.available_cash(), 100005);
+    assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
+}
+
+// [추가 차입 실패] 최종 LTV 초과·만기 도달은 기존 채무와 현금을 그대로 보존한다.
+#[test]
+fn additional_draw_failure_restores_existing_position() {
+    let f = F::wasm();
+    let r = RepoRouterClient::new(&f.e, &f.router);
+    let m = f.market();
+    let maturity = m.config().params.maturity;
+    r.open(&f.a, &f.m, &10000, &10000, &1000, &maturity);
+    let before = m.position(&f.a);
+    let lv = radius_lending_vault::LendingVaultClient::new(&f.e, &f.lv);
+    let cash = lv.available_cash();
+    assert!(r.try_open(&f.a, &f.m, &0, &0, &9000, &maturity).is_err());
+    assert_eq!(m.position(&f.a), before);
+    assert_eq!(lv.position_due(&f.a), 1010);
+    assert_eq!(lv.available_cash(), cash);
+    // 별도 거래의 발행자 회수 후 추가 잠금 없는 차입도 실제 담보 부족을 검출한다.
+    token::StellarAssetClient::new(&f.e, &f.coll).clawback(&f.cv, &9900);
+    assert!(r.try_open(&f.a, &f.m, &0, &0, &1, &maturity).is_err());
+    assert_eq!(m.position(&f.a), before);
+    assert_eq!(lv.available_cash(), cash);
+    f.e.ledger().set_timestamp(maturity);
+    assert!(r.try_open(&f.a, &f.m, &0, &0, &1, &maturity).is_err());
+    m.repay(&f.a, &f.a);
+    assert_eq!(lv.available_cash(), 100010);
+}

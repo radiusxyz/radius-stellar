@@ -134,6 +134,11 @@ impl MockServices {
         e.storage().instance().set(&MockKey::Locked, &amount);
         fail_if(&e, 2);
     }
+    // Router는 추가 잠금량이 아니라 기존 배정을 포함한 총 담보를 조회한다.
+    pub fn allocation(e: Env, market: Address) -> i128 {
+        assert_eq!(market, e.current_contract_address());
+        e.storage().instance().get(&MockKey::Locked).unwrap_or(0)
+    }
     pub fn open_position(e: Env, _holder: Address, collateral: i128, principal: i128) {
         record(&e, "open");
         let locked: i128 = e.storage().instance().get(&MockKey::Locked).unwrap();

@@ -285,15 +285,14 @@ impl LendingVault {
     }
     /// Only the fixed Market may open a receivable and pay cash. It validates
     /// Router authority, borrower consent, maturity, pricing and collateral.
-    // 고정 Market만 원금을 지급하고 상환 청구권을 기록할 수 있다. 잔고 부족·중복 포지션·전송 불일치를 거부한다.
+    // 고정 Market만 원금을 지급하고 상환 청구권을 기록할 수 있다. 추가 차입 청구권을 누적하고 잔고 부족·전송 불일치를 거부한다.
     pub fn pay_out(e: Env, holder: Address, principal: i128, due: i128) {
         addr(&e, Key::Market).require_auth();
         if principal <= 0 || due < principal || holder == e.current_contract_address() {
             panic_with_error!(&e, Error::InvalidAmount)
         }
-        if Self::position_due(e.clone(), holder.clone()) != 0 {
-            panic_with_error!(&e, Error::PositionExists)
-        }
+        let old_due = Self::position_due(e.clone(), holder.clone());
+        let new_due = add(&e, old_due, due);
         let before = cash(&e);
         if principal > before {
             panic_with_error!(&e, Error::InsufficientCash)
@@ -302,7 +301,7 @@ impl LendingVault {
         // that would make pricing overflow after the cash payout.
         let projected = add(&e, before - principal, add(&e, debt(&e), due));
         let _ = add(&e, projected, 1);
-        put_debt(&e, &holder, 0, due, principal);
+        put_debt(&e, &holder, old_due, new_due, principal);
         let t = token::Client::new(&e, &Vault::query_asset(&e));
         let b = t.balance(&holder);
         t.transfer(&e.current_contract_address(), &holder, &principal);

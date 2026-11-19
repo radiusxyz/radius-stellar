@@ -68,7 +68,7 @@ pub trait NavSource {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LendingPolicy {
-    // 현금 토큰 최소 단위로 표시한 최소 채무. USD 소수점 없는 숫자가 아니다.
+    // 현금 토큰 최소 단위의 첫 차입 원금 하한. 추가 차입에는 재적용하지 않는다.
     pub min_debt: i128,
     pub day_count_basis: u32,
 }
@@ -156,7 +156,7 @@ pub struct MarketConfig {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Position {
-    // 개시 때 지급한 원금 P1
+    // 현재 포지션의 누적 차입 원금 P1
     pub principal: i128,
     // 잔여 채무: 개시 시 P2, 상환·청산·조기 부도에 따라 감소
     pub due: i128,

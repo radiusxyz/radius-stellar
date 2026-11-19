@@ -470,7 +470,7 @@ fn sac_freeze_rolls_back_debt_and_shares() {
 // [유형: 계약 단위 · Mock 의존성 · 회계·반올림]
 // 검증 대상: 예상 입출금의 반올림 방향과 보유자별 채권 분리를 검사한다.
 // 사전 조건: 기존 채권이 있는 Vault에 두 번째 보유자와 추가 지분 발행을 준비한다.
-// 실행: preview·mint·음수 예치·중복 포지션·새 포지션 개시를 실행한다.
+// 실행: preview·mint·음수 예치·추가 차입·새 포지션 개시를 실행한다.
 // 기대 결과: 수취 금액·소각 지분의 반올림 방향이 맞고 보유자별 채권이 분리된다.
 #[test]
 fn previews_round_correctly_and_positions_are_separate() {
@@ -481,13 +481,11 @@ fn previews_round_correctly_and_positions_are_separate() {
     assert!(f.c().preview_mint(&100) >= f.c().convert_to_assets(&100));
     assert_eq!(f.c().mint(&100, &f.l, &f.l, &f.l), 105);
     assert!(f.c().try_deposit(&-1, &f.l, &f.l, &f.l).is_err());
-    assert!(RouterClient::new(&f.e, &f.r)
-        .try_open(&f.m, &f.v, &f.b, &10, &11)
-        .is_err());
+    RouterClient::new(&f.e, &f.r).open(&f.m, &f.v, &f.b, &10, &11);
     let other = Address::generate(&f.e);
     token::StellarAssetClient::new(&f.e, &f.a).set_authorized(&other, &true);
     RouterClient::new(&f.e, &f.r).open(&f.m, &f.v, &other, &10, &11);
-    assert_eq!(f.c().position_due(&f.b), 550);
+    assert_eq!(f.c().position_due(&f.b), 561);
     assert_eq!(f.c().position_due(&other), 11);
 }
 
