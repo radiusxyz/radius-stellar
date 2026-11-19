@@ -53,7 +53,7 @@ make protocol-report  # 마지막 증빙으로 HTML만 재생성
 `artifacts/`와 `out/`은 버전 관리에서 제외합니다. 소스·산출물 해시는 증빙 JSON에 기록합니다.
 통합 테스트의 `include_bytes!`에 WASM이 필요하므로 먼저 빌드하거나 `make protocol-test`를 사용하세요.
 
-기본 가격 정책은 [FixedPriceAdapter](fixed_price_adapter/README.md)입니다. WTGXX와 현금은 소수점 보정 후 1:1, 재담보 지분은 직하위 LendingVault의 `convert_to_assets`로 평가합니다. 신규 현금 예치에는 별도의 PriceFeedAdapter로 온체인 NAV·최신성·floor를 검사합니다. 실제 운영 피드 주소와 자산 매핑은 아직 확정하지 않았습니다. [구현 구조·호출 흐름](docs/protocol-implementation.ko.html)를 참고하세요. 기존 [외부 오라클 구현](price_adapter/README.md)은 회귀 테스트용으로 별도 보존합니다.
+기본 가격 정책은 [FixedPriceAdapter](fixed_price_adapter/README.md)입니다. WTGXX와 현금은 소수점 보정 후 1:1, 재담보 지분은 직하위 LendingVault의 `convert_to_assets`로 평가합니다. 신규 현금 예치·mint와 매 차입(추가 차입 포함)에는 별도의 PriceFeedAdapter로 온체인 NAV·최신성·floor를 검사합니다. 실제 운영 피드 주소와 자산 매핑은 아직 확정하지 않았습니다. [구현 구조·호출 흐름](docs/protocol-implementation.ko.html)를 참고하세요. 기존 [외부 오라클 구현](price_adapter/README.md)은 회귀 테스트용으로 별도 보존합니다.
 
 각 컨트랙트의 README 및 [승인 규칙](docs/vault-authorization.md)을 참고하세요.
 

@@ -14,6 +14,7 @@ P1·P2, 현재 발생 채무와 만기 이후 전액 상환을 관리합니다. 
 - `liquidate(holder, liquidator, recipient, amount, claimant)`
 - `debtOf(account), position(account)`
 - `isMatured()` — 현재 시각이 만기 이상인지 조회
+- `navAboveFloor()` — 저장된 기초 NAV 정책의 현재 충족 여부 조회
 - `settle_exhausted(holder)`
 
 승인: 개시: Router + holder / 상환: payer 승인 (대리 상환 가능).
@@ -49,9 +50,26 @@ make protocol-test
 
 다른 주소의 개시는 Ineligible로 거절합니다. 지급·Router 최종 검사가 실패하면 고정도 롤백되며, 성공 이후 상환해도 고정은 풀리지 않습니다. 만기 전 동일 주소의 추가 차입을 허용합니다. 만기 이후 신규 차입은 거부합니다.
 
+## 차입 NAV 검사
+
+첫 차입과 추가 차입 모두 원금 지급 전에 `navAboveFloor()`와 같은 검사를 실행합니다.
+
+```text
+RepoMarket.open_position
+  → LendingVault.nav_policy()
+  → PriceFeedAdapter.get_price()
+  → 유효한 최신 가격 > 0 && 가격 >= floor
+```
+
+가격 누락·조회 실패·미래 시각·허용 시간 초과 또는 floor 미만이면 `NavUnavailable`로 거부하고 같은 거래의 담보 예치·잠금·상태 변경도 취소합니다. 공개 `navAboveFloor()` 조회는 가격 검사가 실패하면 false를 반환합니다. 모든 재담보 단계는 최하단에서 상속한 정책을 사용하며 하위 Market을 재귀 호출하지 않습니다.
+
+이 검사는 신규 위험을 만드는 진입 조건입니다. 건전성 검사·상환·담보 보충·출금에는 NAV 게이트를 적용하지 않습니다. 남은 채무의 건전성은 FixedPriceAdapter와 엄격한 LTV 비교로 검사합니다.
+
 ## 채무 조회
 
 `debtOf(account)`는 원금 + 현재까지 발생한 이자를 반환합니다. 이자는 만기까지만 계산하며 미차입·전액 상환 후에는 0입니다. ACT/360·365와 추가 차입의 가중 시작 시각을 적용하고 이자는 올림합니다. 만기 약정액은 `position(account).due`에 유지하며, 상환 후 포지션은 None입니다. 현재 채무 조회가 조기 상환을 허용하는 것은 아닙니다.
+
+LV 총자산 평가는 자체 원금·가중 개시 시각으로 현재 발생 총채무를 내림 계산하고 발생 이자 수수료를 차감합니다. 차입자의 `debtOf`·만기 상환액 올림과 LV의 총자산 평가 내림은 용도가 다릅니다. Market으로 역호출하지 않으며 직접 기부는 지분 가치에 포함하지 않습니다.
 
 ## 상환(Repay)
 
@@ -80,3 +98,7 @@ make protocol-test
 ## 건전성 경계
 
 최종 검사는 Ethereum처럼 `P2 × 10000 < 담보 가치 × borrow_ltv`일 때만 통과합니다. 동률은 거부합니다. U256 교차 곱으로 i128 금액의 곱셈 오버플로와 LTV 내림 오차를 피합니다. 출금 후 실패하면 같은 배치의 상환·잠금 해제·전송·성공 이벤트가 모두 취소됩니다.
+
+## 연결 계약 배포 변경
+
+Factory는 LendingVault에 `LendingTerms { apr, year_basis_days, fee_bps }`를 전달합니다. LV의 내부 현금·발생 채무 저장 구조와 지분 정밀도(현금 7자리 + offset 6 = 13자리)가 변경되므로 신규 배포·바인딩 갱신이 필요합니다. 기존 배포를 자동 업그레이드하지 않습니다.

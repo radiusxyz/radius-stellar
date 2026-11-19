@@ -187,7 +187,8 @@
         "MarketParams 9개: lender, collateral, asset, maturity, apr, collateral_market, designated_borrower, borrow_ltv, min_first_draw_bps. 내부 저장 조건은 MarketTerms입니다.",
         "승인 Factory 확인 → 조건 검사 → Market/LV 배포 → MarketRegistry.register를 하나의 거래로 실행합니다. 등록 실패 시 배포도 취소합니다.",
         "MarketConfig.controller, MarketParams.grace_period, Position.default_at 제거로 ABI·저장 구조가 달라 신규 배포가 필요합니다.",
-        "현재 만기는 RepoMarket.isMatured()가 timestamp >= maturity로 판단합니다. 정확한 만기부터 예치·차입을 거절하고 전액 상환을 허용하며 이자는 만기에서 종료됩니다. Controller·유예·부도 기록은 없습니다. 아래 Notion 원문은 과거 설계입니다."
+        "현재 만기는 RepoMarket.isMatured()가 timestamp >= maturity로 판단합니다. 정확한 만기부터 예치·차입을 거절하고 전액 상환을 허용하며 이자는 만기에서 종료됩니다. Controller·유예·부도 기록은 없습니다. 아래 Notion 원문은 과거 설계입니다.",
+        "LendingVault에 LendingTerms { apr, year_basis_days, fee_bps }를 전달합니다. 현재 MarketParams는 lender, collateral, asset, maturity, apr, collateral_market, designated_borrower, borrow_ltv, min_first_draw_bps의 9개입니다. grace_period는 없습니다."
       ],
       "name": "MarketFactory"
     },
@@ -250,7 +251,8 @@
         "현재 만기는 RepoMarket.isMatured()가 timestamp >= maturity로 판단합니다. 정확한 만기부터 예치·차입을 거절하고 전액 상환을 허용하며 이자는 만기에서 종료됩니다. Controller·유예·부도 기록은 없습니다. 아래 Notion 원문은 과거 설계입니다.",
         "repay(account, payer)는 납부자 승인으로 만기 약정액 전액을 수납하고 이자 수수료를 즉시 전송합니다. 채무와 포지션을 삭제하고 담보를 unlock한 뒤 Repaid·PositionClosed·양수 FeePaid 이벤트를 발행합니다.",
         "debtOf(account)는 현재 발생 이자를 만기로 제한하며 상환 후 0입니다. 최종 건전성은 U256 교차 곱으로 P2 × 10000 < 담보 가치 × LTV를 요구합니다.",
-        "담보 청산·step-in·손실 정산은 미지원입니다. 현재 Ethereum main 07dd265의 liquidation precheck도 빈 stub입니다."
+        "담보 청산·step-in·손실 정산은 미지원입니다. 현재 Ethereum main 07dd265의 liquidation precheck도 빈 stub입니다.",
+        "navAboveFloor()는 LV에 저장된 최하단 NAV 정책과 PriceFeedAdapter를 조회합니다. 첫·추가 차입마다 검사를 수행하고 가격 실패·floor 미달이면 NavUnavailable로 거부합니다. 건전성·상환·보충·출금에는 이 NAV 게이트를 적용하지 않습니다."
       ],
       "name": "RepoMarket"
     },
@@ -271,8 +273,11 @@
         }
       ],
       "implementation_notes": [
-        "현재 생성 입력은 MarketParams 8개이며 asset·apr·collateral_market·designated_borrower·grace_period를 사용합니다. 내부 저장 조건은 MarketTerms입니다.",
-        "현재 만기 + grace_period 이후 부도 선언과 전액 상환을 지원합니다. 할인·ladder·보충 기한에 따른 조기 부도·step-in·담보 강제 청산·손실 정산 정책은 보류했습니다. 아래 Notion 원문은 이전 설계 자료입니다."
+        "생성자는 lender, asset, market, registry, maturity, nav_policy와 LendingTerms { apr, year_basis_days, fee_bps }를 받습니다. 과거 원문 아래의 생성·부도 정책과 구분합니다.",
+        "total_assets = 내부 현금 + totalBorrows() - accruedFees(). 현재 총 발생 이자와 이자 수수료는 내림하며 이자는 만기까지만 계산합니다. 직접 SAC 기부는 내부 현금·지분 가치에서 제외합니다.",
+        "원금·원금×실행 시각을 LV가 보관해 Market 역호출을 피합니다. outstanding/position_due의 만기 P2는 정산 증빙이며 현재 평가액이 아닙니다.",
+        "현금 SAC 7자리 + decimals_offset 6 = 지분 13자리. 가상 자산 1·가상 지분 10^6을 사용하며 새 ABI·저장 구조·지분 단위는 신규 배포와 바인딩 갱신이 필요합니다.",
+        "예치·mint는 만기 전·고정 lender·NAV 최신성/floor를 검사합니다. 상환·환매는 NAV 게이트 없이 송금 조건을 적용합니다."
       ],
       "name": "LendingVault"
     },
@@ -327,9 +332,11 @@
         }
       ],
       "implementation_notes": [
-        "2026-11-13: 기본 구현은 별도 fixed_price_adapter의 FixedPriceAdapter입니다. Factory 주소와 SAC 목록은 생성 시 고정합니다.",
-        "기초 담보는 소수점 보정 후 1:1입니다. 외부 가격 피드·가격 변경·업그레이드 API가 없습니다.",
-        "quote와 amount_for_value로 양방향 환산합니다. 등록된 LV 지분은 직하위 Vault의 convert_to_assets로 평가합니다. 기존 price_adapter는 별도 회귀 테스트용으로 보존합니다."
+        "기초 담보 1토큰 = 대출 자산 1토큰의 고정 환산입니다. 양쪽 SAC는 7자리이며 실시간 달러 가격 일치를 보장하지 않습니다.",
+        "등록 LV 지분은 직하위 convert_to_assets로 13자리 지분을 7자리 현금으로 환산합니다. LV는 내부 현금·현재 발생 총채무·발생 이자 수수료를 반영하며 직접 기부는 제외합니다.",
+        "고정 어댑터 자체는 NAV 피드를 읽지 않습니다. 예치·차입의 NAV 게이트는 별도 PriceFeedAdapter로 검사합니다.",
+        "amount_for_value는 보수적 내림 역환산 확장이며 현재 Ethereum 고정 어댑터의 직접 대응 API 또는 청산 완료를 뜻하지 않습니다.",
+        "주소·SAC 목록은 배포 후 불변입니다. 새 어댑터를 ProtocolConfig에 연결하면 같은 Factory의 새 Market에 적용할 수 있습니다."
       ],
       "name": "FixedPriceAdapter"
     },

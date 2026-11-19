@@ -8,7 +8,7 @@
 | --- | --- |
 | 시장 생성 | lender 승인·Factory 승인·정책 상한·현금 SAC 자격. 지정 차입자는 담보 자격 사전 검사 |
 | LendingVault 예치·mint | from과 receiver가 고정 lender. from 승인, 대리 operator면 operator 승인·allowance. 만기 전·최하단 NAV 유효성/최신성/floor 검사 |
-| 신규·추가 차입 | holder 승인·고정 Router 경로·자격·만기 전·최종 건전성 |
+| 신규·추가 차입 | holder 승인·고정 Router 경로·자격·만기 전·최하단 NAV 최신성/floor·최종 건전성 |
 | 담보 lock | 고정 Router와 owner 승인 |
 | 만기 전액 상환 | payer 승인·만기 도달·채무 존재·압류 중 아님. account 승인은 불필요 |
 | LendingVault settle | 고정 Market과 payer 승인·실제 현금 전송 |
@@ -36,7 +36,8 @@
 - MarketParams 10→9, MarketConfig.controller·Position.default_at 제거로 ABI·저장 구조가 달라졌습니다. 기존 배포 자동 업그레이드가 아닌 신규 배포·바인딩 갱신이 필요합니다.
 - 검증은 [현재 증빙 JSON](../out/protocol-verification/protocol-validation.json)의 실행 결과·소스/WASM 해시와 함께 확인합니다. MockAuth와 Soroban 테스트 원장은 실제 서명·Testnet 배포 검증을 대신하지 않습니다.
 - 운영 NAV 피드·실제 자산/KYC 연동·Keeper 운영 및 콘솔 전체 bootstrap ABI 전환은 별도 잔여 작업입니다.
-- LV의 현금+만기 P2 장부 평가와 Ethereum의 발생 채무 기반 평가는 별도 비교 항목입니다. 상환과 채무 조회의 일치가 모든 볼트 회계의 일치를 뜻하지 않습니다.
+- LV 총자산은 내부 현금+현재 발생 총채무-발생 이자 수수료를 사용하고 직접 기부를 제외합니다. LV 전체 이자는 내림, Market 개별 채무는 올림합니다. LV가 원금·가중 시각을 자체 보관해 Market 역호출을 피합니다.
+- LendingTerms 생성자 인자·회계 저장 구조·지분 offset 6(현금 7자리, 지분 13자리) 변경에 맞춰 신규 배포·바인딩·콘솔 수량 변환 갱신이 필요합니다.
 
 [현재 구현 HTML](protocol-implementation.ko.html)
 

@@ -4,11 +4,11 @@ const step=(from,to,fn,args,auth,effect,tx=1)=>({from,to,fn,args,auth,effect,tx}
 const walkthroughs=[
  {title:'현금 공급',note:'고정 대여자가 직접 예치하는 경로입니다. from = operator이면 사전 approve가 필요 없습니다.',steps:[
  step('user','lending_vault','deposit','amount: A (예치할 현금 수량), receiver: lender (LV 지분을 받을 대여자 주소), from: lender (현금이 나오는 대여자 주소), operator: lender (예치를 수행하는 주소 · 직접 예치에서는 대여자 자신)','lender.require_auth() — 함수·인자와 하위 transfer 승인','from과 receiver가 모두 고정 대여자인지 확인하고 지분 수령 자격을 검사합니다.'),
- step('lending_vault','cash','transfer','from: lender, to: LendingVault, amount: A','대여자가 deposit과 하위 transfer의 주소·수량을 함께 승인','현금을 받은 LendingVault가 receiver(고정 대여자)에게 해당 Vault의 지분 토큰(LV SHARE)을 발행합니다. 이 지분은 해당 시장의 LendingVault 총자산, 즉 보유 현금 + 미상환 채권의 장부가에 대한 비례 청구권을 나타냅니다. Radius 회사의 주식이나 담보 토큰 자체가 아닙니다. 발행 수량은 예치액과 기존 총자산·지분 공급량으로 계산하므로 현금과 항상 1:1은 아닙니다. 실제 현금 잔고 증가량도 검사합니다. 지분을 현금으로 환매할 때는 Vault의 사용 가능한 현금 한도가 적용됩니다.') ]},
+ step('lending_vault','cash','transfer','from: lender, to: LendingVault, amount: A','대여자가 deposit과 하위 transfer의 주소·수량을 함께 승인','현금을 받은 LendingVault가 receiver(고정 대여자)에게 해당 Vault의 지분 토큰(LV SHARE)을 발행합니다. 이 지분은 해당 시장의 LendingVault 총자산, 즉 내부 현금 + 현재 발생 총채무 - 발생 이자 수수료에 대한 비례 청구권을 나타냅니다. Radius 회사의 주식이나 담보 토큰 자체가 아닙니다. 발행 수량은 예치액과 기존 총자산·지분 공급량으로 계산하므로 현금과 항상 1:1은 아닙니다. 실제 현금 잔고 증가량도 검사합니다. 지분을 현금으로 환매할 때는 Vault의 사용 가능한 현금 한도가 적용됩니다.') ]},
  {title:'대리 예치 · approve',note:'approve와 예치는 별도 거래입니다. allowance만 있어도 예치할 수 있는 것은 아니며, 이 구현은 대여자와 operator의 승인도 요구합니다.',steps:[
  step('user','cash','approve','from: lender, spender: operator, amount: A, expiration_ledger: L','대여자 승인 — 토큰 사용 한도 설정','거래 1: operator에게 현금 토큰 allowance를 부여합니다. 만료 원장 L을 지정합니다.'),
  step('user','lending_vault','deposit','amount: A (예치할 현금 수량), receiver: lender (LV 지분을 받을 대여자 주소), from: lender (현금이 나오는 대여자 주소), operator: operator (대여자에게 허용받은 자금으로 예치를 수행하는 대리인 주소)','lender.require_auth() + operator.require_auth()','거래 2: 서로 다른 from과 operator를 검사합니다.',2),
- step('lending_vault','cash','transfer_from','spender: operator, from: lender, to: LendingVault, amount: A','operator 승인 + 유효한 현금 allowance','한도를 차감하고 현금을 수취한 뒤 receiver에게 해당 LendingVault의 지분 토큰(LV SHARE)을 발행합니다. 이는 Vault의 보유 현금 + 미상환 채권 장부가에 대한 비례 청구권이며, operator에게 주는 보상이 아닙니다. 발행 수량은 예치액과 기존 총자산·지분 공급량으로 계산합니다. 실패해도 거래 1의 approve는 되돌아가지 않습니다.',2) ]},
+ step('lending_vault','cash','transfer_from','spender: operator, from: lender, to: LendingVault, amount: A','operator 승인 + 유효한 현금 allowance','한도를 차감하고 현금을 수취한 뒤 receiver에게 해당 LendingVault의 지분 토큰(LV SHARE)을 발행합니다. 이는 Vault의 내부 현금 + 현재 발생 총채무 - 발생 이자 수수료에 대한 비례 청구권이며, operator에게 주는 보상이 아닙니다. 발행 수량은 예치액과 기존 총자산·지분 공급량으로 계산합니다. 실패해도 거래 1의 approve는 되돌아가지 않습니다.',2) ]},
  {title:'Repo 개시',note:'시장·담보 Vault가 이미 생성되고 현금이 공급된 경우입니다. 하나의 원자적 거래이며 조회·검사 중 대표 호출을 표시합니다.',steps:[
  step('user','repo_router','open','holder: H, market: M, deposit_amount: D, collateral: C, principal: P1, maturity: T','holder.require_auth() — 전체 승인 트리','C는 추가 잠금량입니다. 추가 차입은 D=0, C=0으로 기존 담보를 사용할 수 있습니다.'),
  step('repo_router','market_factory','market_info','market: M','공개 조회','해당 Factory가 생성·등록한 시장인지 조회합니다. 이어서 시장의 config()를 읽어 Factory 주소와 담보 자산이 등록 정보와 일치하는지 확인합니다. 참여자 화이트리스트 확인은 이 단계가 아니라 이후 can_enter() 단계입니다.'),
@@ -18,15 +18,15 @@ const walkthroughs=[
  step('collateral_vault','collateral','transfer','from: H, to: CollateralVault, amount: D','holder 승인 + 토큰의 전송 정책','담보 토큰을 수취하고 자유 담보를 늘립니다.'),
  step('repo_router','collateral_vault','lock','market: M, amount: C','고정 Router 직접 호출 권한 + owner.require_auth()','C > 0이면 담보를 추가 배정합니다. C=0이면 lock 대신 sync_balance로 실제 잔고를 동기화합니다.'),
  step('repo_router','repo_market','open_position','holder: H, collateral: 기존+신규 총 배정량, principal: 이번 원금','고정 Router 직접 호출 권한 + holder.require_auth()','첫 차입 원금에만 min_debt·첫 차입 비율을 적용합니다. 추가 차입은 기존 담보를 사용하고 원금×실행 시각을 누적하여 360/365 기준 전체 이자를 한 번만 올림합니다.'),
- step('repo_market','lending_vault','pay_out','holder: H, principal: 이번 원금, due: 약정 채무 증가분','고정 Market 직접 호출 권한','신규·추가 차입 원금을 지급하고 증가한 약정 채무만 기존 청구권에 누적합니다.'),
+ step('repo_market','lending_vault','pay_out','holder: H, principal: 이번 원금, due: 약정 채무 증가분','고정 Market 직접 호출 권한','신규·추가 차입 원금을 지급해 내부 현금을 줄이고 원금·원금×실행 시각을 누적합니다. 만기 P2 증가분은 정산 증빙으로 별도 기록합니다.'),
  step('lending_vault','cash','transfer','from: LendingVault, to: H, amount: P1','LendingVault 직접 호출 권한','차입자에게 원금을 지급합니다.'),
  step('repo_router','repo_market','check_account_status','holder: H','공개 조회','기록된 마켓 할당과 P2의 차입 LTV를 확인하는 최종 검사입니다. 실제 잔고는 deposit/lock 또는 추가 담보 없는 경로의 sync_balance에서 동기화합니다.'),
  step('repo_market','fixed_price_adapter','quote','asset: collateral, cash: cash, amount: allocation','공개 조회','P2 × 10000 < 담보 가치 × borrow_ltv를 확인합니다. 동률은 거부하며 LTV 적용 전 교차 곱으로 소수 인정액을 보존합니다. 실패하면 이 거래의 예치·잠금·지급이 모두 롤백됩니다.') ]},
  {title:'상환과 퇴장',note:'만기 이후 repay(account, payer)로 납부자가 차입자 채무 전액을 상환합니다. Ethereum은 _msgSender()를 쓰지만 Stellar는 payer를 명시하고 승인합니다. 금액 인자와 부분 상환은 없으며, 수납·수수료 전송 후 담보 배정을 해제합니다. debtOf는 현재 발생액(만기 상한)을 조회하고 position.due는 만기 약정액을 유지합니다. 조기 상환은 Future TODO입니다.',steps:[
  step('user','repo_market','repay','account: H (차입자), payer: P (납부자)','payer.require_auth()','압류 중 아님·현재 시각 ≥ 만기·채무 존재를 검사합니다. 납부자 자금 전액 수납 후 포지션을 삭제합니다. 자격·가격 검사는 없고 토큰 송금 제한은 적용됩니다.'),
- step('repo_market','lending_vault','settle','holder: H, payer: P, paid: 실제 수납액, remaining: 0','고정 Market 직접 호출 권한 + payer.require_auth()','상환금을 받고 잔여 채권을 정산합니다.'),
+ step('repo_market','lending_vault','settle','holder: H, payer: P, paid: 실제 수납액, remaining: 0','고정 Market 직접 호출 권한 + payer.require_auth()','상환금을 내부 현금에 더하고 만기 P2·원금·가중 시각 기록을 정리합니다.'),
  step('lending_vault','cash','transfer','from: payer, to: LendingVault, amount: 실제 수납액','payer 승인 트리','현금을 수취합니다. 전송 실패 시 상환 거래를 롤백합니다.'),
- step('repo_market','lending_vault','pay_fee','recipient: 생성 시 fee_recipient, amount: floor(이자 × fee_bps / 10000)','고정 Market 직접 호출 권한','수수료가 양수일 때만 호출합니다. LV 현금을 수수료만큼 줄입니다.'),
+ step('repo_market','lending_vault','pay_fee','recipient: 생성 시 fee_recipient, amount: floor(이자 × fee_bps / 10000)','고정 Market 직접 호출 권한','수수료가 양수일 때만 호출합니다. LV 내부 현금과 실제 현금을 수수료만큼 줄입니다.'),
  step('lending_vault','cash','transfer','from: LendingVault, to: fee_recipient, amount: fee','LendingVault 직접 호출 권한','수수료를 즉시 지급합니다. 수령자 동결 등 실패 시 상환과 모든 상태 변경이 취소됩니다.'),
  step('repo_market','collateral_vault','unlock','market: M','등록된 해당 Market 직접 호출 권한','전액 수납 후 해당 마켓의 담보 배정을 해제합니다. 반환 후 Market은 Repaid → PositionClosed(account) → FeePaid(양수 수수료)를 순서대로 발행합니다. 담보 토큰 인출 완료를 뜻하지 않으며 후속 배치 실패 시 이벤트도 확정되지 않습니다.'),
  step('user','repo_router','withdraw','holder: H, market: M, amount: W','holder.require_auth() — 전체 승인 트리','거래 2: Router를 통해 출금합니다. repay와 Withdraw를 하나의 batch로 묶을 수도 있습니다.',2),
@@ -42,10 +42,10 @@ const walkthroughs=[
 ];
 // Share issuance is an internal part of deposit, not another transaction or public mint call.
 for(const index of [0,1]){
- const issuance=step('lending_vault','lending_vault','SEP-41 지분 발행 · 내부 처리','asset: 해당 Vault에 고정된 현금 SAC (Testnet RCASH / 파일럿 USDM1 예정), receiver: lender (고정 대여자만 허용), shares: S (예치 전 총자산·지분 공급량으로 계산), symbol: rlVault (화면에서는 LV SHARE로 설명)','deposit에서 확인한 승인·수령 자격을 사용 · 별도 서명 없음','현금 전송 후 OpenZeppelin deposit_internal이 지분 총공급량을 S만큼 늘리고 receiver의 지분 잔액에 S를 더합니다. LendingVault 자체가 SEP-41 토큰 인터페이스를 제공하므로 지분 토큰 주소는 해당 LendingVault 주소입니다. 이후 실제 현금 증가량을 확인하고 Deposit 이벤트를 기록합니다. 검사 실패 시 현금 전송과 지분 발행이 함께 롤백됩니다.',index===0?1:2);
+ const issuance=step('lending_vault','lending_vault','SEP-41 지분 발행 · 내부 처리','asset: 해당 Vault에 고정된 현금 SAC (Testnet RCASH / 파일럿 USDM1 예정), receiver: lender (고정 대여자만 허용), shares: S (13자리; 예치 전 순자산·지분 공급량으로 계산), symbol: rlVault (화면에서는 LV SHARE로 설명)','deposit에서 확인한 승인·수령 자격을 사용 · 별도 서명 없음','현금 전송 후 OpenZeppelin deposit_internal이 지분 총공급량을 S만큼 늘리고 receiver의 지분 잔액에 S를 더합니다. LendingVault 자체가 SEP-41 토큰 인터페이스를 제공하므로 지분 토큰 주소는 해당 LendingVault 주소입니다. 이후 실제 현금 증가량을 확인하고 내부 회계 현금에 예치액을 더해 Deposit 이벤트를 기록합니다. 직접 토큰 전송 기부는 이 회계에 더하지 않습니다. 검사 실패 시 현금 전송과 지분 발행이 함께 롤백됩니다.',index===0?1:2);
  issuance.internal=true;
  walkthroughs[index].steps.push(issuance);
- walkthroughs[index].note+=' 예치 자산은 이 Vault의 query_asset()에 고정된 현금 SAC입니다. 테스트 콘솔은 USDM1 대용 RCASH를 사용합니다. 받는 것은 현금 SAC 토큰이 아니라 해당 Vault의 SEP-41 지분 토큰(실제 symbol: rlVault)입니다.';
+ walkthroughs[index].note+=' 현금 수량은 7자리, 지분 수량은 13자리 최소 단위입니다. 빈 볼트에서 현금 1토큰(10^7)은 지분 1토큰(10^13)에 대응합니다. 예치 자산은 이 Vault의 query_asset()에 고정된 현금 SAC입니다. 테스트 콘솔은 USDM1 대용 RCASH를 사용합니다. 받는 것은 현금 SAC 토큰이 아니라 해당 Vault의 SEP-41 지분 토큰(실제 symbol: rlVault)입니다.';
 }
 // Explain the purpose of each call independently from its arguments and effects.
 const callPurposes={
@@ -69,7 +69,7 @@ const callPurposes={
  'repo_market:fixed_price_adapter:quote':'담보 수량을 대출 현금과 비교할 수 있는 가치로 환산하기 위해 호출합니다. Market은 반환된 가치에 차입 LTV를 적용해 약정 상환액을 감당하는지 판단합니다.',
  'user:repo_market:repay':'시장이 정한 잔여 상환액을 지급하고 해당 대출을 종료하기 위해 호출합니다. 실제 수납과 채권 정산을 거친 뒤 담보를 해제하여, 현금을 갚지 않고 잠금만 풀 수 없게 합니다.',
  'repo_market:lending_vault:pay_fee':'생성 시 고정한 수수료 정책으로 상환 이자 수수료를 즉시 지급합니다. 실패 시 전체 상환을 취소합니다.',
- 'repo_market:lending_vault:settle':'시장이 판단한 지급액과 남은 채무를 Vault의 현금·채권 장부에 함께 반영하기 위해 호출합니다. 상환이면 잔여 채권을 0으로, 부분 청산이면 남은 채권을 기록해 이미 정산한 금액을 중복 계산하지 않게 합니다.',
+ 'repo_market:lending_vault:settle':'만기 전액 상환을 내부 현금에 반영하고 해당 포지션의 만기 P2·원금·가중 시각을 정리합니다. 부분 상환·청산 실행은 현재 지원하지 않습니다.',
  'repo_market:collateral_vault:unlock':'상환 등으로 더 이상 해당 시장의 담보로 묶어둘 필요가 없는 배정분을 자유 담보로 돌려주기 위해 호출합니다. 다른 시장의 배정분은 유지하며, 소유자는 해제된 담보를 다시 배정하거나 별도로 인출할 수 있습니다.',
  'user:collateral_vault:withdraw':'소유자가 자유 담보를 자신의 지갑으로 회수하기 위해 호출합니다. 소유자 승인과 자유 잔액 한도를 검사하여 대출에 잠긴 담보가 빠져나가지 않게 합니다.',
  'user:repo_market:isMatured':'현재 원장 시각이 만기 이상인지 읽습니다. 상환을 위해 별도 부도 선언 거래를 먼저 실행할 필요가 없습니다.',
@@ -135,11 +135,11 @@ const marketSetup={id:'create-market',title:'1. 시장 생성 · Config → Fact
  prepStep('user','market_factory','create_market','request: MarketParams { lender, collateral, asset, maturity, apr, collateral_market, designated_borrower, borrow_ltv, min_first_draw_bps }','lender.require_auth()','생성 요청을 승인하고 등록 담보의 기초 자산과 재담보 깊이를 확인합니다. collateral_market은 LV 지분의 실제 하위 마켓과 일치해야 하며 기초 SAC이면 None입니다. designated_borrower가 있으면 해당 주소만 개시할 수 있습니다. borrow_ltv는 Config 상한 이하, min_first_draw_bps는 1~10,000입니다. adapter·year_basis_days는 Config에서 공급합니다.','사용자가 선택하는 거래 조건과 프로토콜 정책을 구분합니다.'),
  prepStep('market_factory','protocol_config','policy','인자 없음','공개 조회','수수료 설정, 최대 재담보 깊이, revision을 읽습니다. 수수료 요율·수령자를 생성 마켓에 고정하며 상환 시 이자 수수료를 즉시 전송합니다.','최대 깊이는 현재 1~3이며 새 마켓 깊이가 이를 넘으면 거부합니다.'),
  prepStep('market_factory','protocol_config','lending_policy','asset: request.asset','공개 조회','현금 자산별 min_debt와 day_count_basis(360 또는 365)를 읽습니다. 미등록 현금 자산은 거부합니다.','min_debt는 토큰 최소 단위의 첫 차입 원금 하한입니다. 추가 차입에는 재적용하지 않습니다. 365는 ACT/365 Fixed입니다.'),
- prepStep('market_factory','protocol_config','collateral_profile','asset: 기초 담보 SAC','공개 조회','CollateralProfile { collateral_vault_factory, price_adapter, participants }를 읽습니다. LV 지분 담보도 기초 담보의 프로필을 사용합니다.','현재 프로필의 Registry·VaultFactory는 Factory 연결과 같아야 합니다. NAV 어댑터·floor는 별도 nav_policy에서 읽고 예치 시 검사합니다.'),
+ prepStep('market_factory','protocol_config','collateral_profile','asset: 기초 담보 SAC','공개 조회','CollateralProfile { collateral_vault_factory, price_adapter, participants }를 읽습니다. LV 지분 담보도 기초 담보의 프로필을 사용합니다.','현재 프로필의 Registry·VaultFactory는 Factory 연결과 같아야 합니다. NAV 어댑터·floor는 별도 nav_policy에서 읽고 예치·mint와 매 차입 때 검사합니다.'),
  prepStep('market_factory','protocol_config','borrow_ltv','asset: 기초 담보 SAC, depth: 담보 깊이 + 1','공개 조회','기초 담보·단계별 차입 LTV 상한을 별도 저장 키에서 읽습니다.','같은 담보의 프로필과 LTV 정책을 조합합니다. 어댑터 quote는 Factory 재진입을 피하기 위해 이 단계에서 호출하지 않습니다.'),
  prepStep('market_factory','participant_registry','can_enter','can_enter(participant: lender, asset: request.asset)','공개 조회','can_enter 내부에서 신규 개시 pause와 대여자의 현금 SAC 보유 자격을 검사합니다. 담보 SAC 자격이나 현금 잔액 검사는 아닙니다.','생성 이후 실제 현금 예치는 별도 거래입니다. 지정 차입자가 있으면 다음 단계에서 담보 자격을 미리 검사하고 대출 개시 때도 재검사합니다.'),
  prepStep('market_factory','repo_market','배포 · __constructor','MarketConfig { params: 최종 MarketTerms, protocol_policy, min_debt, depth, 연결 주소 }','Factory 배포 호출','요청과 Config 정책을 결합한 조건을 저장합니다. 설정을 바꿔도 기존 시장의 저장된 조건은 바뀌지 않습니다.','조건·정책 revision·최소 채무를 주소 계산에 반영합니다. 이전 조건의 시장을 수정하는 API는 없습니다.'),
- prepStep('market_factory','lending_vault','배포 · __constructor','lender, asset: request.asset, market, registry: MarketFactory','lender 승인','시장 전용 LendingVault를 만들고 시장·지분 출처를 등록합니다.','아직 현금 예치·대출 포지션은 없습니다.'),
+ prepStep('market_factory','lending_vault','배포 · __constructor','lender, asset: request.asset, market, registry: MarketFactory, maturity, nav_policy, terms: LendingTerms { apr, year_basis_days, fee_bps }','lender 승인','시장 전용 LendingVault를 만들고 시장·지분 출처를 등록합니다.','아직 현금 예치·대출 포지션은 없습니다.'),
  prepStep('user','cash','set_authorized','id: 새 LendingVault, authorize: true','현금 SAC 관리자','필요한 자산에서는 별도 거래로 Vault의 현금 수령을 승인합니다.','Factory 배포가 발행자 승인을 대신하지 않습니다.',2)
 ]};
 const collateralSetup={id:'create-collateral',title:'3. 담보 Vault 준비 · 생성·승인',note:'보유자·담보 자산별 Vault를 준비합니다. 이미 존재하면 재사용합니다. 현금 공급과 담보 준비의 선후는 바뀔 수 있지만 둘 다 대출 개시 전에 필요합니다. 아래는 승인이 필요한 기초 담보 SAC 예시이며 LV 지분은 별도 수령 정책을 따릅니다.',steps:[
@@ -161,17 +161,17 @@ walkthroughs.splice(0,walkthroughs.length,marketSetup,oldFlows['cash-deposit'],o
 oldFlows.open.note+=' 설계 §4.1 · 구현·로컬 테스트 있음. Testnet 대체 자산 개시 실거래 기록 있음.';
 oldFlows.repay.note+=' 현재 만기 이후 전액 상환은 Soroban 테스트 환경에서 검증했습니다. 과거 만기 전 상환 기록은 이전 버전 증빙이며 현재 동작의 증빙이 아닙니다.';
 oldFlows.repay.steps.push(
- prepStep('user','lending_vault','redeem','shares: S, receiver: lender, owner: lender, operator: lender','지분 소유자 승인','거래 3: 유휴 현금 한도 내에서 지분을 소각하고 현금을 반환합니다. 담보 인출과는 별도 거래입니다.','상환으로 회수된 현금을 현재 지분 보유자가 회수하는 출구입니다.',3),
+ prepStep('user','lending_vault','redeem','shares: S (13자리 지분 최소 단위), receiver: lender, owner: lender, operator: lender','지분 소유자 승인','거래 3: 유휴 현금 한도 내에서 지분을 소각하고 현금을 반환합니다. 담보 인출과는 별도 거래입니다.','상환으로 회수된 현금을 현재 지분 보유자가 회수하는 출구입니다.',3),
  prepStep('lending_vault','cash','transfer','from: LendingVault, to: lender, amount: 환매 자산 수량','LendingVault 직접 호출 권한 · SAC 전송 조건','현금 전송과 지분 소각은 같은 환매 거래에서 성공하거나 되돌려집니다.','지분에 대응하는 실제 현금을 지급합니다.',3)
 );
 const rehypothecationFlow={id:'rehypothecation',title:'7. 재담보와 승계 · §4.4',note:'구현·로컬 통합 테스트 있음. Testnet 실거래 검증은 별도. M1: A 차입/B 대여, M2: B 차입/C 대여. 같은 그림 노드는 각 단계 인자에 명시된 시장·Vault를 나타냅니다. 사전에 M1 개시와 B의 지분 보유, M2 현금 공급을 준비합니다. 하나의 거대한 거래가 아니라 TX별 독립 거래입니다.',steps:[
  prepStep('user','market_factory','create_market','lender: C, collateral: M1 LendingVault 지분, asset: USDM1, maturity: M1과 동일','C.require_auth()','M2와 LendingVault2를 배포합니다. 등록된 지분 출처·같은 Router/대출 자산/만기·더 낮은 LTV·깊이 상한을 검사합니다.','원본 WTGXX 대신 M1 지분을 담보로 인정하는 시장을 준비합니다.'),
  prepStep('user','collateral_vault_factory','deploy','owner: B, asset: M1 LendingVault 지분','B.require_auth()','B의 지분 전용 CollateralVault를 준비합니다. 기존 Vault는 재사용합니다.','지분은 SAC 보유 승인이 아니라 등록 출처·지분 수령 정책을 따릅니다.',2),
- prepStep('user','repo_router','open','holder: B, market: M2, deposit_amount: S, collateral: S, principal: P1, maturity: M2 만기','B.require_auth()','거래 3: 지분 예치·M2 잠금·대출·최종 검사를 묶습니다.','B가 M1 지분을 담보로 C에게 대출받습니다.',3),
+ prepStep('user','repo_router','open','holder: B, market: M2, deposit_amount: S (지분 13자리), collateral: S (지분 13자리), principal: P1 (현금 7자리), maturity: M2 만기','B.require_auth()','거래 3: 지분 예치·M2 잠금·대출·최종 검사를 묶습니다.','B가 M1 지분을 담보로 C에게 대출받습니다.',3),
  prepStep('repo_router','collateral_vault','deposit','B의 지분 Vault, amount: S','B 승인 트리','M1 지분을 B의 지분 Vault 자유 잔고에 수취합니다. 원본 WTGXX는 A의 Vault에 남습니다.','실제로 보유한 지분을 담보로 사용합니다.',3),
  prepStep('repo_router','collateral_vault','lock','market: M2, amount: S','고정 Router + B 승인','M2에 지분 담보를 배정합니다.','지분 담보의 중복 사용을 막습니다.',3),
  prepStep('repo_router','repo_market','open_position','market: M2, holder: B, collateral: S, principal: P1','Router 직접 호출 권한 + B 승인','M2 채무 기록 후 LendingVault2가 B에게 현금을 지급합니다.','재담보 대출의 현금 측을 실행합니다.',3),
- prepStep('repo_router','repo_market','check_account_status','market: M2, holder: B','공개 조회','M1 LendingVault의 장부상 총자산·지분을 기반으로 평가합니다. 실패하면 TX 3 전체 롤백입니다.','하위 Vault만 읽어 재담보 건전성을 확인합니다.',3),
+ prepStep('repo_router','repo_market','check_account_status','market: M2, holder: B','공개 조회','M1 LendingVault의 내부 현금·현재 발생 총채무·발생 이자 수수료와 13자리 지분을 기반으로 평가합니다. 실패하면 TX 3 전체 롤백입니다.','하위 Vault만 읽어 재담보 건전성을 확인합니다.',3),
 ]};
 const multiRepoFlow={id:'multi-repo',title:'8. 하나의 볼트로 여러 Repo · §4.5',note:'구현·로컬 격리 테스트 있음. Testnet 다중 배정 실거래 검증은 별도. A/WTGXX Vault 하나를 M1과 M5가 공유하며 각 시장·LendingVault·현금 공급은 사전 준비합니다. 숫자는 설명용 표시 단위입니다.',steps:[
  prepStep('user','collateral_vault','deposit','owner: A, amount: 300','A.require_auth()','자유 300 / M1 0 / M5 0.','한 보유자의 담보를 여러 거래에 나누어 사용할 준비입니다.'),
@@ -281,7 +281,7 @@ walkthroughs.push({id:'kyc-sync',title:'KYC whitelist 기록 · 만료·철회',
 // 현재 정책: 생성 기간, 첫 차입자 고정, 예치 만기 경계를 표시한다.
 marketSetup.steps.find(s=>s.from==='user'&&s.to==='market_factory').effect+=' max_term이 0이면 생성 불가이며 미래 만기와 최대 기간을 검사합니다. 0 < apr ≤ max_apr를 검사하고 지정 차입자가 대여자와 동일 주소이면 거부합니다.';
 for(const f of walkthroughs)for(const s of f.steps){
- if(s.to==='lending_vault'&&s.fn.includes('__constructor')){s.args+=', maturity';s.effect+=' RepoMarket과 같은 만기를 저장합니다.';}
+ if(s.to==='lending_vault'&&s.fn.includes('__constructor')){s.effect+=' RepoMarket과 같은 만기·금리·이자 기준·수수료율을 저장합니다.';}
  if(s.to==='lending_vault'&&['deposit','mint'].includes(s.fn))s.effect+=' 정확한 만기부터 Matured로 거절하며 max_deposit/max_mint는 0입니다. Market 역호출 없이 저장된 만기를 검사합니다.';
  if(s.to==='repo_market'&&s.fn==='open_position')s.effect+=' 첫 차입은 지급 직전 현금 × min_first_draw_bps / 10,000(올림) 이상이어야 합니다. 공개 마켓은 첫 성공 차입자로 고정합니다. 후속 최종 검사 실패 시 고정도 취소되며 상환 후에는 유지됩니다.';
 }
@@ -321,12 +321,12 @@ walkthroughs.forEach((f,i)=>{f.title=`${i+1}. ${f.title.replace(/^\d+\.\s*/, '')
 const lowerCheckIndex=marketSetup.steps.findIndex(s=>s.to==='repo_market'&&s.fn.includes('__constructor'));
 marketSetup.steps.splice(lowerCheckIndex,0,prepStep('market_factory','repo_market','config() · 하위 RepoMarket 설정 조회','collateral_market = Some(마켓 A)일 때만 실행; None이면 건너뜀','공개 조회 · 사용자 추가 서명 없음','마켓 A의 LendingVault 지분을 담보로 새 마켓 B를 만들 때, 기존 A의 config()를 읽습니다. ProtocolConfig 정책 조회와 다른 호출이며 새 마켓을 배포하는 단계도 아닙니다.','Factory는 등록된 A의 실제 LV 지분인지, Router·대여 자산·만기·기초 담보 출처가 같은지 검사합니다. B의 borrow_ltv는 A보다 낮고 ProtocolConfig 단계별 상한 이하여야 합니다. 상위 collateral은 기초 SAC가 아닌 A의 LV 주소이며 깊이도 정책 한도(최대 3) 이하여야 합니다.'));
 marketSetup.steps.find(s=>s.to==='market_registry'&&s.fn==='register').effect+=' Registry도 하위 마켓의 Router·대여 자산·만기 일치와 낮은 LTV를 재검사합니다.';
-// NAV는 가격 평가와 분리된 입금 진입 검사이며 모든 단계에서 최하단 정책을 사용한다.
+// NAV는 담보 가치 환산과 분리된 예치·차입 진입 검사다. 모든 단계에서 최하단 정책을 사용한다.
 for(const id of ['cash-deposit','delegated-deposit']){
  const f=walkthroughs.find(f=>f.id===id),i=f.steps.findIndex(s=>s.to==='lending_vault'&&s.fn==='deposit');
  const tx=f.steps[i].tx;
  f.steps.splice(i+1,0,
-  prepStep('lending_vault','price_feed_adapter','get_price','최하단에서 상속한 NAV 어댑터','공개 조회','from == receiver == lender, 만기·수령 자격 검사 후 NAV를 조회합니다. NAV >= floor여야 현금을 받고 지분을 발행합니다.','NAV 장애는 예치·발행만 차단하며 상환·환매는 유지합니다.',tx),
+  prepStep('lending_vault','price_feed_adapter','get_price','최하단에서 상속한 NAV 어댑터','공개 조회','from == receiver == lender, 만기·수령 자격 검사 후 NAV를 조회합니다. NAV >= floor여야 현금을 받고 지분을 발행합니다.','NAV 장애는 예치·발행 및 첫/추가 차입을 차단하며 상환·환매·담보 보충은 유지합니다.',tx),
   prepStep('price_feed_adapter','nav_feed','base / decimals / lastprice','feed_asset: 배포 시 지정한 자산 식별자','온체인 조회 · HTTP 호출 없음','USD 기준·정밀도·네트워크를 확인하고 양수 가격·관측 시각·미래 시각 아님·max_age 이내를 검사합니다. 누락·실패·오래된 값은 거부합니다.','7자리 USD NAV로 정규화합니다. 피드 가격 정밀도와 SAC 토큰 정밀도는 별개입니다.',tx));
 }
 const navDeployIndex=deploymentFlow.steps.findIndex(s=>s.to==='market_factory');
@@ -336,8 +336,32 @@ configFlow.steps.push(prepStep('user','protocol_config','set_nav_policy','asset:
 const navLookupIndex=marketSetup.steps.findIndex(s=>s.to==='repo_market'&&s.fn.includes('__constructor'));
 marketSetup.steps.splice(navLookupIndex,0,
  prepStep('market_factory','protocol_config','nav_policy(base_collateral) · 기초 시장만','collateral_market = None일 때 실행; Some이면 다음 상속 경로 사용','공개 조회','관리자가 등록한 기초 담보의 NAV 어댑터 주소와 floor를 읽습니다. 정책 미설정이면 생성을 거부합니다.','두 NAV 조회 경로는 선택 분기입니다. 여기서는 실제 NAV 가격을 읽지 않으며 새 LendingVault에 정책을 고정합니다.'),
- prepStep('market_factory','lending_vault','nav_policy() · 하위 LendingVault 정책 상속','collateral_market = Some(마켓 A)일 때만 실행; 조회 대상은 기존 A의 LV','공개 조회','기존 하위 LV에 저장된 NAV 어댑터·floor를 새 상위 LV에 복사합니다. 단계마다 상속하므로 최하단 정책이 유지됩니다.','예치할 때는 각 LV가 상속된 어댑터를 직접 호출합니다. 하위 마켓 체인을 매번 순회하지 않으며 ProtocolConfig 변경도 기존 정책에 소급하지 않습니다. 최신성·floor 검사는 deposit/mint에서 수행합니다.')
+ prepStep('market_factory','lending_vault','nav_policy() · 하위 LendingVault 정책 상속','collateral_market = Some(마켓 A)일 때만 실행; 조회 대상은 기존 A의 LV','공개 조회','기존 하위 LV에 저장된 NAV 어댑터·floor를 새 상위 LV에 복사합니다. 단계마다 상속하므로 최하단 정책이 유지됩니다.','예치할 때는 각 LV가 상속된 어댑터를 직접 호출합니다. 하위 마켓 체인을 매번 순회하지 않으며 ProtocolConfig 변경도 기존 정책에 소급하지 않습니다. 최신성·floor 검사는 deposit/mint와 매 차입에서 수행합니다.')
 );
+// 차입별 NAV 검사를 실제 지급 전 하위 호출로 표시한다. 추가 차입도 같은 경로다.
+for(const f of walkthroughs){
+ const expanded=[];
+ for(const s of f.steps){
+  expanded.push(s);
+  if(s.to==='repo_market'&&s.fn==='open_position'){
+   const tx=s.tx;
+   expanded.push(
+    {...prepStep('repo_market','repo_market','navAboveFloor · 내부 검사','현재 Market의 기초 NAV 정책','Market 내부 검사 · 추가 서명 없음','매 첫·추가 차입에서 NAV 조건을 확인합니다. false이면 NavUnavailable로 거래 전체를 취소합니다.','예치 이후 가격이 악화된 상태에서 차입하는 것을 막습니다.',tx),internal:true},
+    prepStep('repo_market','lending_vault','nav_policy','현재 Market의 LendingVault','공개 조회','최하단에서 상속하여 이 LV에 고정한 NAV 어댑터·floor를 읽습니다.','하위 Market 체인을 재귀 조회하지 않습니다.',tx),
+    prepStep('repo_market','price_feed_adapter','get_price','LV 정책의 adapter 주소','공개 조회','가격이 양수이고 floor 이상이어야 차입을 허용합니다. 가격 조회 오류도 차입 거부로 처리합니다.','건전성 검사·상환·보충·출금에는 이 NAV 게이트를 적용하지 않습니다.',tx),
+    prepStep('price_feed_adapter','nav_feed','base / decimals / lastprice','feed_asset: 최하단 기초 담보 식별자','온체인 조회','USD 기준·정밀도·네트워크·양수 가격·관측 시각·최신성을 확인합니다.','고정 1:1 담보 환산과 별개인 진입 조건입니다.',tx)
+   );
+  }
+ }
+ f.steps=expanded;
+}
+walkthroughs.push({id:'share-valuation',title:'LV 지분 평가 · 현재 채무와 수수료',note:'조회 호출의 예시입니다. LV 지분 S는 13자리, 반환 현금 A는 7자리 최소 단위입니다. 현금+만기 P2가 아닌 내부 현금+현재 발생 총채무-발생 이자 수수료를 사용합니다. 원금·가중 시각은 LV가 보관하며 Market 역호출은 없습니다.',steps:[
+ prepStep('user','fixed_price_adapter','quote','asset: 등록 LV 지분, cash: 허용 현금 SAC, amount: S (13자리)','공개 조회','직하위 LV 지분의 현금 가치를 조회합니다.','담보 가치 조회이며 NAV floor 검사·청산 실행이 아닙니다.'),
+ prepStep('fixed_price_adapter','market_factory','asset_config','asset: LV 지분 주소','공개 조회','등록된 LendingShare인지 확인합니다. 미등록 지분은 UnsupportedAsset입니다.','임의 토큰을 정식 LV 지분으로 평가하지 않습니다.'),
+ prepStep('fixed_price_adapter','lending_vault','query_asset / convert_to_assets','shares: S (13자리)','공개 조회','LV 현금 자산이 허용 목록에 있어야 합니다. 직하위 LV에서 내림한 현금 수량을 받습니다.','기초 SAC와 현금의 1:1 정책을 적용할 수 있는지 확인합니다.'),
+ {...prepStep('lending_vault','lending_vault','totalBorrows / accruedFees · 내부 계산','원금, 원금×실행 시각, apr, year_basis_days, fee_bps, maturity','내부 계산 · 별도 서명 없음','만기까지만 발생한 전체 이자를 내림하고 이자 수수료도 내림합니다. 총자산은 내부 현금+현재 총채무-수수료입니다. 직접 기부는 제외합니다.','Market.debtOf 개별 올림과 LV 총자산 평가 내림을 구분합니다.'),internal:true},
+ {...prepStep('lending_vault','lending_vault','지분→현금 · 내부 환산','floor(S × (total_assets+1) / (total_supply+10^6))','내부 계산','가상 자산 1·가상 지분 10^6과 U256 곱셈을 사용하여 7자리 현금 수량을 반환합니다.','offset 6에 따른 지분 13자리 단위를 반영합니다.'),internal:true}
+]});
 // 사용자 거래와 운영 주체의 행위를 별도 영역으로 분리한다.
 const adminIds=new Set(['deploy-protocol','configure-protocol','kyc-sync','factory-governance','issuer-freeze','issuer-clawback']);
 const adminFlows=walkthroughs.filter(f=>adminIds.has(f.id));
@@ -425,7 +449,7 @@ lendingGuide.onclick=e=>{const b=e.target.closest('[data-deposit-flow]');if(!b)r
 
 const collateralGuide=document.createElement('div');
 collateralGuide.className='panel lending-guide';
-collateralGuide.innerHTML='<h3>CollateralVault.deposit · 담보를 자유 잔액으로 예치</h3><p><code>owner → deposit(D) → 담보 토큰.transfer(owner, Vault, D) → balance(Vault)</code><br>deposit 내부에서 <code>owner.require_auth()</code>를 요구합니다. 토큰 전송도 소유자의 승인 트리에 포함되며, 사전 approve는 필요 없습니다.</p><p>수취 잔고를 검사한 뒤 total·free를 늘립니다. 지분 발행이나 시장별 잠금은 하지 않습니다. 담보가 하위 LendingVault 지분인 경우에도 같은 경로로 예치합니다.</p><button id="show-collateral-deposit">담보 예치 화살표 보기 →</button>';
+collateralGuide.innerHTML='<h3>CollateralVault.deposit · 담보를 자유 잔액으로 예치</h3><p><code>owner → deposit(D) → 담보 토큰.transfer(owner, Vault, D) → balance(Vault)</code><br>deposit 내부에서 <code>owner.require_auth()</code>를 요구합니다. 토큰 전송도 소유자의 승인 트리에 포함되며, 사전 approve는 필요 없습니다.</p><p>수취 잔고를 검사한 뒤 total·free를 늘립니다. 지분 발행이나 시장별 잠금은 하지 않습니다. 담보가 하위 LendingVault 지분이면 같은 경로를 사용하되 D는 13자리 지분 최소 단위입니다. 기초 SAC 담보 D는 7자리입니다.</p><button id="show-collateral-deposit">담보 예치 화살표 보기 →</button>';
 lendingGuide.after(collateralGuide);
 $('#show-collateral-deposit').onclick=()=>{stopMap();mapFlow=flowIndex('collateral-deposit');mapStep=0;renderMap();$('.map-controls').scrollIntoView({block:'start'});};
 

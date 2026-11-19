@@ -20,7 +20,7 @@
 - 정확한 만기부터 현금 예치·신규/추가 차입은 금지하고 전액 상환을 허용합니다. 이자는 만기에서 종료됩니다.
 - MaturityController 배포·부도 선언·유예 기간은 제거했습니다. 담보 청산과 조기 상환은 미지원입니다.
 - MarketParams는 9개입니다. `grace_period`, `MarketConfig.controller`, `Position.default_at` 제거로 ABI·저장 구조가 바뀌어 신규 배포·바인딩 갱신이 필요합니다.
-- 콘솔의 만기 표시·기존 부도 실행 경로 정리와 전체 bootstrap ABI 전환은 구분합니다. 후자는 [Task #10](https://github.com/radiusxyz/radius-stellar/issues/10)의 잔여 작업입니다. 기존 상태 파일·배포 주소를 자동 마이그레이션하지 않습니다.
+- 콘솔의 만기 표시·기존 부도 실행 경로 정리와 전체 bootstrap ABI 전환은 구분합니다. 후자는 [Task #10](https://github.com/radiusxyz/radius-stellar/issues/10)의 잔여 작업입니다. 기존 상태 파일·배포 주소를 자동 마이그레이션하지 않습니다. LV의 LendingTerms·내부 현금/발생 채무 저장 구조와 13자리 지분 단위에 맞춰 바인딩·콘솔의 수량 변환도 갱신해야 합니다.
 
 ## Cargo 테스트 유형
 
@@ -70,7 +70,7 @@ node scripts/console/testnet-flows.mjs
 
 ## 가격 피드 지원 확인
 
-기본 담보 가치는 FixedPriceAdapter가 SAC 1:1(소수점 보정) 또는 직하위 LendingVault의 지분 환산으로 평가합니다. 신규 예치에는 별도 PriceFeedAdapter의 온체인 NAV·최신성·floor 검사를 적용합니다. 운영용 피드 주소·지원 자산 매핑은 별도 확정이 필요합니다. 기존 `price_adapter`는 기본 경로와 분리한 회귀 대상입니다.
+기본 담보 가치는 FixedPriceAdapter가 SAC 1:1(소수점 보정) 또는 직하위 LendingVault의 지분 환산으로 평가합니다. 신규 예치·mint와 매 차입(추가 포함)에는 별도 PriceFeedAdapter의 온체인 NAV·최신성·floor 검사를 적용합니다. 운영용 피드 주소·지원 자산 매핑은 별도 확정이 필요합니다. 기존 `price_adapter`는 기본 경로와 분리한 회귀 대상입니다.
 
 `node scripts/check_repo_feeds.mjs --network mainnet --max-age 86400`은 WTGXX·USDM1 SAC를 SEP-40 피드에서 읽기 전용으로 확인합니다. Reflector는 `--provider reflector --dataset stellar_dex`로 선택합니다. 미지원·누락은 종료 코드 2이며 자동 고정가 대체는 없습니다. 조회 결과는 `out/oracles/`에서 확인합니다.
 
