@@ -294,9 +294,35 @@ impl MarketFactory {
                 Error::InvalidConfig,
             );
         }
+        // 모든 재담보 단계는 최하단 마켓의 NAV 어댑터·floor를 그대로 사용한다.
+        let nav_policy = match &params.collateral_market {
+            Some(lower) => {
+                let lv = Self::market_info(e.clone(), lower.clone())
+                    .unwrap()
+                    .lending_vault;
+                LendingClient::new(&e, &lv).nav_policy()
+            }
+            None => config_client
+                .nav_policy(&collateral.base_asset)
+                .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::InvalidConfig)),
+        };
+        require(
+            &e,
+            nav_policy.floor > 0
+                && NavClient::new(&e, &nav_policy.adapter).collateral() == collateral.base_asset,
+            Error::InvalidConfig,
+        );
         let salt: BytesN<32> = e
             .crypto()
-            .sha256(&(params.clone(), policy.clone(), lending.min_debt).to_xdr(&e))
+            .sha256(
+                &(
+                    params.clone(),
+                    policy.clone(),
+                    lending.min_debt,
+                    nav_policy.clone(),
+                )
+                    .to_xdr(&e),
+            )
             .into();
         let market = e
             .deployer()
@@ -330,7 +356,15 @@ impl MarketFactory {
         let vh: BytesN<32> = e.storage().instance().get(&Key::VaultHash).unwrap();
         let msalt: BytesN<32> = e
             .crypto()
-            .sha256(&(params.clone(), policy.clone(), lending.min_debt).to_xdr(&e))
+            .sha256(
+                &(
+                    params.clone(),
+                    policy.clone(),
+                    lending.min_debt,
+                    nav_policy.clone(),
+                )
+                    .to_xdr(&e),
+            )
             .into();
         let deployed = e
             .deployer()
@@ -346,6 +380,7 @@ impl MarketFactory {
                 market.clone(),
                 e.current_contract_address(),
                 params.maturity,
+                nav_policy,
             ),
         );
         // 배포된 Market/LV를 Registry가 읽어 등록한다. 실패하면 배포도 원자적으로 취소된다.

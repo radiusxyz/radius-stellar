@@ -11,6 +11,12 @@ use soroban_sdk::{
 struct RegistryMock;
 #[contractimpl]
 impl RegistryMock {
+    pub fn get_price(e: Env) -> i128 {
+        e.storage().instance().get(&"nav").unwrap_or(10_000_000)
+    }
+    pub fn set_nav(e: Env, price: i128) {
+        e.storage().instance().set(&"nav", &price);
+    }
     pub fn asset_config(e: Env, asset: Address) -> Option<radius_collateral_vault::AssetConfig> {
         e.storage().instance().get(&asset)
     }
@@ -113,7 +119,17 @@ impl F {
         let g = e.register(RegistryMock, ());
         let v = e.register(
             LendingVault,
-            (l.clone(), a.clone(), m.clone(), g.clone(), u64::MAX),
+            (
+                l.clone(),
+                a.clone(),
+                m.clone(),
+                g.clone(),
+                u64::MAX,
+                NavPolicy {
+                    adapter: g.clone(),
+                    floor: 9_500_000,
+                },
+            ),
         );
         let t = token::StellarAssetClient::new(&e, &a);
         for who in [&l, &b, &v] {
@@ -537,7 +553,17 @@ fn compiled_wasm_supports_standard_vault_and_token_paths() {
     let wasm = include_bytes!("../../artifacts/radius_lending_vault.wasm");
     let v = f.e.register(
         &wasm[..],
-        (f.l.clone(), f.a.clone(), f.m.clone(), f.g.clone(), u64::MAX),
+        (
+            f.l.clone(),
+            f.a.clone(),
+            f.m.clone(),
+            f.g.clone(),
+            u64::MAX,
+            NavPolicy {
+                adapter: f.g.clone(),
+                floor: 9_500_000,
+            },
+        ),
     );
     token::StellarAssetClient::new(&f.e, &f.a).set_authorized(&v, &true);
     f.e.mock_all_auths();
@@ -552,7 +578,7 @@ fn compiled_wasm_supports_standard_vault_and_token_paths() {
     assert_eq!(c.total_assets(), 950);
 }
 
-// 예치·발행의 송신자와 수령자가 모두 대여자인지 검사한다.
+// [유형: 예치 계정 제한] 수령 자격이 있어도 대여자 이외 주소로 직접 발행할 수 없다.
 #[test]
 fn deposit_and_mint_require_lender_as_sender_and_receiver() {
     let f = F::new();
@@ -578,4 +604,27 @@ fn deposit_and_mint_require_lender_as_sender_and_receiver() {
     assert_eq!(c.deposit(&10, &f.l, &f.l, &f.l), 10);
     assert_eq!(c.mint(&10, &f.l, &f.l, &f.l), 10);
     assert_eq!(c.balance(&f.l), 20);
+}
+
+// NAV 하한 미달은 입금·발행만 막고 지분 잔고와 기존 환매는 유지한다.
+#[test]
+fn nav_floor_blocks_new_deposits_but_preserves_exit() {
+    let f = F::new();
+    let c = f.c();
+    f.fund();
+    RegistryMockClient::new(&f.e, &f.g).set_nav(&9_499_999);
+    assert_eq!(c.max_deposit(&f.l), 0);
+    assert_eq!(c.max_mint(&f.l), 0);
+    assert_eq!(
+        c.try_deposit(&10, &f.l, &f.l, &f.l),
+        Err(Ok(Error::NavUnavailable.into()))
+    );
+    assert_eq!(
+        c.try_mint(&10, &f.l, &f.l, &f.l),
+        Err(Ok(Error::NavUnavailable.into()))
+    );
+    assert_eq!(c.balance(&f.l), 1000);
+    c.withdraw(&100, &f.l, &f.l, &f.l);
+    RegistryMockClient::new(&f.e, &f.g).set_nav(&9_500_000);
+    c.deposit(&10, &f.l, &f.l, &f.l);
 }

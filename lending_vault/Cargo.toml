@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 doctest = false
 
 [dependencies]
+radius-repo-types = { path = "../repo_types" }
 soroban-sdk = "=29.0.1"
 
 stellar-tokens = { path = "../vendor/openzeppelin/stellar-tokens", version = "=0.8.0" }

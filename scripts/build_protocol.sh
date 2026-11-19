@@ -5,9 +5,9 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 # WASM 빌드 캐시는 target/protocol에 모아 재사용한다.
 export CARGO_TARGET_DIR="$repo_root/target/protocol"
-# 12종 컨트랙트를 순서대로 빌드하여 artifacts/에 WASM을 저장한다. 업로드·배포는 하지 않는다.
-for contract in market_registry protocol_config collateral_vault collateral_vault_factory lending_vault permission_adapter participant_registry fixed_price_adapter repo_router repo_market market_factory maturity_controller; do
+# 13종 컨트랙트를 순서대로 빌드하여 artifacts/에 WASM을 저장한다. 업로드·배포는 하지 않는다.
+for contract in price_feed_adapter market_registry protocol_config collateral_vault collateral_vault_factory lending_vault permission_adapter participant_registry fixed_price_adapter repo_router repo_market market_factory maturity_controller; do
   stellar contract build --manifest-path "$repo_root/$contract/Cargo.toml" --out-dir "$repo_root/artifacts"
 done
-# 기존 외부 피드 회귀 테스트용. 기본 배포 12종에는 포함하지 않는다.
+# 기존 외부 피드 회귀 테스트용. 기본 배포 13종에는 포함하지 않는다.
 stellar contract build --manifest-path "$repo_root/price_adapter/Cargo.toml" --out-dir "$repo_root/artifacts"

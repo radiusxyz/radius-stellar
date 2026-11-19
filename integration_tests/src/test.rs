@@ -24,6 +24,7 @@ const ADAPTER: &[u8] = include_bytes!("../../artifacts/radius_price_adapter.wasm
 const VF: &[u8] = include_bytes!("../../artifacts/radius_collateral_vault_factory.wasm");
 const PC: &[u8] = include_bytes!("../../artifacts/radius_protocol_config.wasm");
 const MR: &[u8] = include_bytes!("../../artifacts/radius_market_registry.wasm");
+const NAV_ADAPTER: &[u8] = include_bytes!("../../artifacts/radius_price_feed_adapter.wasm");
 const MF: &[u8] = include_bytes!("../../artifacts/radius_market_factory.wasm");
 const DAY: u64 = 86400;
 const CV: &[u8] = include_bytes!("../../artifacts/radius_collateral_vault.wasm");
@@ -193,6 +194,27 @@ impl F {
                 collateral_vault_factory: vf.clone(),
                 price_adapter: adapter.clone(),
                 participants: registry.clone(),
+            },
+        );
+        let nav_feed = e.register(NavFeedMock, ());
+        let nav_config = radius_price_feed_adapter::FeedConfig {
+            collateral: coll.clone(),
+            feed: nav_feed,
+            feed_asset: radius_price_feed_adapter::FeedAsset::Stellar(coll.clone()),
+            network_id: e.ledger().network_id(),
+            decimals: 8,
+            max_age: 60,
+        };
+        let nav_adapter = if vm {
+            e.register(NAV_ADAPTER, (nav_config,))
+        } else {
+            e.register(radius_price_feed_adapter::PriceFeedAdapter, (nav_config,))
+        };
+        policies.set_nav_policy(
+            &coll,
+            &radius_repo_types::NavPolicy {
+                adapter: nav_adapter,
+                floor: 9_500_000,
             },
         );
         for d in 1..=3 {
@@ -2302,6 +2324,7 @@ fn registry_rechecks_lower_market_terms() {
                 market.clone(),
                 f.factory.clone(),
                 config.params.maturity,
+                radius_lending_vault::LendingVaultClient::new(&f.e, &f.lv).nav_policy(),
             ),
         );
         assert_eq!(
@@ -2312,4 +2335,118 @@ fn registry_rechecks_lower_market_terms() {
         assert_eq!(registry.share_market(&lv), None);
         assert_eq!(registry.market_count(), 1);
     }
+}
+
+// 외부 피드 대역은 테스트에서만 현재 시각을 제공한다. 실제 어댑터에는 가격 쓰기 API가 없다.
+#[soroban_sdk::contract]
+struct NavFeedMock;
+#[soroban_sdk::contractimpl]
+impl NavFeedMock {
+    pub fn base(e: Env) -> radius_price_feed_adapter::FeedAsset {
+        radius_price_feed_adapter::FeedAsset::Other(soroban_sdk::Symbol::new(&e, "USD"))
+    }
+    pub fn decimals(_e: Env) -> u32 {
+        8
+    }
+    pub fn lastprice(
+        e: Env,
+        _asset: radius_price_feed_adapter::FeedAsset,
+    ) -> Option<radius_price_feed_adapter::PriceData> {
+        if e.storage()
+            .instance()
+            .get::<_, bool>(&"missing")
+            .unwrap_or(false)
+        {
+            return None;
+        }
+        Some(radius_price_feed_adapter::PriceData {
+            price: e.storage().instance().get(&"price").unwrap_or(100_000_000),
+            timestamp: e
+                .storage()
+                .instance()
+                .get(&"time")
+                .unwrap_or(e.ledger().timestamp()),
+        })
+    }
+    pub fn set(e: Env, price: i128, time: u64, missing: bool) {
+        e.storage().instance().set(&"price", &price);
+        e.storage().instance().set(&"time", &time);
+        e.storage().instance().set(&"missing", &missing);
+    }
+}
+
+// [유형: 실제 WASM NAV 연동] 피드 최신성·하한을 모든 단계에 적용하고 출구는 차단하지 않는다.
+#[test]
+fn onchain_nav_feed_gates_all_rungs_and_preserves_repayment() {
+    let f = F::wasm();
+    let lv = radius_lending_vault::LendingVaultClient::new(&f.e, &f.lv);
+    let policy = lv.nav_policy();
+    let adapter = radius_price_feed_adapter::PriceFeedAdapterClient::new(&f.e, &policy.adapter);
+    let feed = adapter.config().feed;
+    let oracle = NavFeedMockClient::new(&f.e, &feed);
+    let mut params = f.market().config().params;
+    params.collateral = f.lv.clone();
+    params.collateral_market = Some(f.m.clone());
+    params.borrow_ltv = 9100;
+    let (_, upper_lv) = f.create(&params);
+    let upper = radius_lending_vault::LendingVaultClient::new(&f.e, &upper_lv);
+    assert_eq!(upper.nav_policy(), policy);
+    for (price, time, missing) in [
+        (94_999_990, 1000, false),
+        (100_000_000, 939, false),
+        (100_000_000, 1001, false),
+        (100_000_000, 1000, true),
+    ] {
+        oracle.set(&price, &time, &missing);
+        for vault in [&lv, &upper] {
+            let before = vault.total_supply();
+            assert_eq!(vault.max_deposit(&f.b), 0);
+            assert_eq!(vault.max_mint(&f.b), 0);
+            assert!(vault.try_deposit(&10, &f.b, &f.b, &f.b).is_err());
+            assert!(vault.try_mint(&10, &f.b, &f.b, &f.b).is_err());
+            assert_eq!(vault.total_supply(), before);
+        }
+    }
+    // floor와 최신성 경계는 포함하며, 외부 feed 대역을 통해 실제 어댑터가 조회한다.
+    oracle.set(&95_000_000, &940, &false);
+    upper.deposit(&100, &f.b, &f.b, &f.b);
+    f.open();
+    oracle.set(&0, &1000, &true);
+    f.market().repay(&f.a, &f.a);
+    lv.withdraw(&1000, &f.b, &f.b, &f.b);
+    upper.withdraw(&100, &f.b, &f.b, &f.b);
+    assert_eq!(f.market().amount_due(&f.a), 0);
+}
+
+// [유형: NAV 정책 고정] 상위 단계는 최하단 정책을 상속하며 새 기초 시장만 변경된 정책을 받는다.
+#[test]
+fn nav_policy_snapshot_and_missing_configuration() {
+    let f = F::wasm();
+    let pc = radius_protocol_config::ProtocolConfigClient::new(&f.e, &f.protocol_config);
+    let old = radius_lending_vault::LendingVaultClient::new(&f.e, &f.lv).nav_policy();
+    let mut changed = old.clone();
+    changed.floor = 11_000_000;
+    pc.set_nav_policy(&f.coll, &changed);
+    let mut params = f.market().config().params;
+    params.collateral = f.lv.clone();
+    params.collateral_market = Some(f.m.clone());
+    params.borrow_ltv = 9100;
+    let (_, upper) = f.create(&params);
+    assert_eq!(
+        radius_lending_vault::LendingVaultClient::new(&f.e, &upper).nav_policy(),
+        old
+    );
+    params.collateral = f.coll.clone();
+    params.collateral_market = None;
+    let (_, next) = f.create(&params);
+    let next = radius_lending_vault::LendingVaultClient::new(&f.e, &next);
+    assert_eq!(next.nav_policy(), changed);
+    assert_eq!(next.max_deposit(&f.b), 0);
+    let profile = pc.collateral_profile(&f.coll).unwrap();
+    pc.remove_collateral(&f.coll);
+    pc.set_collateral(&f.coll, &profile);
+    pc.set_borrow_ltv(&f.coll, &1, &9200);
+    assert!(MarketFactoryClient::new(&f.e, &f.factory)
+        .try_create_market(&radius_repo_types::MarketRequest::from(&params))
+        .is_err());
 }

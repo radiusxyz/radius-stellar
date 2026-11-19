@@ -51,7 +51,19 @@ pub struct CollateralProfile {
     pub collateral_vault_factory: Address,
     pub price_adapter: Address,
     pub participants: Address,
-    // TODO: nav_floor — NAV API 연동 이후 별도 설계한다. 현재 저장·검사하지 않는다.
+    // NAV 진입 정책은 동일 기초 담보의 nav_policy에서 별도 관리한다.
+}
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NavPolicy {
+    pub adapter: Address,
+    // USD/담보 1토큰, 7자리 정수. 0.95 USD = 9_500_000.
+    pub floor: i128,
+}
+#[contractclient(name = "NavClient")]
+pub trait NavSource {
+    fn collateral(e: Env) -> Address;
+    fn get_price(e: Env) -> i128;
 }
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -74,6 +86,7 @@ pub struct ProtocolPolicy {
 }
 #[contractclient(name = "ProtocolConfigClient")]
 pub trait ProtocolConfiguration {
+    fn nav_policy(e: Env, collateral: Address) -> Option<NavPolicy>;
     fn policy(e: Env) -> ProtocolPolicy;
     fn lending_policy(e: Env, asset: Address) -> Option<LendingPolicy>;
     fn collateral_profile(e: Env, collateral: Address) -> Option<CollateralProfile>;
@@ -321,6 +334,7 @@ pub trait Collateral {
 }
 #[contractclient(name = "LendingClient")]
 pub trait Lending {
+    fn nav_policy(e: Env) -> NavPolicy;
     fn market(e: Env) -> Address;
     fn lender(e: Env) -> Address;
     fn maturity(e: Env) -> u64;

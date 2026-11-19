@@ -15,6 +15,15 @@ const VAULT: &[u8] = include_bytes!("../../artifacts/radius_lending_vault.wasm")
 struct RegistryMock;
 #[contractimpl]
 impl RegistryMock {
+    pub fn collateral(e: Env) -> Address {
+        e.storage().instance().get(&"nav_asset").unwrap()
+    }
+    pub fn set_collateral(e: Env, asset: Address) {
+        e.storage().instance().set(&"nav_asset", &asset);
+    }
+    pub fn get_price(_e: Env) -> i128 {
+        10_000_000
+    }
     pub fn policy(e: Env, paused: bool, eligible: bool) {
         e.storage().instance().set(&"paused", &paused);
         e.storage().instance().set(&"eligible", &eligible);
@@ -79,6 +88,14 @@ impl F {
                 collateral_vault_factory: registry.clone(),
                 participants: registry.clone(),
                 price_adapter: adapter.clone(),
+            },
+        );
+        RegistryMockClient::new(&e, &registry).set_collateral(&collateral);
+        config.set_nav_policy(
+            &collateral,
+            &NavPolicy {
+                adapter: registry.clone(),
+                floor: 9_500_000,
             },
         );
         for d in 1..=3 {

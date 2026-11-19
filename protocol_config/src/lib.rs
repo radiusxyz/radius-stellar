@@ -1,7 +1,7 @@
 #![no_std]
 //! 프로토콜 공통·자산별 설정 저장소. MarketFactory는 생성 시 조회한 값을 시장에 고정한다.
 //! 자산 이동·수수료 정산·NAV 조회는 수행하지 않는다.
-use radius_repo_types::{CollateralProfile, LendingPolicy, ProtocolPolicy};
+use radius_repo_types::{CollateralProfile, LendingPolicy, NavClient, NavPolicy, ProtocolPolicy};
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, Address,
     Env, Executable,
@@ -30,6 +30,7 @@ enum Key {
     Lending(Address),
     Collateral(Address),
     Ltv(Address, u32),
+    Nav(Address),
 }
 #[contractevent]
 pub struct ConfigChanged {
@@ -87,6 +88,7 @@ impl ProtocolConfig {
         if lending.is_none() && collateral.is_none() {
             panic_with_error!(&e, Error::NotListed);
         }
+        let _: Option<NavPolicy> = read(&e, &Key::Nav(asset.clone()));
         for depth in 1..=3 {
             let _: Option<u32> = read(&e, &Key::Ltv(asset.clone(), depth));
         }
@@ -199,6 +201,7 @@ impl ProtocolConfig {
             panic_with_error!(&e, Error::NotListed);
         }
         e.storage().persistent().remove(&k);
+        e.storage().persistent().remove(&Key::Nav(asset.clone()));
         // 재등록 시 이전 담보 정책이 부활하지 않도록 단계별 LTV도 지운다.
         for depth in 1..=3 {
             e.storage()
@@ -206,6 +209,25 @@ impl ProtocolConfig {
                 .remove(&Key::Ltv(asset.clone(), depth));
         }
         changed(&e);
+    }
+    // 새로운 기초 마켓의 NAV 진입 정책. 이미 배포한 마켓에는 소급하지 않는다.
+    pub fn set_nav_policy(e: Env, asset: Address, policy: NavPolicy) {
+        admin(&e);
+        if Self::collateral_profile(e.clone(), asset.clone()).is_none() {
+            panic_with_error!(&e, Error::NotListed);
+        }
+        contract_address(&e, &policy.adapter);
+        valid(
+            &e,
+            policy.floor > 0 && NavClient::new(&e, &policy.adapter).collateral() == asset,
+        );
+        let k = Key::Nav(asset);
+        e.storage().persistent().set(&k, &policy);
+        e.storage().persistent().extend_ttl(&k, THRESHOLD, EXTEND);
+        changed(&e);
+    }
+    pub fn nav_policy(e: Env, asset: Address) -> Option<NavPolicy> {
+        read(&e, &Key::Nav(asset))
     }
     // 신규 시장에서 선택할 LTV 상한. 기존 시장 조건은 바꾸지 않는다.
     pub fn set_borrow_ltv(e: Env, asset: Address, depth: u32, ltv_bps: u32) {

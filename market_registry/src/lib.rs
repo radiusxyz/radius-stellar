@@ -260,7 +260,8 @@ impl MarketRegistry {
                 let lower_config = MarketClient::new(&e, lower).config();
                 check(
                     &e,
-                    c.router == lower_config.router
+                    lv.nav_policy() == LendingClient::new(&e, &r.info.lending_vault).nav_policy()
+                        && c.router == lower_config.router
                         && c.params.asset == lower_config.params.asset
                         && c.params.maturity == lower_config.params.maturity
                         && c.params.borrow_ltv > 0

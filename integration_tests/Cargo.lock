@@ -1313,6 +1313,7 @@ dependencies = [
  "radius-participant-registry",
  "radius-permission-adapter",
  "radius-price-adapter",
+ "radius-price-feed-adapter",
  "radius-protocol-config",
  "radius-repo-market",
  "radius-repo-router",
@@ -1324,6 +1325,7 @@ dependencies = [
 name = "radius-lending-vault"
 version = "0.1.0"
 dependencies = [
+ "radius-repo-types",
  "soroban-sdk",
  "stellar-tokens",
 ]
@@ -1373,6 +1375,14 @@ name = "radius-price-adapter"
 version = "0.1.0"
 dependencies = [
  "pyth-lazer-stellar-sdk",
+ "radius-repo-types",
+ "soroban-sdk",
+]
+
+[[package]]
+name = "radius-price-feed-adapter"
+version = "0.1.0"
+dependencies = [
  "radius-repo-types",
  "soroban-sdk",
 ]

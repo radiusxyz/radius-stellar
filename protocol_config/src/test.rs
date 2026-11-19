@@ -297,3 +297,42 @@ fn max_apr_requires_admin_and_positive_bps() {
     assert_eq!(c.policy().max_apr, 1200);
     assert_eq!(c.policy().revision, 1);
 }
+
+#[contract]
+struct NavMock;
+#[contractimpl]
+impl NavMock {
+    pub fn __constructor(e: Env, asset: Address) {
+        e.storage().instance().set(&0u32, &asset);
+    }
+    pub fn collateral(e: Env) -> Address {
+        e.storage().instance().get(&0u32).unwrap()
+    }
+}
+// NAV 정책은 등록 담보·동일 자산 어댑터·양수 floor·관리자 권한을 요구하며 삭제 시 제거한다.
+#[test]
+fn nav_policy_authority_asset_binding_and_removal() {
+    let f = F::new();
+    let c = f.client();
+    let adapter = f.e.register(NavMock, (f.asset.clone(),));
+    let policy = radius_repo_types::NavPolicy {
+        adapter: adapter.clone(),
+        floor: 9_500_000,
+    };
+    assert!(c.try_set_nav_policy(&f.asset, &policy).is_err());
+    c.set_collateral(&f.asset, &f.profile());
+    let mut bad = policy.clone();
+    bad.floor = 0;
+    assert!(c.try_set_nav_policy(&f.asset, &bad).is_err());
+    bad = policy.clone();
+    bad.adapter = f.e.register(NavMock, (Address::generate(&f.e),));
+    assert!(c.try_set_nav_policy(&f.asset, &bad).is_err());
+    f.e.mock_auths(&[]);
+    assert!(c.try_set_nav_policy(&f.asset, &policy).is_err());
+    f.e.mock_all_auths();
+    c.set_nav_policy(&f.asset, &policy);
+    assert_eq!(c.nav_policy(&f.asset), Some(policy));
+    c.keep_alive(&f.asset);
+    c.remove_collateral(&f.asset);
+    assert_eq!(c.nav_policy(&f.asset), None);
+}

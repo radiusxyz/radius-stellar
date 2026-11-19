@@ -1,4 +1,5 @@
 #![no_std]
+use radius_repo_types::{NavClient, NavPolicy};
 
 // 시장별 현금을 보관하고 대여자의 청구권을 지분 토큰으로 표현한다.
 // 지분 가격은 유휴 현금 + 잔여 청구권 장부값으로 계산하며, 출금은 실제 현금 한도에 묶인다.
@@ -34,6 +35,8 @@ pub enum Error {
     InvalidSettlement = 12,
     // 만기 도달 후 신규 현금 공급은 허용하지 않음.
     Matured = 13,
+    // NAV 조회 실패·오래된 가격·하한 미달로 신규 예치를 거부한다.
+    NavUnavailable = 14,
 }
 #[contractclient(name = "RegistryClient")]
 pub trait Registry {
@@ -43,6 +46,7 @@ pub trait Registry {
 #[contracttype]
 #[derive(Clone)]
 enum Key {
+    NavPolicy,
     Lender,
     Maturity,
     Market,
@@ -151,6 +155,11 @@ fn value(e: &Env, x: i128, up: bool) -> i128 {
         up,
     )
 }
+// 고정 가격으로 대체하지 않는다. 상환·환매에서는 호출하지 않는다.
+fn nav_open(e: &Env) -> bool {
+    let policy: NavPolicy = e.storage().instance().get(&Key::NavPolicy).unwrap();
+    matches!(NavClient::new(e, &policy.adapter).try_get_price(), Ok(Ok(price)) if price > 0 && price >= policy.floor)
+}
 // 입금 자금 출처와 지분 수령자는 모두 고정 대여자만 허용한다. 대여자·별도 operator 승인과 지분 수령 자격을 검사한다.
 fn enter(e: &Env, receiver: &Address, from: &Address, operator: &Address) {
     if e.ledger().timestamp()
@@ -169,6 +178,9 @@ fn enter(e: &Env, receiver: &Address, from: &Address, operator: &Address) {
         operator.require_auth();
     }
     receipt(e, receiver);
+    if !nav_open(e) {
+        panic_with_error!(e, Error::NavUnavailable);
+    }
 }
 // 개별 포지션 채권과 총채권을 함께 갱신한다. 잔액이 0이면 개별 항목을 제거하고 변경 이벤트를 남긴다.
 fn put_debt(e: &Env, holder: &Address, old: i128, new: i128, paid: i128) {
@@ -204,8 +216,15 @@ impl LendingVault {
         market: Address,
         registry: Address,
         maturity: u64,
+        nav_policy: NavPolicy,
     ) {
         lender.require_auth();
+        if nav_policy.floor <= 0
+            || !matches!(nav_policy.adapter.executable(), Some(Executable::Wasm(_)))
+        {
+            panic_with_error!(&e, Error::InvalidContract);
+        }
+        e.storage().instance().set(&Key::NavPolicy, &nav_policy);
         if maturity <= e.ledger().timestamp() {
             panic_with_error!(&e, Error::Matured)
         }
@@ -233,6 +252,10 @@ impl LendingVault {
         );
     }
     // 시장에 고정된 대여자 주소를 조회한다.
+    pub fn nav_policy(e: Env) -> NavPolicy {
+        e.storage().instance().extend_ttl(100_000, 500_000);
+        e.storage().instance().get(&Key::NavPolicy).unwrap()
+    }
     pub fn maturity(e: Env) -> u64 {
         e.storage().instance().extend_ttl(100_000, 500_000);
         e.storage().instance().get(&Key::Maturity).unwrap()
@@ -400,6 +423,7 @@ impl FungibleVault for LendingVault {
         if receiver != addr(e, Key::Lender)
             || e.ledger().timestamp() >= Self::maturity(e.clone())
             || !eligible(e, &receiver)
+            || !nav_open(e)
         {
             return 0;
         }
@@ -413,6 +437,7 @@ impl FungibleVault for LendingVault {
         if receiver != addr(e, Key::Lender)
             || e.ledger().timestamp() >= Self::maturity(e.clone())
             || !eligible(e, &receiver)
+            || !nav_open(e)
         {
             return 0;
         }

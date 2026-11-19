@@ -1282,8 +1282,16 @@ name = "radius-lending-vault"
 version = "0.1.0"
 dependencies = [
  "radius-collateral-vault",
+ "radius-repo-types",
  "soroban-sdk",
  "stellar-tokens",
+]
+
+[[package]]
+name = "radius-repo-types"
+version = "0.1.0"
+dependencies = [
+ "soroban-sdk",
 ]
 
 [[package]]
