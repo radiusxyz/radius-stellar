@@ -105,6 +105,7 @@ impl F {
         ServicesClient::new(&e, &services).setup(
             &MarketConfig {
                 protocol_policy: ProtocolPolicy {
+                    max_apr: 10000,
                     max_term: 365 * 86400,
                     fee_bps: 0,
                     fee_recipient: None,
@@ -124,6 +125,7 @@ impl F {
                     grace_period: 0,
                     year_basis_days: 360,
                     borrow_ltv: 9000,
+                    min_first_draw_bps: 1,
                 },
                 lending_vault: services.clone(),
                 router: services.clone(),

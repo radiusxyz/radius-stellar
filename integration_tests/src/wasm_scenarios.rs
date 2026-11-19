@@ -181,8 +181,8 @@ mod scenarios {
         params.collateral_market =
             MarketFactoryClient::new(&f.e, &f.factory).share_market(&params.collateral);
         params.lender = f.third.clone();
-        params.maturity -= DAY;
-        params.apr = 0;
+        params.borrow_ltv -= 100;
+        params.apr = 1;
         let (m2, lv2) = f.create(&params);
         LendingClient::new(&f.e, &lv2).deposit(&20000, &f.third, &f.third, &f.third);
         let cv2 = f.share_vault(&f.b, &f.lv);
@@ -208,7 +208,7 @@ mod scenarios {
         params.collateral_market =
             MarketFactoryClient::new(&f.e, &f.factory).share_market(&params.collateral);
         params.lender = d.clone();
-        params.maturity -= DAY;
+        params.borrow_ltv -= 100;
         let (m3, lv3) = f.create(&params);
         LendingClient::new(&f.e, &lv3).deposit(&20000, &d, &d, &d);
         let cv3 = f.share_vault(&f.third, &lv2);
@@ -229,7 +229,7 @@ mod scenarios {
         params.collateral = lv3;
         params.collateral_market =
             MarketFactoryClient::new(&f.e, &f.factory).share_market(&params.collateral);
-        params.maturity -= DAY;
+        params.borrow_ltv -= 100;
         assert_eq!(
             factory.try_create_market(&radius_repo_types::MarketRequest::from(&params)),
             Err(Ok(radius_repo_types::Error::Depth.into()))

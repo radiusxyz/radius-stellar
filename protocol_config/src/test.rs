@@ -274,3 +274,26 @@ fn max_term_requires_admin_and_positive_seconds() {
     assert_eq!(c.policy().max_term, 86400);
     assert_eq!(c.policy().revision, 1);
 }
+
+// 금리 상한은 양수이며 관리자만 변경한다. 미설정 시 신규 시장 생성은 차단된다.
+#[test]
+fn max_apr_requires_admin_and_positive_bps() {
+    let f = F::new();
+    let c = f.client();
+    assert_eq!(c.policy().max_apr, 0);
+    assert!(c.try_set_max_apr(&0).is_err());
+    f.e.mock_auths(&[]);
+    assert!(c.try_set_max_apr(&1200).is_err());
+    f.e.mock_auths(&[MockAuth {
+        address: &f.admin,
+        invoke: &MockAuthInvoke {
+            contract: &f.id,
+            fn_name: "set_max_apr",
+            args: (1200u32,).into_val(&f.e),
+            sub_invokes: &[],
+        },
+    }]);
+    c.set_max_apr(&1200);
+    assert_eq!(c.policy().max_apr, 1200);
+    assert_eq!(c.policy().revision, 1);
+}

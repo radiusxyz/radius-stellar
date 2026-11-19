@@ -181,6 +181,10 @@ impl RepoMarket {
             CollateralClient::new(&e, &v).allocation(&e.current_contract_address()) == collateral,
             Error::NoCollateral,
         );
+        // 지급 직전 현금의 비율을 올림하여 첫 차입 하한을 검사한다.
+        let cash = LendingClient::new(&e, &c.lending_vault).available_cash();
+        let minimum = mul_div(&e, cash, c.params.min_first_draw_bps as i128, 10000, true);
+        require(&e, principal >= minimum, Error::InvalidAmount);
         let p2 = radius_repo_types::accrued(
             &e,
             principal,

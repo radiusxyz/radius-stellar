@@ -22,10 +22,14 @@ pub struct AssetConfig {
     // 재담보 깊이: 기초 자산은 0, 첫 시장·지분은 1
     pub depth: u32,
 }
-// 시장 생성 입력 8개. 어댑터·LTV·일수 기준은 ProtocolConfig에서 공급한다.
+// 시장 생성 입력 10개. 어댑터·일수 기준은 ProtocolConfig에서 공급한다.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MarketParams {
+    // ProtocolConfig의 담보·단계별 상한 이하로 선택하는 차입 LTV(bps).
+    pub borrow_ltv: u32,
+    // 첫 차입 시 지급 직전 현금 잔고 대비 최소 원금 비율(1~10,000bps).
+    pub min_first_draw_bps: u32,
     pub lender: Address,
     pub collateral: Address,
     pub asset: Address,
@@ -38,7 +42,7 @@ pub struct MarketParams {
     // 지정 차입자. None이면 첫 성공 차입자로 고정. 자격 검사는 매번 적용.
     pub designated_borrower: Option<Address>,
 }
-// 기존 Rust 호출부의 타입 별칭. 생성 요청은 위 8개 필드만 사용한다.
+// 기존 Rust 호출부의 타입 별칭. 생성 요청은 위 10개 필드만 사용한다.
 pub type MarketRequest = MarketParams;
 
 #[contracttype]
@@ -59,6 +63,8 @@ pub struct LendingPolicy {
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProtocolPolicy {
+    // 신규 시장 APR 상한(bps). 0이면 설정 전이므로 신규 생성 불가.
+    pub max_apr: u32,
     // 생성 시점부터 만기까지 허용하는 최대 초. 0이면 신규 시장 생성 불가.
     pub max_term: u64,
     pub fee_bps: u32,
@@ -77,6 +83,8 @@ pub trait ProtocolConfiguration {
 #[derive(Clone, Debug, Eq, PartialEq)]
 // Factory가 생성 요청과 ProtocolConfig를 결합한 내부 저장 조건.
 pub struct MarketTerms {
+    // 첫 차입 원금의 현금 잔고 대비 하한(bps).
+    pub min_first_draw_bps: u32,
     // 시장 생성·자금 공급을 승인하는 고정 대여자
     pub lender: Address,
     // 담보 토큰 주소: 기초 SAC 또는 등록된 LendingVault 지분
@@ -103,6 +111,8 @@ pub struct MarketTerms {
 impl From<&MarketTerms> for MarketRequest {
     fn from(p: &MarketTerms) -> Self {
         Self {
+            borrow_ltv: p.borrow_ltv,
+            min_first_draw_bps: p.min_first_draw_bps,
             lender: p.lender.clone(),
             collateral: p.collateral.clone(),
             asset: p.asset.clone(),
@@ -314,6 +324,7 @@ pub trait Lending {
     fn market(e: Env) -> Address;
     fn lender(e: Env) -> Address;
     fn maturity(e: Env) -> u64;
+    fn available_cash(e: Env) -> i128;
     fn balance(e: Env, account: Address) -> i128;
     // LendingVault가 현금으로 사용하는 기초 SAC 주소를 조회한다.
     fn query_asset(e: Env) -> Address;

@@ -12,6 +12,9 @@ use soroban_sdk::{
 struct Dependencies;
 #[contractimpl]
 impl Dependencies {
+    pub fn available_cash(_e: Env) -> i128 {
+        100_000
+    }
     pub fn setup(e: Env, lender: Address) {
         e.storage().instance().set(&"allocation", &10000i128);
         e.storage().instance().set(&"lender", &lender);
@@ -99,6 +102,7 @@ impl F {
             RepoMarket,
             (MarketConfig {
                 protocol_policy: ProtocolPolicy {
+                    max_apr: 10000,
                     max_term: 365 * 86400,
                     fee_bps: 0,
                     fee_recipient: None,
@@ -118,6 +122,7 @@ impl F {
                     grace_period: 0,
                     year_basis_days: 360,
                     borrow_ltv: 9200,
+                    min_first_draw_bps: 1,
                 },
                 lending_vault: dependencies.clone(),
                 router: dependencies.clone(),

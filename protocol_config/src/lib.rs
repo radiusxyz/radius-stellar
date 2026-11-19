@@ -100,6 +100,7 @@ impl ProtocolConfig {
             &Key::Policy,
             &ProtocolPolicy {
                 max_term: 0,
+                max_apr: 0,
                 fee_bps: 0,
                 fee_recipient: None,
                 max_rehypothecation_depth: max_depth,
@@ -131,6 +132,15 @@ impl ProtocolConfig {
         valid(&e, max_term > 0);
         let mut p = Self::policy(e.clone());
         p.max_term = max_term;
+        e.storage().instance().set(&Key::Policy, &p);
+        changed(&e);
+    }
+    // 신규 시장 금리 상한(bps). 기존 시장 금리는 변경하지 않는다.
+    pub fn set_max_apr(e: Env, max_apr: u32) {
+        admin(&e);
+        valid(&e, max_apr > 0);
+        let mut p = Self::policy(e.clone());
+        p.max_apr = max_apr;
         e.storage().instance().set(&Key::Policy, &p);
         changed(&e);
     }
@@ -197,6 +207,7 @@ impl ProtocolConfig {
         }
         changed(&e);
     }
+    // 신규 시장에서 선택할 LTV 상한. 기존 시장 조건은 바꾸지 않는다.
     pub fn set_borrow_ltv(e: Env, asset: Address, depth: u32, ltv_bps: u32) {
         admin(&e);
         valid(

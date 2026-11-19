@@ -16,10 +16,10 @@ enum Key {
     VaultFactory,
     Controller,
     ProtocolConfig,
+    MarketRegistry,
     MarketHash,
     VaultHash,
     Asset(Address),
-    Market(Address),
     ShareLender(Address),
 }
 #[contractevent]
@@ -49,6 +49,7 @@ impl MarketFactory {
         vault_factory: Address,
         controller: Address,
         protocol_config: Address,
+        market_registry: Address,
         market_hash: BytesN<32>,
         vault_hash: BytesN<32>,
         base_assets: Vec<Address>,
@@ -67,6 +68,9 @@ impl MarketFactory {
         e.storage()
             .instance()
             .set(&Key::ProtocolConfig, &protocol_config);
+        e.storage()
+            .instance()
+            .set(&Key::MarketRegistry, &market_registry);
         e.storage().instance().set(&Key::MarketHash, &market_hash);
         e.storage().instance().set(&Key::VaultHash, &vault_hash);
         for asset in base_assets.iter() {
@@ -100,12 +104,11 @@ impl MarketFactory {
     }
     // 팩토리에 등록된 시장의 담보·현금·만기·깊이 정보를 조회한다.
     pub fn market_info(e: Env, market: Address) -> Option<MarketRecord> {
-        let k = Key::Market(market);
-        if e.storage().persistent().has(&k) {
-            e.storage().persistent().extend_ttl(&k, 100_000, 500_000);
-        }
-        bump(&e);
-        e.storage().persistent().get(&k)
+        MarketRegistryClient::new(&e, &addr(&e, Key::MarketRegistry)).market_info(&market)
+    }
+    // 중앙 마켓 등록소 주소. ParticipantRegistry와 별개다.
+    pub fn market_registry(e: Env) -> Address {
+        addr(&e, Key::MarketRegistry)
     }
     // 등록된 시장이 받는 담보 자산 주소를 조회한다.
     pub fn market_asset(e: Env, market: Address) -> Option<Address> {
@@ -152,10 +155,18 @@ impl MarketFactory {
         }
     }
     // 대여자 승인과 자격을 검사하고 조건으로 주소를 계산해 시장·현금 볼트를 배포한다.
-    // 상위 만기가 하위 시장보다 늦거나 깊이 상한을 넘으면 거부하고 지분의 기초 자산 출처를 기록한다.
+    // 재담보는 동일 Router·자산·만기·기초 담보 출처와 하위보다 낮은 LTV를 요구한다.
     pub fn create_market(e: Env, request: MarketRequest) -> (Address, Address) {
         // 고정 대여자가 생성 요청과 하위 호출을 승인해야 한다.
         request.lender.require_auth();
+        // 미승인 Factory는 배포 전에 차단하고, Registry 등록 시에도 재검사한다.
+        let market_registry = addr(&e, Key::MarketRegistry);
+        require(
+            &e,
+            MarketRegistryClient::new(&e, &market_registry)
+                .is_factory(&e.current_contract_address()),
+            Error::InvalidConfig,
+        );
         let asset = Self::asset_config(e.clone(), request.collateral.clone())
             .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::UnsupportedAsset));
         // 지정한 하위 마켓이 담보 LV 지분의 실제 출처와 일치해야 한다.
@@ -213,7 +224,8 @@ impl MarketFactory {
             collateral_market: request.collateral_market,
             designated_borrower: request.designated_borrower,
             year_basis_days: lending.day_count_basis,
-            borrow_ltv: ltv,
+            borrow_ltv: request.borrow_ltv,
+            min_first_draw_bps: request.min_first_draw_bps,
         };
         // 가격 평가는 대출 시 수행한다. 여기서 quote를 호출하면 Adapter → Factory 재진입이 발생한다.
         let registry = addr(&e, Key::Registry);
@@ -235,6 +247,8 @@ impl MarketFactory {
         // 지정 차입자는 생성 시에도 담보 자격을 확인한다. None이면 생략한다.
         // 이미 확인한 기초 SAC를 전달해 Registry → Factory 재진입을 피한다.
         if let Some(borrower) = &params.designated_borrower {
+            // 공통 owner 매핑은 없으므로 동일 주소의 자기 대여를 금지한다.
+            require(&e, borrower != &params.lender, Error::InvalidConfig);
             r.can_enter(borrower, &collateral.base_asset);
         }
         let depth = collateral.depth + 1;
@@ -249,21 +263,35 @@ impl MarketFactory {
                 && policy.max_term > 0
                 && params.maturity - e.ledger().timestamp() <= policy.max_term
                 && params.borrow_ltv > 0
+                && params.borrow_ltv <= ltv
                 && params.borrow_ltv <= 10000
-                && params.apr <= 10000
+                && params.min_first_draw_bps > 0
+                && params.min_first_draw_bps <= 10000
+                && params.apr > 0
+                && params.apr <= policy.max_apr
                 && matches!(params.year_basis_days, 360 | 365),
             Error::InvalidConfig,
         );
         // 유예 종료 시각이 u64 범위를 넘으면 배포 전에 거부한다.
         let _ = time_add(&e, params.maturity, params.grace_period);
         if collateral.kind == AssetKind::LendingShare {
-            // 담보인 DV 지분을 발행한 하위 시장을 찾는다. 그 만기는 생성 후 고정되어 있다.
+            // 하위 마켓의 실제 조건과 기초 담보 출처를 비교한다.
             let lower = Self::share_market(e.clone(), params.collateral.clone()).unwrap();
-            // [6: Maturity] 재담보 시장이 하위 시장보다 늦게 만기되면 거부한다. 같은 만기는 허용한다.
+            let lower_config = MarketClient::new(&e, &lower).config();
+            let lower_asset = Self::asset_config(e.clone(), lower_config.params.collateral.clone())
+                .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::UnknownMarket));
             require(
                 &e,
-                params.maturity <= Self::market_info(e.clone(), lower).unwrap().maturity,
+                params.maturity == lower_config.params.maturity,
                 Error::Maturity,
+            );
+            require(
+                &e,
+                lower_config.router == addr(&e, Key::Router)
+                    && params.asset == lower_config.params.asset
+                    && collateral.base_asset == lower_asset.base_asset
+                    && params.borrow_ltv < lower_config.params.borrow_ltv,
+                Error::InvalidConfig,
             );
         }
         let salt: BytesN<32> = e
@@ -320,18 +348,9 @@ impl MarketFactory {
                 params.maturity,
             ),
         );
-        let k = Key::Market(market.clone());
-        e.storage().persistent().set(
-            &k,
-            &MarketRecord {
-                lending_vault: lv.clone(),
-                collateral: params.collateral.clone(),
-                cash: params.asset.clone(),
-                depth,
-                maturity: params.maturity,
-            },
-        );
-        e.storage().persistent().extend_ttl(&k, 100_000, 500_000);
+        // 배포된 Market/LV를 Registry가 읽어 등록한다. 실패하면 배포도 원자적으로 취소된다.
+        MarketRegistryClient::new(&e, &market_registry)
+            .register(&e.current_contract_address(), &market);
         let k = Key::Asset(lv.clone());
         e.storage().persistent().set(
             &k,
@@ -341,9 +360,6 @@ impl MarketFactory {
                 depth,
             },
         );
-        e.storage().persistent().extend_ttl(&k, 100_000, 500_000);
-        let k = ("share_market", lv.clone());
-        e.storage().persistent().set(&k, &market);
         e.storage().persistent().extend_ttl(&k, 100_000, 500_000);
         let k = Key::ShareLender(lv.clone());
         e.storage()
@@ -363,11 +379,7 @@ impl MarketFactory {
     }
     // LendingVault 지분을 발행한 원래 시장 주소를 조회한다.
     pub fn share_market(e: Env, share: Address) -> Option<Address> {
-        let k = ("share_market", share);
-        if e.storage().persistent().has(&k) {
-            e.storage().persistent().extend_ttl(&k, 100_000, 500_000);
-        }
-        e.storage().persistent().get(&k)
+        MarketRegistryClient::new(&e, &addr(&e, Key::MarketRegistry)).share_market(&share)
     }
 }
 

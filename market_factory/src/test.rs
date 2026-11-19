@@ -65,6 +65,7 @@ impl F {
         );
         let config = radius_protocol_config::ProtocolConfigClient::new(&e, &pc);
         config.set_max_term(&(365 * 86400));
+        config.set_max_apr(&10000);
         config.set_lending_asset(
             &cash,
             &LendingPolicy {
@@ -83,6 +84,10 @@ impl F {
         for d in 1..=3 {
             config.set_borrow_ltv(&collateral, &d, &9200);
         }
+        let mr = e.register(
+            radius_market_registry::MarketRegistry,
+            (Address::generate(&e), 60u64),
+        );
         let mh = e.deployer().upload_contract_wasm(MARKET);
         let vh = e.deployer().upload_contract_wasm(VAULT);
         let factory = e.register(
@@ -93,11 +98,13 @@ impl F {
                 registry.clone(),
                 registry.clone(),
                 pc.clone(),
+                mr.clone(),
                 mh,
                 vh,
                 soroban_sdk::vec![&e, collateral.clone()],
             ),
         );
+        radius_market_registry::MarketRegistryClient::new(&e, &mr).bootstrap_factory(&factory);
         let params = MarketTerms {
             collateral_market: None,
             designated_borrower: None,
@@ -110,6 +117,7 @@ impl F {
             grace_period: 0,
             year_basis_days: 360,
             borrow_ltv: 9200,
+            min_first_draw_bps: 1,
         };
         Self {
             e,
@@ -239,19 +247,25 @@ fn lower_maturity_and_three_level_depth_limits_are_enforced() {
         Err(Ok(Error::Maturity.into()))
     );
     p.maturity -= 2;
+    assert!(f
+        .client()
+        .try_create_market(&MarketRequest::from(&p))
+        .is_err());
+    p.maturity = f.params.maturity;
+    p.borrow_ltv = 9100;
     let (_, lv2) = f
         .client()
         .create_market(&radius_repo_types::MarketRequest::from(&p));
     p.collateral = lv2;
     p.collateral_market = f.client().share_market(&p.collateral);
-    p.maturity -= 1;
+    p.borrow_ltv -= 100;
     let (m3, lv3) = f
         .client()
         .create_market(&radius_repo_types::MarketRequest::from(&p));
     assert_eq!(f.client().depth_of(&m3), 3);
     p.collateral = lv3;
     p.collateral_market = f.client().share_market(&p.collateral);
-    p.maturity -= 1;
+    p.borrow_ltv -= 100;
     assert_eq!(
         f.client()
             .try_create_market(&radius_repo_types::MarketRequest::from(&p)),
@@ -282,4 +296,89 @@ fn unsupported_collateral_and_non_sac_cash_are_rejected() {
             .try_create_market(&radius_repo_types::MarketRequest::from(&p)),
         Err(Ok(Error::UnsupportedAsset.into()))
     );
+}
+
+// 등록 실패를 주입하는 대역. 배포 뒤 등록에서 실패하도록 한다.
+#[contract]
+struct RejectRegistration;
+#[contractimpl]
+impl RejectRegistration {
+    pub fn is_factory(_e: Env, _factory: Address) -> bool {
+        true
+    }
+    pub fn market_info(_e: Env, _market: Address) -> Option<MarketRecord> {
+        None
+    }
+    pub fn register(e: Env, _factory: Address, _market: Address) {
+        soroban_sdk::panic_with_error!(&e, Error::InvalidConfig);
+    }
+}
+// [유형: 원자성] 최종 등록 실패 후 같은 주소로 재배포가 가능해야 Market/LV 배포도 취소된 것이다.
+#[test]
+fn registration_failure_rolls_back_both_deployments() {
+    let f = F::new();
+    let registry = f.client().market_registry();
+    f.e.register_at(&registry, RejectRegistration, ());
+    let request = MarketRequest::from(&f.params);
+    assert!(f.client().try_create_market(&request).is_err());
+    f.e.register_at(
+        &registry,
+        radius_market_registry::MarketRegistry,
+        (Address::generate(&f.e), 60u64),
+    );
+    let central = radius_market_registry::MarketRegistryClient::new(&f.e, &registry);
+    assert!(central.is_factory(&f.factory));
+    let (market, lv) = f.client().create_market(&request);
+    assert_eq!(central.market_count(), 1);
+    assert_eq!(central.share_market(&lv), Some(market));
+}
+
+// [유형: 내부 출처 방어] 다른 Router 또는 잘못된 기초 담보 메타데이터를 가진 체인은 거부한다.
+#[test]
+fn lower_router_and_base_asset_must_match() {
+    let f = F::new();
+    let (_, lv) = f.client().create_market(&MarketRequest::from(&f.params));
+    let mut req = MarketRequest::from(&f.params);
+    req.collateral = lv.clone();
+    req.collateral_market = f.client().share_market(&lv);
+    req.borrow_ltv = 9100;
+    let router = f.e.as_contract(&f.factory, || addr(&f.e, Key::Router));
+    f.e.as_contract(&f.factory, || {
+        f.e.storage()
+            .instance()
+            .set(&Key::Router, &Address::generate(&f.e))
+    });
+    assert_eq!(
+        f.client().try_create_market(&req),
+        Err(Ok(Error::InvalidConfig.into()))
+    );
+    f.e.as_contract(&f.factory, || {
+        f.e.storage().instance().set(&Key::Router, &router)
+    });
+    let pc_address =
+        f.e.as_contract(&f.factory, || addr(&f.e, Key::ProtocolConfig));
+    let pc = radius_protocol_config::ProtocolConfigClient::new(&f.e, &pc_address);
+    pc.set_collateral(
+        &f.params.asset,
+        &pc.collateral_profile(&f.params.collateral).unwrap(),
+    );
+    pc.set_borrow_ltv(&f.params.asset, &2, &9200);
+    let original = f.client().asset_config(&lv).unwrap();
+    let mut incorrect = original.clone();
+    incorrect.base_asset = f.params.asset.clone();
+    f.e.as_contract(&f.factory, || {
+        f.e.storage()
+            .persistent()
+            .set(&Key::Asset(lv.clone()), &incorrect)
+    });
+    assert_eq!(
+        f.client().try_create_market(&req),
+        Err(Ok(Error::InvalidConfig.into()))
+    );
+    f.e.as_contract(&f.factory, || {
+        f.e.storage()
+            .persistent()
+            .set(&Key::Asset(lv.clone()), &original)
+    });
+    f.client().create_market(&req);
 }

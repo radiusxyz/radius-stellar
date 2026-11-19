@@ -23,6 +23,7 @@ const FIXED_ADAPTER: &[u8] = include_bytes!("../../artifacts/radius_fixed_price_
 const ADAPTER: &[u8] = include_bytes!("../../artifacts/radius_price_adapter.wasm");
 const VF: &[u8] = include_bytes!("../../artifacts/radius_collateral_vault_factory.wasm");
 const PC: &[u8] = include_bytes!("../../artifacts/radius_protocol_config.wasm");
+const MR: &[u8] = include_bytes!("../../artifacts/radius_market_registry.wasm");
 const MF: &[u8] = include_bytes!("../../artifacts/radius_market_factory.wasm");
 const DAY: u64 = 86400;
 const CV: &[u8] = include_bytes!("../../artifacts/radius_collateral_vault.wasm");
@@ -178,6 +179,7 @@ impl F {
         let policies = radius_protocol_config::ProtocolConfigClient::new(&e, &pc);
         // 로컬 검증용 기간. 실제 운영 상한은 별도로 설정한다.
         policies.set_max_term(&(365 * DAY));
+        policies.set_max_apr(&10000);
         policies.set_lending_asset(
             &cash,
             &radius_repo_types::LendingPolicy {
@@ -199,6 +201,14 @@ impl F {
         let mut base = Vec::new(&e);
         base.push_back(coll.clone());
         base.push_back(cash.clone());
+        let mr = if vm {
+            e.register(MR, (admin.clone(), 60u64))
+        } else {
+            e.register(
+                radius_market_registry::MarketRegistry,
+                (admin.clone(), 60u64),
+            )
+        };
         if vm {
             e.register_at(
                 &factory,
@@ -209,6 +219,7 @@ impl F {
                     vf.clone(),
                     controller.clone(),
                     pc.clone(),
+                    mr.clone(),
                     mh,
                     lh,
                     base,
@@ -224,12 +235,14 @@ impl F {
                     vf.clone(),
                     controller.clone(),
                     pc.clone(),
+                    mr.clone(),
                     mh,
                     lh,
                     base,
                 ),
             );
         }
+        radius_market_registry::MarketRegistryClient::new(&e, &mr).bootstrap_factory(&factory);
         let ca = token::StellarAssetClient::new(&e, &coll);
         let ua = token::StellarAssetClient::new(&e, &cash);
         for who in [&a, &b, &third] {
@@ -256,6 +269,7 @@ impl F {
             grace_period: 0,
             year_basis_days: 360,
             borrow_ltv: 9200,
+            min_first_draw_bps: 1,
         };
         let (m, lv) = MarketFactoryClient::new(&e, &factory)
             .create_market(&radius_repo_types::MarketRequest::from(&p));
@@ -619,7 +633,7 @@ fn lender_without_collateral_approval_can_create_fund_and_redeem() {
     let collateral = token::StellarAssetClient::new(&f.e, &f.coll);
     collateral.set_authorized(&f.b, &false);
     let mut params = f.market().config().params;
-    params.apr = 0;
+    params.apr = 1;
     let factory = MarketFactoryClient::new(&f.e, &f.factory);
     // 현금 자격도 없으면 시장 생성은 여전히 거부된다.
     let cash = token::StellarAssetClient::new(&f.e, &f.cash);
@@ -657,7 +671,7 @@ fn lender_without_collateral_approval_can_create_fund_and_redeem() {
 // 검증 대상: 재담보 깊이 3과 상위 만기 제한을 확인하고 4단계 생성을 거부한다.
 // 사전 조건: 기존 마켓의 지분을 담보로 상위 마켓을 만드는 조건을 준비한다.
 // 실행: 상위 만기 제한과 연속 마켓의 깊이 한도를 검사한다.
-// 기대 결과: 상위 만기는 하위보다 늦을 수 없고 4단계는 거부된다.
+// 기대 결과: 상위 만기는 하위와 같아야 하고 4단계는 거부된다.
 #[test]
 fn three_depth_limit_and_maturity_order_are_enforced() {
     let f = F::new();
@@ -665,7 +679,7 @@ fn three_depth_limit_and_maturity_order_are_enforced() {
     p.collateral = f.lv.clone();
     p.collateral_market = MarketFactoryClient::new(&f.e, &f.factory).share_market(&p.collateral);
     p.lender = f.third.clone();
-    p.maturity -= DAY;
+    p.borrow_ltv -= 100;
     let (m2, lv2) = f.create(&p);
     assert_eq!(MarketFactoryClient::new(&f.e, &f.factory).depth_of(&m2), 2);
     let mut invalid = p.clone();
@@ -675,12 +689,12 @@ fn three_depth_limit_and_maturity_order_are_enforced() {
         .is_err());
     p.collateral = lv2;
     p.collateral_market = MarketFactoryClient::new(&f.e, &f.factory).share_market(&p.collateral);
-    p.maturity -= DAY;
+    p.borrow_ltv -= 100;
     let (m3, lv3) = f.create(&p);
     assert_eq!(MarketFactoryClient::new(&f.e, &f.factory).depth_of(&m3), 3);
     p.collateral = lv3;
     p.collateral_market = MarketFactoryClient::new(&f.e, &f.factory).share_market(&p.collateral);
-    p.maturity -= DAY;
+    p.borrow_ltv -= 100;
     assert!(MarketFactoryClient::new(&f.e, &f.factory)
         .try_create_market(&radius_repo_types::MarketRequest::from(&p))
         .is_err());
@@ -753,8 +767,8 @@ fn review_revoked_holder_can_repay_and_receive_own_lender_shares() {
     params.collateral_market =
         MarketFactoryClient::new(&f.e, &f.factory).share_market(&params.collateral);
     params.lender = f.third.clone();
-    params.maturity -= DAY;
-    params.apr = 0;
+    params.borrow_ltv -= 100;
+    params.apr = 1;
     let (market, lending_vault) = f.create(&params);
     LendingClient::new(&f.e, &lending_vault).deposit(&20000, &f.third, &f.third, &f.third);
     let share_vault = f.share_vault(&f.b, &f.lv);
@@ -786,7 +800,7 @@ fn review_revoked_holder_can_repay_and_receive_own_lender_shares() {
 // [유형: 실제 계약 혼합 통합]
 // 검증 대상: 3단계 포지션을 실제로 열고 원담보 토큰이 최하단 볼트에만 남는지 확인한다.
 // 사전 조건: 기초 SAC와 두 단계의 LV 지분 담보 볼트를 준비한다.
-// 실행: 서로 이른 만기로 세 포지션을 실제 개시한다.
+// 실행: 동일 만기와 단계별 감소 LTV로 세 포지션을 실제 개시한다.
 // 기대 결과: 위 단계에는 지분만 이동하고 원담보는 최하단 볼트에 유지된다.
 #[test]
 fn three_actual_open_positions_keep_original_tokens_at_the_bottom() {
@@ -796,8 +810,8 @@ fn three_actual_open_positions_keep_original_tokens_at_the_bottom() {
     p.collateral = f.lv.clone();
     p.collateral_market = MarketFactoryClient::new(&f.e, &f.factory).share_market(&p.collateral);
     p.lender = f.third.clone();
-    p.maturity -= DAY;
-    p.apr = 0;
+    p.borrow_ltv -= 100;
+    p.apr = 1;
     let (m2, lv2) = f.create(&p);
     LendingClient::new(&f.e, &lv2).deposit(&20000, &f.third, &f.third, &f.third);
     let bcv = f.share_vault(&f.b, &f.lv);
@@ -814,7 +828,7 @@ fn three_actual_open_positions_keep_original_tokens_at_the_bottom() {
     p.collateral = lv2.clone();
     p.collateral_market = MarketFactoryClient::new(&f.e, &f.factory).share_market(&p.collateral);
     p.lender = d.clone();
-    p.maturity -= DAY;
+    p.borrow_ltv -= 100;
     let (m3, lv3) = f.create(&p);
     LendingClient::new(&f.e, &lv3).deposit(&20000, &d, &d, &d);
     let ccv = f.share_vault(&f.third, &lv2);
@@ -1470,7 +1484,7 @@ fn batch_exact_auth_tree_succeeds() {
 mod wasm_scenarios;
 
 // [유형: ProtocolConfig 전체 WASM 배포 연동]
-// Config 변경 전후 동일한 생성 요청을 실행한다. 기존 마켓 조건은 고정되고 새 마켓만 새 어댑터·LTV·최소 채무를 받는다.
+// 기존 조건은 고정된다. 새 요청은 변경된 LTV 상한을 준수하고 새 어댑터·최소 채무를 받는다.
 #[test]
 fn protocol_config_wasm_snapshots_policy_and_adapter_per_market() {
     let f = F::wasm();
@@ -1499,8 +1513,10 @@ fn protocol_config_wasm_snapshots_policy_and_adapter_per_market() {
             day_count_basis: 360,
         },
     );
-    let request = radius_repo_types::MarketRequest::from(&old.params);
+    let mut request = radius_repo_types::MarketRequest::from(&old.params);
     let factory = MarketFactoryClient::new(&f.e, &f.factory);
+    assert!(factory.try_create_market(&request).is_err());
+    request.borrow_ltv = 8500;
     let (market, _) = factory.create_market(&request);
     assert_ne!(market, f.m);
     let next = radius_repo_market::RepoMarketClient::new(&f.e, &market).config();
@@ -1564,7 +1580,7 @@ fn protocol_config_min_debt_rejects_open_and_preserves_existing_terms() {
         },
     );
     let mut params = f.market().config().params;
-    params.apr = 0;
+    params.apr = 1;
     let (market, lv) = f.create(&params);
     LendingClient::new(&f.e, &lv).deposit(&20000, &f.b, &f.b, &f.b);
     let router = RepoRouterClient::new(&f.e, &f.router);
@@ -1599,9 +1615,9 @@ fn protocol_config_applies_base_profile_and_depth_specific_ltv() {
     pc.set_borrow_ltv(&f.coll, &2, &8000);
     let mut params = f.market().config().params;
     params.collateral = f.lv.clone();
+    params.borrow_ltv = 8000;
     params.collateral_market =
         MarketFactoryClient::new(&f.e, &f.factory).share_market(&params.collateral);
-    params.maturity -= DAY;
     let (market, _) = f.create(&params);
     let cfg = radius_repo_market::RepoMarketClient::new(&f.e, &market).config();
     assert_eq!(cfg.params.borrow_ltv, 8000);
@@ -1672,8 +1688,8 @@ fn protocol_config_fee_is_metadata_only_until_future_settlement() {
 fn designated_borrower_is_enforced_and_rejection_is_atomic() {
     let f = F::wasm();
     let mut params = f.market().config().params;
-    token::StellarAssetClient::new(&f.e, &f.coll).set_authorized(&f.b, &true);
-    params.designated_borrower = Some(f.b.clone());
+    token::StellarAssetClient::new(&f.e, &f.coll).set_authorized(&f.third, &true);
+    params.designated_borrower = Some(f.third.clone());
     let (market, lv) = f.create(&params);
     LendingClient::new(&f.e, &lv).deposit(&20000, &f.b, &f.b, &f.b);
     let before = token::Client::new(&f.e, &f.coll).balance(&f.a);
@@ -1706,6 +1722,7 @@ fn collateral_market_must_match_registered_share_provenance() {
     request.collateral_market = Some(f.router.clone());
     assert!(factory.try_create_market(&request).is_err());
     request.collateral_market = Some(f.m.clone());
+    request.borrow_ltv = 9100;
     // 지분 담보의 사전 검사는 기초 SAC로 전달되어 Factory 재진입 없이 성공한다.
     request.designated_borrower = Some(f.a.clone());
     let (market, _) = factory.create_market(&request);
@@ -2037,4 +2054,262 @@ fn first_successful_borrower_is_sticky_and_failed_open_rolls_back() {
     assert!(router
         .try_open(&f.a, &f.m, &10000, &10000, &9000, &maturity)
         .is_err());
+}
+
+// [유형: 실제 WASM 생성 정책] 선택 LTV는 상한 이하, 첫 차입 비율은 1~10,000만 허용한다.
+#[test]
+fn selected_ltv_and_first_draw_creation_boundaries() {
+    let f = F::wasm();
+    let factory = MarketFactoryClient::new(&f.e, &f.factory);
+    let mut request = radius_repo_types::MarketRequest::from(&f.market().config().params);
+    for ltv in [0, 9201, 10001] {
+        request.borrow_ltv = ltv;
+        assert!(factory.try_create_market(&request).is_err());
+    }
+    request.borrow_ltv = 8000;
+    for bps in [0, 10001] {
+        request.min_first_draw_bps = bps;
+        assert!(factory.try_create_market(&request).is_err());
+    }
+    for (ltv, bps) in [(8000, 1), (9200, 10000)] {
+        request.borrow_ltv = ltv;
+        request.min_first_draw_bps = bps;
+        let (m, _) = factory.create_market(&request);
+        let terms = radius_repo_market::RepoMarketClient::new(&f.e, &m)
+            .config()
+            .params;
+        assert_eq!(terms.borrow_ltv, ltv);
+        assert_eq!(terms.min_first_draw_bps, bps);
+    }
+}
+
+// [유형: 실제 WASM 첫 차입] 현금 101의 50%는 올림한 51. 실패 시 담보·차입자 고정도 취소된다.
+#[test]
+fn first_draw_rounds_up_and_uses_cash_before_payout() {
+    let f = F::wasm();
+    let mut request = radius_repo_types::MarketRequest::from(&f.market().config().params);
+    request.min_first_draw_bps = 5000;
+    let (m, lv) = MarketFactoryClient::new(&f.e, &f.factory).create_market(&request);
+    token::StellarAssetClient::new(&f.e, &f.cash).set_authorized(&lv, &true);
+    let lending = LendingClient::new(&f.e, &lv);
+    lending.deposit(&101, &f.b, &f.b, &f.b);
+    let router = RepoRouterClient::new(&f.e, &f.router);
+    let market = radius_repo_market::RepoMarketClient::new(&f.e, &m);
+    assert!(router
+        .try_open(&f.a, &m, &100, &100, &50, &request.maturity)
+        .is_err());
+    assert_eq!(market.borrower(), None);
+    assert_eq!(market.position(&f.a), None);
+    assert_eq!(lending.available_cash(), 101);
+    assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&m), 0);
+    router.open(&f.a, &m, &100, &100, &51, &request.maturity);
+    assert_eq!(market.borrower(), Some(f.a.clone()));
+    assert_eq!(market.position(&f.a).unwrap().principal, 51);
+    assert_eq!(lending.available_cash(), 50);
+}
+
+// [유형: 실제 WASM 생성 정책] APR 양수·상한·동일 지정 차입자 거부와 기존 조건 보존을 확인한다.
+#[test]
+fn creation_apr_limit_and_distinct_designated_borrower() {
+    let f = F::wasm();
+    let old = f.market().config();
+    let pc = radius_protocol_config::ProtocolConfigClient::new(&f.e, &f.protocol_config);
+    let factory = MarketFactoryClient::new(&f.e, &f.factory);
+    let mut request = radius_repo_types::MarketRequest::from(&old.params);
+    pc.set_max_apr(&600);
+    for apr in [0, 601] {
+        request.apr = apr;
+        assert!(factory.try_create_market(&request).is_err());
+    }
+    request.apr = 600;
+    request.designated_borrower = Some(f.b.clone());
+    assert!(factory.try_create_market(&request).is_err());
+    for borrower in [None, Some(f.a.clone())] {
+        request.designated_borrower = borrower;
+        let (m, _) = factory.create_market(&request);
+        let config = radius_repo_market::RepoMarketClient::new(&f.e, &m).config();
+        assert_eq!(config.params.apr, 600);
+        assert_eq!(config.protocol_policy.max_apr, 600);
+    }
+    request.apr = 1;
+    factory.create_market(&request);
+    assert_eq!(f.market().config(), old);
+}
+
+// [유형: 실제 WASM Registry] 배포된 계약에서 읽은 출처·LV·만기·단계를 기록하고 중복을 거부한다.
+#[test]
+fn market_registry_records_and_revocation_preserves_existing_exit() {
+    let f = F::wasm();
+    let factory = MarketFactoryClient::new(&f.e, &f.factory);
+    let registry_address = factory.market_registry();
+    let registry = radius_market_registry::MarketRegistryClient::new(&f.e, &registry_address);
+    let record = registry.record(&f.m).unwrap();
+    assert_eq!(record.factory, f.factory);
+    assert_eq!(record.info.lending_vault, f.lv);
+    assert_eq!(record.info.maturity, f.market().config().params.maturity);
+    assert_eq!(record.info.depth, 1);
+    assert_eq!(record.collateral_market, None);
+    assert_eq!(factory.market_info(&f.m), Some(record.info.clone()));
+    assert_eq!(registry.market_count(), 1);
+    assert_eq!(
+        registry.markets_slice(&0, &100),
+        soroban_sdk::vec![&f.e, f.m.clone()]
+    );
+    assert!(registry.try_register(&f.factory, &f.m).is_err());
+    f.open();
+    registry.revoke_factory(&f.factory);
+    let mut request = radius_repo_types::MarketRequest::from(&f.market().config().params);
+    request.apr = 1100;
+    assert!(factory.try_create_market(&request).is_err());
+    assert!(registry.try_register(&f.factory, &f.m).is_err());
+    assert_eq!(registry.market_count(), 1);
+    assert_eq!(registry.record(&f.m), Some(record));
+    // Factory 취소는 기존 채무의 상환·담보 반환·현금 환매를 막지 않는다.
+    f.market().repay(&f.a, &f.a);
+    CollateralClient::new(&f.e, &f.cv).withdraw(&10000);
+    LendingClient::new(&f.e, &f.lv).withdraw(&100000, &f.b, &f.b, &f.b);
+    registry.propose_factory(&f.factory);
+    assert!(registry.try_accept_factory(&f.factory).is_err());
+    f.e.ledger().set_timestamp(f.e.ledger().timestamp() + 60);
+    registry.accept_factory(&f.factory);
+    let (next, _) = factory.create_market(&request);
+    assert!(registry.is_market(&next));
+    assert_eq!(registry.market_count(), 2);
+}
+
+// [유형: 실제 WASM Registry] 하위 마켓의 공식 LV만 연결하며 호출 Factory 인증을 강제한다.
+#[test]
+fn market_registry_lower_provenance_and_factory_auth() {
+    let f = F::wasm();
+    let factory = MarketFactoryClient::new(&f.e, &f.factory);
+    let registry_address = factory.market_registry();
+    let registry = radius_market_registry::MarketRegistryClient::new(&f.e, &registry_address);
+    let mut params = f.market().config().params;
+    params.collateral = f.lv.clone();
+    params.collateral_market = Some(f.m.clone());
+    params.borrow_ltv = 9100;
+    let (upper, lv) = f.create(&params);
+    let record = registry.record(&upper).unwrap();
+    assert_eq!(record.info.depth, 2);
+    assert_eq!(record.collateral_market, Some(f.m.clone()));
+    assert_eq!(registry.share_market(&lv), Some(upper.clone()));
+    assert_eq!(registry.market_at(&1), Some(upper));
+    f.e.mock_auths(&[]);
+    assert!(registry
+        .try_register(&f.factory, &Address::generate(&f.e))
+        .is_err());
+    assert_eq!(registry.market_count(), 2);
+}
+
+// [유형: 등록 무결성] 승인된 Factory도 다른 Factory 출처·잘못된 LV 연결을 등록할 수 없다.
+#[test]
+fn market_registry_rejects_forged_factory_and_vault_links() {
+    let f = F::wasm();
+    let factory = MarketFactoryClient::new(&f.e, &f.factory);
+    let registry_address = factory.market_registry();
+    let registry = radius_market_registry::MarketRegistryClient::new(&f.e, &registry_address);
+    let mut config = f.market().config();
+    config.market_factory = f.router.clone();
+    let wrong_factory = f.e.register(MARKET, (config.clone(),));
+    assert!(registry.try_register(&f.factory, &wrong_factory).is_err());
+    config.market_factory = f.factory.clone();
+    // 기존 LV는 원래 마켓을 가리키므로 새 마켓과의 연결 검사는 실패해야 한다.
+    let wrong_vault = f.e.register(MARKET, (config,));
+    assert!(registry.try_register(&f.factory, &wrong_vault).is_err());
+    assert!(!registry.is_market(&wrong_factory));
+    assert!(!registry.is_market(&wrong_vault));
+    assert_eq!(registry.market_count(), 1);
+}
+
+// [유형: 재담보 생성 정책] 만기 일치·동일 대여 자산·엄격히 낮은 LTV를 각각 검사한다.
+#[test]
+fn rehypothecation_requires_equal_terms_and_strictly_lower_ltv() {
+    let f = F::wasm();
+    let factory = MarketFactoryClient::new(&f.e, &f.factory);
+    let registry_address = factory.market_registry();
+    let registry = radius_market_registry::MarketRegistryClient::new(&f.e, &registry_address);
+    let original = f.market().config().params;
+    let mut req = radius_repo_types::MarketRequest::from(&original);
+    req.collateral = f.lv.clone();
+    req.collateral_market = Some(f.m.clone());
+    req.borrow_ltv = 9100;
+    for maturity in [original.maturity - 1, original.maturity + 1] {
+        req.maturity = maturity;
+        assert_eq!(
+            factory.try_create_market(&req),
+            Err(Ok(radius_repo_types::Error::Maturity.into()))
+        );
+    }
+    req.maturity = original.maturity;
+    for ltv in [9200, 9201] {
+        req.borrow_ltv = ltv;
+        assert!(factory.try_create_market(&req).is_err());
+    }
+    req.borrow_ltv = 9100;
+    // 다른 SAC도 유효한 대여 자산으로 등록해 자산 미등록 오류와 구분한다.
+    radius_protocol_config::ProtocolConfigClient::new(&f.e, &f.protocol_config).set_lending_asset(
+        &f.coll,
+        &radius_repo_types::LendingPolicy {
+            min_debt: 10,
+            day_count_basis: 360,
+        },
+    );
+    req.asset = f.coll.clone();
+    assert_eq!(
+        factory.try_create_market(&req),
+        Err(Ok(radius_repo_types::Error::InvalidConfig.into()))
+    );
+    assert_eq!(registry.market_count(), 1);
+    req.asset = f.cash.clone();
+    let (m, _) = factory.create_market(&req);
+    let cfg = radius_repo_market::RepoMarketClient::new(&f.e, &m).config();
+    assert_eq!(cfg.params.borrow_ltv, 9100);
+    assert_eq!(cfg.params.maturity, original.maturity);
+    assert_eq!(cfg.router, f.router);
+    assert_eq!(registry.market_count(), 2);
+}
+
+// [유형: Registry 방어] Factory 검사를 우회해도 Router·자산·만기·LTV 불일치를 등록하지 못한다.
+#[test]
+fn registry_rechecks_lower_market_terms() {
+    let f = F::wasm();
+    let registry_address = MarketFactoryClient::new(&f.e, &f.factory).market_registry();
+    let registry = radius_market_registry::MarketRegistryClient::new(&f.e, &registry_address);
+    for case in 0..6 {
+        let mut config = f.market().config();
+        config.depth = 2;
+        config.params.collateral = f.lv.clone();
+        config.params.collateral_market = Some(f.m.clone());
+        config.params.borrow_ltv = 9100;
+        match case {
+            0 => config.router = Address::generate(&f.e),
+            1 => config.params.asset = f.coll.clone(),
+            2 => config.params.maturity -= 1,
+            3 => config.params.maturity += 1,
+            4 => config.params.borrow_ltv = 9200,
+            _ => config.params.borrow_ltv = 9201,
+        }
+        let market = Address::generate(&f.e);
+        let lv = Address::generate(&f.e);
+        config.lending_vault = lv.clone();
+        f.e.register_at(&market, MARKET, (config.clone(),));
+        f.e.register_at(
+            &lv,
+            LV,
+            (
+                config.params.lender.clone(),
+                config.params.asset.clone(),
+                market.clone(),
+                f.factory.clone(),
+                config.params.maturity,
+            ),
+        );
+        assert_eq!(
+            registry.try_register(&f.factory, &market),
+            Err(Ok(radius_market_registry::Error::InvalidConfig.into()))
+        );
+        assert_eq!(registry.record(&market), None);
+        assert_eq!(registry.share_market(&lv), None);
+        assert_eq!(registry.market_count(), 1);
+    }
 }

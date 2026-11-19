@@ -1274,7 +1274,16 @@ dependencies = [
 name = "radius-market-factory"
 version = "0.1.0"
 dependencies = [
+ "radius-market-registry",
  "radius-protocol-config",
+ "radius-repo-types",
+ "soroban-sdk",
+]
+
+[[package]]
+name = "radius-market-registry"
+version = "0.1.0"
+dependencies = [
  "radius-repo-types",
  "soroban-sdk",
 ]

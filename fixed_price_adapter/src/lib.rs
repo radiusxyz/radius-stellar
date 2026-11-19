@@ -32,7 +32,8 @@ fn exchange(e: &Env, c: &FixedAdapterConfig, from: &Address, to: &Address, amoun
     );
     let df = token::Client::new(e, from).decimals();
     let dt = token::Client::new(e, to).decimals();
-    require(e, df <= 18 && dt <= 18, Error::InvalidConfig);
+    // 기초 자산과 현금 SAC의 소수점 정밀도는 7자리다.
+    require(e, df == 7 && dt == 7, Error::InvalidConfig);
     radius_repo_types::mul_div(e, amount, 10i128.pow(dt), 10i128.pow(df), false)
 }
 
