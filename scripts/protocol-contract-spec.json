@@ -105,8 +105,8 @@
         }
       ],
       "implementation_notes": [
-        "현재 생성 입력은 MarketParams 8개이며 asset·apr·collateral_market·designated_borrower·grace_period를 사용합니다. 내부 저장 조건은 MarketTerms입니다.",
-        "현재 만기 + grace_period 이후 부도 선언과 전액 상환을 지원합니다. 할인·ladder·보충 기한에 따른 조기 부도·step-in·담보 강제 청산·손실 정산 정책은 보류했습니다. 아래 Notion 원문은 이전 설계 자료입니다."
+        "담보 예치·동기화·시장별 배정은 유지합니다. 현재 출금은 고정 Router와 owner 승인을 요구하며 Router가 CV 호출 종료 후 관련 마켓의 건전성을 검사합니다.",
+        "전액 상환은 해당 Market의 unlock으로 배정만 해제합니다. 실제 토큰 반환은 별도 withdraw이며 원자적 Router batch로 묶을 수 있습니다."
       ],
       "name": "CollateralVault"
     },
@@ -142,8 +142,9 @@
         }
       ],
       "implementation_notes": [
-        "실제 open과 top_up은 첫 인자로 holder 주소를 받으며 holder.require_auth()를 요구합니다.",
-        "open은 정해진 호출들을 묶는 원자적 개시 경로입니다. 임의 호출 목록을 실행하는 범용 batch API는 없습니다. top_up은 신규 개시 pause 중에도 가능하지만 부도 후에는 거절합니다."
+        "현재 open·top_up·withdraw·batch는 holder 주소와 승인을 요구합니다. batch는 정해진 작업 집합이며 임의 호출 실행 API는 아닙니다.",
+        "차입·출금이 있으면 변경 전후 공유 CV의 관련 마켓을 최종 검사합니다. 상환·보충만 하는 거래는 가격 검사를 생략하며 부족이 남는 보충을 허용합니다.",
+        "현재 만기는 RepoMarket.isMatured()가 timestamp >= maturity로 판단합니다. 정확한 만기부터 예치·차입을 거절하고 전액 상환을 허용하며 이자는 만기에서 종료됩니다. Controller·유예·부도 기록은 없습니다. 아래 Notion 원문은 과거 설계입니다."
       ],
       "name": "RepoRouter"
     },
@@ -183,8 +184,10 @@
         }
       ],
       "implementation_notes": [
-        "현재 생성 입력은 MarketParams 8개이며 asset·apr·collateral_market·designated_borrower·grace_period를 사용합니다. 내부 저장 조건은 MarketTerms입니다.",
-        "현재 만기 + grace_period 이후 부도 선언과 전액 상환을 지원합니다. 할인·ladder·보충 기한에 따른 조기 부도·step-in·담보 강제 청산·손실 정산 정책은 보류했습니다. 아래 Notion 원문은 이전 설계 자료입니다."
+        "MarketParams 9개: lender, collateral, asset, maturity, apr, collateral_market, designated_borrower, borrow_ltv, min_first_draw_bps. 내부 저장 조건은 MarketTerms입니다.",
+        "승인 Factory 확인 → 조건 검사 → Market/LV 배포 → MarketRegistry.register를 하나의 거래로 실행합니다. 등록 실패 시 배포도 취소합니다.",
+        "MarketConfig.controller, MarketParams.grace_period, Position.default_at 제거로 ABI·저장 구조가 달라 신규 배포가 필요합니다.",
+        "현재 만기는 RepoMarket.isMatured()가 timestamp >= maturity로 판단합니다. 정확한 만기부터 예치·차입을 거절하고 전액 상환을 허용하며 이자는 만기에서 종료됩니다. Controller·유예·부도 기록은 없습니다. 아래 Notion 원문은 과거 설계입니다."
       ],
       "name": "MarketFactory"
     },
@@ -244,8 +247,10 @@
         }
       ],
       "implementation_notes": [
-        "현재 생성 입력은 MarketParams 8개이며 asset·apr·collateral_market·designated_borrower·grace_period를 사용합니다. 내부 저장 조건은 MarketTerms입니다.",
-        "현재 만기 + grace_period 이후 부도 선언과 전액 상환을 지원합니다. 할인·ladder·보충 기한에 따른 조기 부도·step-in·담보 강제 청산·손실 정산 정책은 보류했습니다. 아래 Notion 원문은 이전 설계 자료입니다."
+        "현재 만기는 RepoMarket.isMatured()가 timestamp >= maturity로 판단합니다. 정확한 만기부터 예치·차입을 거절하고 전액 상환을 허용하며 이자는 만기에서 종료됩니다. Controller·유예·부도 기록은 없습니다. 아래 Notion 원문은 과거 설계입니다.",
+        "repay(account, payer)는 납부자 승인으로 만기 약정액 전액을 수납하고 이자 수수료를 즉시 전송합니다. 채무와 포지션을 삭제하고 담보를 unlock한 뒤 Repaid·PositionClosed·양수 FeePaid 이벤트를 발행합니다.",
+        "debtOf(account)는 현재 발생 이자를 만기로 제한하며 상환 후 0입니다. 최종 건전성은 U256 교차 곱으로 P2 × 10000 < 담보 가치 × LTV를 요구합니다.",
+        "담보 청산·step-in·손실 정산은 미지원입니다. 현재 Ethereum main 07dd265의 liquidation precheck도 빈 stub입니다."
       ],
       "name": "RepoMarket"
     },
@@ -270,42 +275,6 @@
         "현재 만기 + grace_period 이후 부도 선언과 전액 상환을 지원합니다. 할인·ladder·보충 기한에 따른 조기 부도·step-in·담보 강제 청산·손실 정산 정책은 보류했습니다. 아래 Notion 원문은 이전 설계 자료입니다."
       ],
       "name": "LendingVault"
-    },
-    "MaturityController": {
-      "blocks": [
-        {
-          "type": "paragraph",
-          "text": "만기가 지나도록 상환되지 않은 포지션을 부도로 선언하고 청산 사다리를 시작한다. RepoRouter와 RepoMarket이 시간을 확인해 만기 후 신규 개시를 막으므로, 마켓을 닫는 별도 호출은 없다."
-        },
-        {
-          "type": "table",
-          "headers": [
-            "함수",
-            "호출자",
-            "효과"
-          ],
-          "rows": [
-            [
-              "declare_default(market, holder)",
-              "아래 참조",
-              "해당 포지션의 청산 사다리를 시작"
-            ]
-          ]
-        },
-        {
-          "type": "paragraph",
-          "text": "declare_default는 만기가 지나고 포지션이 상환되지 않았을 때, 또는 치유 기간이 치유 없이 끝났을 때 호출할 수 있다. 통지 기간(파일럿에서는 24시간) 동안에는 현재 청구권 보유자나 그 대리인만 호출할 수 있고, 그 뒤에는 누구나 호출할 수 있다. 현재 청구권 보유자란 해당 마켓의 LendingVault 지분을 직접 또는 자신의 CollateralVault를 통해 보유한 주소다."
-        },
-        {
-          "type": "paragraph",
-          "text": "이벤트: default_declared(market, holder, by)."
-        }
-      ],
-      "implementation_notes": [
-        "현재 생성 입력은 MarketParams 8개이며 asset·apr·collateral_market·designated_borrower·grace_period를 사용합니다. 내부 저장 조건은 MarketTerms입니다.",
-        "현재 만기 + grace_period 이후 부도 선언과 전액 상환을 지원합니다. 할인·ladder·보충 기한에 따른 조기 부도·step-in·담보 강제 청산·손실 정산 정책은 보류했습니다. 아래 Notion 원문은 이전 설계 자료입니다."
-      ],
-      "name": "MaturityController"
     },
     "ParticipantRegistry": {
       "blocks": [
@@ -387,5 +356,48 @@
         "실제 WisdomTree API·주소 매핑·동기화 서비스는 미구현입니다."
       ]
     }
+  },
+  "historical_contracts": {
+    "MaturityController": {
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "만기가 지나도록 상환되지 않은 포지션을 부도로 선언하고 청산 사다리를 시작한다. RepoRouter와 RepoMarket이 시간을 확인해 만기 후 신규 개시를 막으므로, 마켓을 닫는 별도 호출은 없다."
+        },
+        {
+          "type": "table",
+          "headers": [
+            "함수",
+            "호출자",
+            "효과"
+          ],
+          "rows": [
+            [
+              "declare_default(market, holder)",
+              "아래 참조",
+              "해당 포지션의 청산 사다리를 시작"
+            ]
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "declare_default는 만기가 지나고 포지션이 상환되지 않았을 때, 또는 치유 기간이 치유 없이 끝났을 때 호출할 수 있다. 통지 기간(파일럿에서는 24시간) 동안에는 현재 청구권 보유자나 그 대리인만 호출할 수 있고, 그 뒤에는 누구나 호출할 수 있다. 현재 청구권 보유자란 해당 마켓의 LendingVault 지분을 직접 또는 자신의 CollateralVault를 통해 보유한 주소다."
+        },
+        {
+          "type": "paragraph",
+          "text": "이벤트: default_declared(market, holder, by)."
+        }
+      ],
+      "implementation_notes": [
+        "역사 자료: 현재 구현에서는 MaturityController를 제거하고 RepoMarket.isMatured()로 만기를 판정합니다. 별도 부도 선언·유예 기간은 사용하지 않습니다."
+      ],
+      "name": "MaturityController"
+    }
+  },
+  "current_policy": {
+    "comparison_commit": "repo-market/main@07dd265",
+    "maturity": "RepoMarket.isMatured(): ledger.timestamp() >= maturity",
+    "deployment": "ABI/storage changed; deploy new contracts instead of upgrading existing deployments",
+    "historical_notice": "blocks는 2026-11-06 설계 스냅샷이며 현재 동작은 implementation_notes 및 Rust 소스를 기준으로 합니다."
   }
 }

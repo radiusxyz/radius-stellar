@@ -54,7 +54,7 @@ make -C lending_vault test
 
 `test`는 먼저 WASM을 빌드합니다. 테스트에는 실제 WASM 실행과 실제 CollateralVault에
 지분을 예치·인출하는 경로가 포함됩니다. 이 폴더의 단위 테스트는 작은 대역을 쓰며,
-`integration_tests`에서는 실제 Router·Market·Registry와 9개 전체 WASM을 연결합니다.
+`integration_tests`에서는 실제 Router·Market·Registry 및 전체 WASM을 연결합니다.
 
 OpenZeppelin 0.8.0 소스는 [vendor](../vendor/openzeppelin/README.md)에 MIT 라이선스와
 원본 해시를 보존했습니다. SDK 29 호환 조정에 대한 별도 보안 감사는 수행하지 않았습니다.
@@ -65,7 +65,7 @@ OpenZeppelin 0.8.0 소스는 [vendor](../vendor/openzeppelin/README.md)에 MIT �
 
 - 만기 직전까지 기존 조건으로 deposit/mint 가능.
 - 정확한 만기부터 deposit/mint는 Matured 오류, max_deposit/max_mint는 0.
-- grace_period가 있어도 예치 가능 기간을 연장하지 않음.
+- 별도 유예 기간 없이 정확한 만기부터 예치·mint를 거부합니다. 만기 상환 가능 여부는 RepoMarket.isMatured()가 같은 maturity로 판정합니다.
 - withdraw/redeem에는 만기 제한을 추가하지 않으며 기존 현금·승인 조건 적용.
 
 생성자 ABI가 변경되어 새 WASM 및 Factory와 함께 배포해야 합니다.

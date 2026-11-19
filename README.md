@@ -3,12 +3,18 @@
 Radius Repo 인프라의 2.1 설계를 구현한 Stellar 스마트 컨트랙트 저장소입니다.
 
 **[구현 구조·호출·권한·검증 HTML](docs/protocol-implementation.ko.html)** 을 브라우저에서 열면
-9개 컨트랙트 구조도와 개시·상환·부도·청산·재담보 흐름을 볼 수 있습니다.
+12개 컨트랙트 구조도와 개시·만기 상환·출금·재담보 흐름을 볼 수 있습니다.
 [설계 원문 v1.1](docs/repo-infra-on-stellar-technical-architecture.ko.html)과
 [실행 증빙 JSON](out/protocol-verification/protocol-validation.json)도 함께 제공합니다.
 
-현재 범위는 **9개 독립 WASM 구현, 로컬 통합 테스트, mock 자산을 사용하는 Testnet 검증 콘솔**입니다.
+현재 범위는 **12개 독립 WASM 구현, Soroban 테스트 환경 통합 검증, 모의 자산용 Testnet 콘솔 도구**입니다.
 Mainnet 배포, 실제 자산 발행자 승인, 외부 감사 및 운영 키퍼는 아직 수행하지 않았습니다.
+
+## 현재 만기 정책
+
+Ethereum `main`의 `07dd265`를 기준으로 RepoMarket의 `isMatured()`가 `현재 시각 >= maturity`를 판정합니다. 정확한 만기부터 현금 예치·신규/추가 차입은 금지하고, 전액 상환을 허용하며 이자는 만기까지만 계산합니다. 별도 부도 선언과 MaturityController는 사용하지 않습니다. 청산 실행은 미지원입니다.
+
+MarketParams는 10개에서 9개로 줄었고 `grace_period`, `MarketConfig.controller`, `Position.default_at`이 제거되었습니다. ABI·저장 구조가 달라 기존 배포를 자동 업그레이드할 수 없으며 신규 배포와 바인딩 갱신이 필요합니다.
 
 ## 구조
 
@@ -18,14 +24,17 @@ Mainnet 배포, 실제 자산 발행자 승인, 외부 감사 및 운영 키퍼�
 | `collateral_vault/` | 자유 담보·시장별 배정·동기화·압류 |
 | `repo_router/` | 원자적 개시·보충·최종 검사 |
 | `market_factory/` | 시장과 LendingVault 배포·깊이·만기·자산 출처 |
-| `repo_market/` | P1/P2·상환·보충 기간·부도 상태·청산 |
+| `repo_market/` | P1/P2·발생 채무 조회·만기 검사·전액 상환·수수료 정산 |
 | `lending_vault/` | 시장별 현금·SEP-56 Vault·SEP-41 청구권 지분 |
-| `maturity_controller/` | 통지 기간·청구권자·대리인 확인 및 부도 선언 |
-| `participant_registry/` | SAC 자격·신규 개시 pause·대리인 |
+| `market_registry/` | Factory 승인·대기·취소와 공식 마켓·지분 출처 등록 |
+| `protocol_config/` | 관리자 정책·자산별 이자 기준·LTV 상한·NAV 정책 |
+| `permission_adapter/` | 고정 updater의 KYC 승인·만료·철회 기록 |
+| `price_feed_adapter/` | 온체인 USD NAV 피드 유효성·최신성 조회 |
+| `participant_registry/` | SAC 자격·KYC 조회·신규 개시 pause·대리인 |
 | `fixed_price_adapter/` | 불변 1:1 SAC 평가·직하위 LendingVault 지분 평가 |
 | `price_adapter/` | 기본 배포에서 제외한 기존 외부 오라클 구현·회귀 테스트 |
 | `repo_types/` | 공통 데이터·클라이언트 인터페이스·안전한 계산 |
-| `integration_tests/` | 실제 계약 구현·WASM 연결 및 9개 전체 WASM 테스트 |
+| `integration_tests/` | 실제 계약 구현·혼합 통합 및 전체 WASM 테스트 |
 | `vendor/openzeppelin/` | OpenZeppelin 0.8.0 원본, MIT 라이선스, SDK 29 연결 조정 |
 
 과거 Rust 예제 `hello_world`, `sac_vault`, `mock_kyc`와 구형 P0 실행 도구는 제거했습니다.
@@ -34,7 +43,7 @@ Mainnet 배포, 실제 자산 발행자 승인, 외부 감사 및 운영 키퍼�
 ## 빌드·검증·HTML 재생성
 
 ```sh
-make protocol-build   # 9개 WASM → artifacts/
+make protocol-build   # 현재 프로토콜 WASM → artifacts/
 make protocol-test    # 빌드 + Rust·오라클 설정 테스트 + 증빙 JSON·HTML 생성
 make protocol-report  # 마지막 증빙으로 HTML만 재생성
 ```
@@ -44,7 +53,7 @@ make protocol-report  # 마지막 증빙으로 HTML만 재생성
 `artifacts/`와 `out/`은 버전 관리에서 제외합니다. 소스·산출물 해시는 증빙 JSON에 기록합니다.
 통합 테스트의 `include_bytes!`에 WASM이 필요하므로 먼저 빌드하거나 `make protocol-test`를 사용하세요.
 
-기본 가격 정책은 [FixedPriceAdapter](fixed_price_adapter/README.md)입니다. WTGXX와 현금은 소수점 보정 후 1:1, 재담보 지분은 직하위 LendingVault의 `convert_to_assets`로 평가합니다. 외부 오라클은 사용하지 않습니다. [구현 구조·호출 흐름](docs/protocol-implementation.ko.html)를 참고하세요. 기존 [외부 오라클 구현](price_adapter/README.md)은 회귀 테스트용으로 별도 보존합니다.
+기본 가격 정책은 [FixedPriceAdapter](fixed_price_adapter/README.md)입니다. WTGXX와 현금은 소수점 보정 후 1:1, 재담보 지분은 직하위 LendingVault의 `convert_to_assets`로 평가합니다. 신규 현금 예치에는 별도의 PriceFeedAdapter로 온체인 NAV·최신성·floor를 검사합니다. 실제 운영 피드 주소와 자산 매핑은 아직 확정하지 않았습니다. [구현 구조·호출 흐름](docs/protocol-implementation.ko.html)를 참고하세요. 기존 [외부 오라클 구현](price_adapter/README.md)은 회귀 테스트용으로 별도 보존합니다.
 
 각 컨트랙트의 README 및 [승인 규칙](docs/vault-authorization.md)을 참고하세요.
 
@@ -78,7 +87,7 @@ npm run console
 ```
 
 `http://127.0.0.1:4321`에서 시장별 잔고, 담보 배정과 거래 해시를 확인합니다.
-bootstrap은 mock 발행자·참여자와 자산, 프로토콜을 Testnet에 배포합니다.
+bootstrap은 모의 발행자·참여자·자산과 프로토콜 배포를 위한 도구입니다. 현재 ABI 전체에 맞춘 bootstrap 전환은 Task #10의 잔여 작업이므로, 위 명령의 성공이나 현재 계약의 Testnet 배포 완료를 전제하지 않습니다.
 콘솔은 로컬 서버가 테스트 계정으로 서명하여 실제 Testnet 거래를 제출합니다.
 키는 `out/console/keys.json`에 보관하며 브라우저에 전달하지 않습니다.
 CLI와 웹 서버는 동일한 상태를 사용하므로 한 번에 하나만 실행하세요.

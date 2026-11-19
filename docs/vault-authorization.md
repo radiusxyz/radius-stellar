@@ -1,3 +1,50 @@
+# Vault 및 승인 경로
+
+현재 코드를 기준으로 한 승인·만기·상환 정책입니다. 아래에 접어 둔 2026-11-13 설계 대조 기록은 역사 자료이며 현재 API·검증 결과와 구분합니다.
+
+## 현재 승인 모델
+
+| 작업 | 필요한 승인·검사 |
+| --- | --- |
+| 시장 생성 | lender 승인·Factory 승인·정책 상한·현금 SAC 자격. 지정 차입자는 담보 자격 사전 검사 |
+| LendingVault 예치·mint | from과 receiver가 고정 lender. from 승인, 대리 operator면 operator 승인·allowance. 만기 전·최하단 NAV 유효성/최신성/floor 검사 |
+| 신규·추가 차입 | holder 승인·고정 Router 경로·자격·만기 전·최종 건전성 |
+| 담보 lock | 고정 Router와 owner 승인 |
+| 만기 전액 상환 | payer 승인·만기 도달·채무 존재·압류 중 아님. account 승인은 불필요 |
+| LendingVault settle | 고정 Market과 payer 승인·실제 현금 전송 |
+| 담보 unlock | 해당 등록 Market 승인. 다른 시장의 배정은 유지 |
+| 담보 withdraw | 고정 Router와 owner 승인·자유 담보 한도·관련 마켓 최종 건전성 |
+| 지분 withdraw/redeem | operator 승인. owner와 다르면 지분 allowance 필요. 유휴 현금 한도 적용 |
+| 지분 transfer/transfer_from | from 또는 spender 승인·수령 정책 |
+
+`require_auth()`는 지정 주소가 현재 함수·인자·필요한 하위 호출을 승인했는지 확인합니다. 트랜잭션 제출자가 다른 주소를 인자로 넣어도 그 주소의 유효한 승인이 없으면 통과하지 못합니다. 직접 호출 계약의 권한과 사용자의 승인은 구분합니다.
+
+## 만기·상환·출금
+
+- Ethereum 비교 기준은 `main`의 `07dd265`입니다. `RepoMarket.isMatured()`는 `ledger.timestamp() >= maturity`를 반환합니다.
+- 정확한 만기부터 현금 예치·신규/추가 차입을 금지하고 `repay(account, payer)`로 전액 상환을 허용합니다. 부분·조기 상환은 지원하지 않습니다.
+- `debtOf(account)`는 현재 발생 이자를 만기에서 제한합니다. 상환 후 채무는 0이고 포지션은 삭제됩니다.
+- 상환은 자격·가격 검사를 하지 않습니다. 현금 토큰 자체의 잔액·전송 제한은 적용됩니다.
+- 수납 후 이자 수수료를 생성 시 고정한 fee_recipient로 즉시 전송합니다. 수수료 전송이나 후속 배치 실패 시 상환·unlock·성공 이벤트도 취소됩니다.
+- 전액 상환은 해당 시장의 담보 배정을 unlock합니다. 실제 담보 반환은 별도 Router.withdraw이며 Repay→Withdraw를 같은 Router batch로 묶을 수 있습니다.
+- 출금·차입이 포함된 거래는 변경 전후 공유 CV의 관련 마켓을 최종 검사합니다. `P2 × 10000 < 담보 가치 × borrow_ltv`를 U256 교차 곱으로 비교하여 동률을 거절하고 추가 내림·곱셈 오버플로를 피합니다.
+- 채무가 없으면 가격 없이 통과합니다. 상환·보충만 하는 거래는 가격 검사 예외를 유지하고 부족이 일부 남는 보충을 허용합니다.
+- 별도 MaturityController·grace_period·default_at·부도 선언은 제거했습니다. 청산 실행은 미지원이며 현재 Ethereum liquidation precheck도 빈 stub입니다.
+
+## 배포·검증 범위
+
+- MarketParams 10→9, MarketConfig.controller·Position.default_at 제거로 ABI·저장 구조가 달라졌습니다. 기존 배포 자동 업그레이드가 아닌 신규 배포·바인딩 갱신이 필요합니다.
+- 검증은 [현재 증빙 JSON](../out/protocol-verification/protocol-validation.json)의 실행 결과·소스/WASM 해시와 함께 확인합니다. MockAuth와 Soroban 테스트 원장은 실제 서명·Testnet 배포 검증을 대신하지 않습니다.
+- 운영 NAV 피드·실제 자산/KYC 연동·Keeper 운영 및 콘솔 전체 bootstrap ABI 전환은 별도 잔여 작업입니다.
+- LV의 현금+만기 P2 장부 평가와 Ethereum의 발생 채무 기반 평가는 별도 비교 항목입니다. 상환과 채무 조회의 일치가 모든 볼트 회계의 일치를 뜻하지 않습니다.
+
+[현재 구현 HTML](protocol-implementation.ko.html)
+
+<details>
+<summary>과거 설계 대조·검증 기록 (2026-11-13~19, 현재 정책 아님)</summary>
+
+> 아래 기록의 부도·조기 상환·청산·수수료 TODO·계약 수·테스트 수·이전 ABI 설명은 작성 당시 상태입니다. 현재 정책은 위 요약과 Rust 소스를 기준으로 합니다.
+
 # Vault 및 승인 경로 · Notion 설계 재검증
 
 > 2026-11-19 상환 변경: 현재 `repay(account, payer)`는 납부자 승인만으로 만기 후 전액 대리 상환을 지원합니다. 차입자 승인은 불필요하며 포지션을 삭제합니다. 아래의 조기 상환·청산 기록은 과거 검증입니다. 현재 조기 상환·청산 실행 및 수수료 즉시 전송은 Future TODO입니다.
@@ -144,3 +191,6 @@ cargo test --manifest-path collateral_vault/Cargo.toml --locked --offline
 - R-1의 원래 대여자 반환 사례는 성공하도록 변경했다. 다른 수령자의 모든 퇴장 경로까지 해결했다는 의미는 아니다.
 - 차입자의 담보 자격, 일반 지분 수령자 정책, 실제 담보를 받는 청산 수령자의 자격은 유지한다.
 - 기존 배포에는 새 등록 키가 없으므로 변경된 Factory를 새로 배포해야 한다.
+
+
+</details>

@@ -16,7 +16,7 @@
 4. MarketFactory 생성자에 ProtocolConfig 주소를 전달합니다. 기존 `adapter`, `max_depth` 인자는 제거했습니다.
 5. `create_market(MarketParams)`가 Config를 조회해 Market과 LendingVault를 배포합니다.
 
-MarketParams에는 `lender`, `collateral`, `asset`, `maturity`, `apr`, `collateral_market`, `designated_borrower`, `grace_period`, `borrow_ltv`, `min_first_draw_bps`를 전달합니다. MarketRequest는 Rust 타입 별칭입니다. 선택한 borrow_ltv는 Config 상한 이하이어야 합니다. min_first_draw_bps는 1~10,000으로, 지급 직전 현금 대비 첫 차입 원금 하한을 올림 계산합니다. 어댑터·일수 기준은 Config에서 조회하여 내부 MarketTerms에 결합합니다. API가 변경되었으므로 기존 배포 주소를 그대로 업그레이드하는 방식은 지원하지 않습니다.
+MarketParams의 9개 필드는 `lender`, `collateral`, `asset`, `maturity`, `apr`, `collateral_market`, `designated_borrower`, `borrow_ltv`, `min_first_draw_bps`를 전달합니다. MarketRequest는 Rust 타입 별칭입니다. 선택한 borrow_ltv는 Config 상한 이하이어야 합니다. min_first_draw_bps는 1~10,000으로, 지급 직전 현금 대비 첫 차입 원금 하한을 올림 계산합니다. 어댑터·일수 기준은 Config에서 조회하여 내부 MarketTerms에 결합합니다. API가 변경되었으므로 기존 배포 주소를 그대로 업그레이드하는 방식은 지원하지 않습니다.
 
 Factory의 기초 담보 등록 목록도 유지합니다. Profile의 Registry·VaultFactory는 현재 Factory에 연결된 주소와 같아야 합니다. FixedPriceAdapter의 지원 자산 목록은 별도로 설정하며, 가격 평가는 실제 대출 시 수행합니다. 생성 중 quote 호출은 Adapter가 Factory를 다시 조회하므로 사용하지 않습니다.
 
@@ -52,6 +52,6 @@ make protocol-test
 
 `set_max_term(seconds)`는 관리자만 호출할 수 있으며 양수만 허용합니다. 기본값 0은 미설정 상태로 신규 시장 생성을 막습니다. 실제 운영 상한은 배포 시 별도로 설정해야 합니다.
 
-Factory는 `현재 시각 < maturity <= 현재 시각 + max_term`을 검사합니다. 상한 변경은 이후 생성에만 적용하며 기존 만기에는 소급하지 않습니다. grace_period는 만기 이후 부도 유예이므로 max_term 계산에 포함하지 않습니다.
+Factory는 `현재 시각 < maturity <= 현재 시각 + max_term`을 검사합니다. 상한 변경은 이후 생성에만 적용하며 기존 만기에는 소급하지 않습니다. 만기 유예 필드는 없으며 RepoMarket.isMatured()와 LendingVault의 저장된 maturity를 기준으로 검사합니다.
 
 `set_max_apr(bps)`는 관리자만 호출하며 양수만 허용합니다. 초기값 0은 미설정이며 신규 시장을 만들 수 없습니다. Factory는 `0 < apr <= max_apr`를 검사하고 기존 시장 금리는 유지합니다. 지정 차입자가 대여자와 동일 주소이면 생성을 거부합니다. 여러 주소의 공통 owner 판별은 지원하지 않습니다.

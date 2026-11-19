@@ -1,8 +1,8 @@
 # RepoMarket
 
-P1·P2, 상환과 만기 유예 종료 후 부도를 관리합니다. Vault에 지급·정산을 요청하며 담보 청산 실행은 보류합니다.
+P1·P2, 현재 발생 채무와 만기 이후 전액 상환을 관리합니다. Vault에 지급·정산을 요청하며 담보 청산 실행은 보류합니다.
 
-[구현 구조 HTML](../docs/protocol-implementation.ko.html) · [전체 검증](../docs/protocol-validation.json)
+[구현 구조 HTML](../docs/protocol-implementation.ko.html) · [전체 검증](../out/protocol-verification/protocol-validation.json)
 
 ## 공개 인터페이스
 
@@ -13,7 +13,7 @@ P1·P2, 상환과 만기 유예 종료 후 부도를 관리합니다. Vault에 �
 - `check_margin(holder)`
 - `liquidate(holder, liquidator, recipient, amount, claimant)`
 - `debtOf(account), position(account)`
-- `mark_default(holder, by)`
+- `isMatured()` — 현재 시각이 만기 이상인지 조회
 - `settle_exhausted(holder)`
 
 승인: 개시: Router + holder / 상환: payer 승인 (대리 상환 가능).
@@ -25,7 +25,7 @@ make protocol-test
 ```
 
 `integration_tests`에서 실제 컨트랙트와 Factory가 배포한 WASM을 연결합니다.
-ProtocolConfig 포함 10개 전체 WASM 경로도 실행합니다. 네트워크 배포·외부 감사는 별도입니다.
+공용 계약까지 WASM으로 연결한 경로도 실행합니다. 네트워크 배포·외부 감사는 별도입니다.
 공통 오류 코드는 [repo_types](../repo_types/src/lib.rs)를 참고하세요.
 
 고정 설정은 instance storage, 포지션·등록 항목·대리인은 persistent storage를 사용합니다.
@@ -34,13 +34,14 @@ ProtocolConfig 포함 10개 전체 WASM 경로도 실행합니다. 네트워크 
 `MarketTerms.year_basis_days`는 ProtocolConfig의 대출 자산별 `day_count_basis`에서 읽은 360 또는 365를 저장합니다. ACT/360 또는 ACT/365 Fixed의 초 단위 단리와 최소 단위 올림을 개시·발생 이자 정산에 공통 적용합니다. 365는 윤년에도 분모를 365일로 유지하며 ACT/ACT가 아닙니다. Config·Factory·Market 생성자·공통 계산 함수에서 360/365 이외의 기준을 거부합니다. 생성 입력과 저장 구조 변경으로 기존 ABI와 호환되지 않습니다. 기존 배포의 동작은 자동 변경되지 않습니다.
 
 
-## 만기 유예와 보류 기능
+## 만기와 보류 기능
 
-- `grace_period`는 생성 요청의 초 단위 값이며 `maturity + grace_period`부터 부도 선언이 가능합니다. 0이면 만기부터 가능합니다.
-- 유예 기간은 신규 대출이나 이자 계산 만기를 연장하지 않습니다. 전액 상환은 유예 중·부도 이후에도 가능합니다.
-- `check_margin`은 담보 부족만 알리며 보충 기한이나 조기 부도를 만들지 않습니다.
-- `liquidate`, `liquidation_threshold`, `settle_exhausted`는 `LiquidationNotSupported`로 거절하며 자산을 이동하지 않습니다.
-- 기존 할인·ladder·보충 기한·우선권·step-in 청산 테스트는 제거하고 유예 경계·상환·청산 거절 테스트로 대체했습니다.
+- `isMatured()`는 `ledger.timestamp() >= maturity`를 반환합니다. 조회는 상태 전환이나 별도 부도 기록을 만들지 않습니다.
+- 정확한 만기부터 신규·추가 차입과 LendingVault 예치·mint를 거부하고 전액 상환을 허용합니다. 이자는 만기까지만 계산합니다.
+- MaturityController, `grace_period`, `default_at`, `declare_default`, `mark_default`는 제거했습니다. Ethereum `main`의 `07dd265`도 별도 부도 선언을 상환 전제조건으로 사용하지 않습니다.
+- `check_margin`은 담보 부족만 알리며 보충 기한이나 부도 상태를 만들지 않습니다.
+- `liquidate`, `liquidation_threshold`, `settle_exhausted`는 `LiquidationNotSupported`로 거절하며 자산을 이동하지 않습니다. Ethereum의 현재 청산 precheck는 빈 stub이며 별도 부도 상태를 추가할 근거로 사용하지 않습니다.
+- MarketParams(10→9), MarketConfig.controller와 Position.default_at 제거로 ABI·저장 구조가 변경되었습니다. 기존 배포를 자동 업그레이드하지 않고 새 계약을 배포해야 합니다.
 
 ## 공개 마켓의 차입자 고정
 
@@ -56,7 +57,7 @@ ProtocolConfig 포함 10개 전체 WASM 경로도 실행합니다. 네트워크 
 
 `repay(account, payer) -> i128`: 누구나 만기 이후 account의 잔여 약정 채무 전액을 payer 자금으로 납부합니다.
 
-- **Ethereum과 차이**: fe209c2의 `repay(account)`는 `_msgSender()`로 납부자를 확인합니다. Stellar는 `payer` 주소를 명시하고 `payer.require_auth()`로 승인합니다. 차입자 account의 승인은 필요 없습니다.
+- **Ethereum과 차이**: 현재 비교 기준 `07dd265`의 `repay(account)`는 `_msgSender()`로 납부자를 확인합니다. Stellar는 `payer` 주소를 명시하고 `payer.require_auth()`로 승인합니다. 차입자 account의 승인은 필요 없습니다.
 - 압류 진행 중에는 `SeizureInProgress`로 거부합니다. 현재 청산 실행은 미지원이며 향후 청산 경로에서 압류 상태의 시작·종료를 연결해야 합니다.
 - 만기 이전은 `NotMatured`, 채무가 없으면 `NoDebt`로 거부합니다.
 - 금액 인자가 없고 부분 상환은 지원하지 않습니다.
