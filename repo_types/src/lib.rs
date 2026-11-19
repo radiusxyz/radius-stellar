@@ -356,6 +356,7 @@ pub trait Lending {
     fn preview_withdraw(e: Env, assets: i128) -> i128;
     fn pay_out(e: Env, holder: Address, principal: i128, due: i128);
     fn settle(e: Env, holder: Address, payer: Address, paid: i128, remaining: i128);
+    fn pay_fee(e: Env, recipient: Address, amount: i128);
     fn deposit(e: Env, assets: i128, receiver: Address, from: Address, operator: Address) -> i128;
     fn withdraw(e: Env, assets: i128, receiver: Address, owner: Address, operator: Address)
         -> i128;
@@ -367,6 +368,8 @@ pub trait Market {
     // 보유자의 원금·잔여 채무·개시·보충·부도 상태를 조회한다.
     fn position(e: Env, holder: Address) -> Option<Position>;
     fn repay(e: Env, account: Address, payer: Address) -> i128;
+    #[allow(non_snake_case)]
+    fn debtOf(e: Env, account: Address) -> i128;
     fn open_position(e: Env, holder: Address, collateral: i128, principal: i128);
     // 담보를 현금 가치로 환산하여 잔여 채무가 차입 LTV 이내인지 검사한다.
     fn check_position(e: Env, holder: Address) -> bool;

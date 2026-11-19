@@ -115,7 +115,7 @@ impl ProtocolConfig {
         bump(&e);
         e.storage().instance().get(&Key::Policy).unwrap()
     }
-    // Future TODO: 수수료는 설정만 저장하며, 실제 차감·분배는 테스트넷 검증 이후 구현한다.
+    // 수수료 정책을 저장한다. 생성 시 고정한 정책으로 Market·LendingVault가 상환 시 정산한다.
     pub fn set_fee(e: Env, fee_bps: u32, recipient: Option<Address>) {
         admin(&e);
         valid(

@@ -12,7 +12,7 @@ P1·P2, 상환과 만기 유예 종료 후 부도를 관리합니다. Vault에 �
 - `check_account_status(holder)` — 채무가 없으면 가격 조회 없이 통과
 - `check_margin(holder)`
 - `liquidate(holder, liquidator, recipient, amount, claimant)`
-- `amount_due(holder), position(holder)`
+- `debtOf(account), position(account)`
 - `mark_default(holder, by)`
 - `settle_exhausted(holder)`
 
@@ -50,7 +50,7 @@ ProtocolConfig 포함 10개 전체 WASM 경로도 실행합니다. 네트워크 
 
 ## 채무 조회
 
-`amount_due(account)`는 만기 약정 원금+이자를 반환하며, 미차입·전액 상환 후에는 0입니다. `position(account)`는 상환 후 None입니다. 중도 발생액 조회 `accrued()`는 공개 API에서 제거했습니다.
+`debtOf(account)`는 원금 + 현재까지 발생한 이자를 반환합니다. 이자는 만기까지만 계산하며 미차입·전액 상환 후에는 0입니다. ACT/360·365와 추가 차입의 가중 시작 시각을 적용하고 이자는 올림합니다. 만기 약정액은 `position(account).due`에 유지하며, 상환 후 포지션은 None입니다. 현재 채무 조회가 조기 상환을 허용하는 것은 아닙니다.
 
 ## 상환(Repay)
 
@@ -62,11 +62,16 @@ ProtocolConfig 포함 10개 전체 WASM 경로도 실행합니다. 네트워크 
 - 금액 인자가 없고 부분 상환은 지원하지 않습니다.
 - Registry 자격·NAV 검사를 하지 않습니다. 단, 현금 토큰 자체의 송금 제한은 우회하지 않습니다.
 - payer의 승인된 토큰 transfer로 수납하므로 별도 approve는 필요 없습니다. 잔액 부족·송금 실패 시 전체 거래가 취소됩니다.
+- 수납·포지션 삭제·잠금 해제 완료 후 `Repaid(holder, payer, amount)` → `PositionClosed(account)` 순서로 발행합니다. 후속 배치 실패 시 성공 이벤트도 취소됩니다. 종료 이벤트는 담보 인출 완료를 뜻하지 않습니다.
 - 포지션과 이자 계산 보조 데이터를 삭제하고 LV 청구권을 정산한 뒤 담보 배정을 해제합니다. 담보 인출은 Router 경유로 수행하며 남은 관련 채무의 건전성을 검사합니다.
 - Router 배치 `Repay(market)`은 기존대로 배치 holder의 본인 상환입니다. 대리 상환은 Market을 직접 호출합니다.
 
+## 수수료 정산
+
+상환 이자 × fee_bps / 10000을 내림하여, 생성 당시 고정한 fee_recipient로 즉시 전송합니다. payer는 원금+이자 전액을 내며 LV에는 수수료를 제외한 금액이 남습니다. 수수료가 양수이면 `FeePaid`를 발행합니다. 수령자 동결 등 전송 실패나 후속 배치 실패 시 상환·포지션 삭제·잠금 해제·이벤트 모두 취소됩니다. LV 자체를 수령자로 지정한 양수 수수료 정산은 거부합니다.
+
 ## Future TODO
 
-- [ ] 이자 × fee_bps를 fee_recipient로 즉시 전송. 수수료 전송 실패 시 전체 상환 취소. 현재는 수수료 차감 없이 전액 수납합니다.
+
 - [ ] 청산 구현 시 압류 상태의 시작·종료 및 상환 차단을 실제 청산 경로와 연결.
 - [ ] `repay_accrued` / `repay_accrued_at`: 조기 상환의 이자 할인·대여자 합의·시각 고정 정책 설계. 현재 공개 API에서 제외합니다.

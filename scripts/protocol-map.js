@@ -22,11 +22,13 @@ const walkthroughs=[
  step('lending_vault','cash','transfer','from: LendingVault, to: H, amount: P1','LendingVault 직접 호출 권한','차입자에게 원금을 지급합니다.'),
  step('repo_router','repo_market','check_account_status','holder: H','공개 조회','기록된 마켓 할당과 P2의 차입 LTV를 확인하는 최종 검사입니다. 실제 잔고는 deposit/lock 또는 추가 담보 없는 경로의 sync_balance에서 동기화합니다.'),
  step('repo_market','fixed_price_adapter','quote','asset: collateral, cash: cash, amount: allocation','공개 조회','P2 ≤ 담보 가치 × 차입 LTV를 확인합니다. 실패하면 이 거래의 예치·잠금·지급이 모두 롤백됩니다.') ]},
- {title:'상환과 퇴장',note:'만기 이후 repay(account, payer)로 납부자가 차입자 채무 전액을 상환합니다. Ethereum은 _msgSender()를 쓰지만 Stellar는 payer를 명시하고 승인합니다. 금액 인자와 부분 상환은 없으며, 수납 후 담보 배정을 해제합니다. 조기 상환은 Future TODO입니다.',steps:[
+ {title:'상환과 퇴장',note:'만기 이후 repay(account, payer)로 납부자가 차입자 채무 전액을 상환합니다. Ethereum은 _msgSender()를 쓰지만 Stellar는 payer를 명시하고 승인합니다. 금액 인자와 부분 상환은 없으며, 수납·수수료 전송 후 담보 배정을 해제합니다. debtOf는 현재 발생액(만기 상한)을 조회하고 position.due는 만기 약정액을 유지합니다. 조기 상환은 Future TODO입니다.',steps:[
  step('user','repo_market','repay','account: H (차입자), payer: P (납부자)','payer.require_auth()','압류 중 아님·현재 시각 ≥ 만기·채무 존재를 검사합니다. 납부자 자금 전액 수납 후 포지션을 삭제합니다. 자격·가격 검사는 없고 토큰 송금 제한은 적용됩니다.'),
  step('repo_market','lending_vault','settle','holder: H, payer: P, paid: 실제 수납액, remaining: 0','고정 Market 직접 호출 권한 + payer.require_auth()','상환금을 받고 잔여 채권을 정산합니다.'),
  step('lending_vault','cash','transfer','from: payer, to: LendingVault, amount: 실제 수납액','payer 승인 트리','현금을 수취합니다. 전송 실패 시 상환 거래를 롤백합니다.'),
- step('repo_market','collateral_vault','unlock','market: M','등록된 해당 Market 직접 호출 권한','전액 수납 후 해당 마켓의 담보 배정을 해제합니다. 실제 담보 인출은 별도 거래입니다.'),
+ step('repo_market','lending_vault','pay_fee','recipient: 생성 시 fee_recipient, amount: floor(이자 × fee_bps / 10000)','고정 Market 직접 호출 권한','수수료가 양수일 때만 호출합니다. LV 현금을 수수료만큼 줄입니다.'),
+ step('lending_vault','cash','transfer','from: LendingVault, to: fee_recipient, amount: fee','LendingVault 직접 호출 권한','수수료를 즉시 지급합니다. 수령자 동결 등 실패 시 상환과 모든 상태 변경이 취소됩니다.'),
+ step('repo_market','collateral_vault','unlock','market: M','등록된 해당 Market 직접 호출 권한','전액 수납 후 해당 마켓의 담보 배정을 해제합니다. 반환 후 Market은 Repaid → PositionClosed(account) → FeePaid(양수 수수료)를 순서대로 발행합니다. 담보 토큰 인출 완료를 뜻하지 않으며 후속 배치 실패 시 이벤트도 확정되지 않습니다.'),
  step('user','repo_router','withdraw','holder: H, market: M, amount: W','holder.require_auth() — 전체 승인 트리','거래 2: Router를 통해 출금합니다. repay와 Withdraw를 하나의 batch로 묶을 수도 있습니다.',2),
  step('repo_router','collateral_vault','withdraw','amount: W (자유 담보 이하)','고정 Router + owner 승인','자유 담보만 전송합니다. CV 직접 호출은 Router 승인 없이는 거부합니다.',2),
  step('collateral_vault','collateral','transfer','from: CollateralVault, to: owner, amount: W','CollateralVault 직접 호출 권한 · 토큰 전송 정책','기초 SAC 동결 시 인출 거래는 실패하지만 앞서 확정한 상환 거래는 유지됩니다. 자기 시장의 고정 대여자에 대한 LV 지분 반환은 현금 SAC 자격으로 허용합니다. 다른 수령자는 기존 자격 정책을 따릅니다.',2),
@@ -73,6 +75,7 @@ const callPurposes={
  'repo_router:repo_market:check_account_status':'대출 지급까지 반영된 상태에서 담보가 약정 상환액을 충분히 뒷받침하는지 최종 확인하기 위해 호출합니다. 단순히 담보가 예치되어 있다는 사실만으로는 대출의 담보비율 충족을 보장할 수 없습니다.',
  'repo_market:fixed_price_adapter:quote':'담보 수량을 대출 현금과 비교할 수 있는 가치로 환산하기 위해 호출합니다. Market은 반환된 가치에 차입 LTV를 적용해 약정 상환액을 감당하는지 판단합니다.',
  'user:repo_market:repay':'시장이 정한 잔여 상환액을 지급하고 해당 대출을 종료하기 위해 호출합니다. 실제 수납과 채권 정산을 거친 뒤 담보를 해제하여, 현금을 갚지 않고 잠금만 풀 수 없게 합니다.',
+ 'repo_market:lending_vault:pay_fee':'생성 시 고정한 수수료 정책으로 상환 이자 수수료를 즉시 지급합니다. 실패 시 전체 상환을 취소합니다.',
  'repo_market:lending_vault:settle':'시장이 판단한 지급액과 남은 채무를 Vault의 현금·채권 장부에 함께 반영하기 위해 호출합니다. 상환이면 잔여 채권을 0으로, 부분 청산이면 남은 채권을 기록해 이미 정산한 금액을 중복 계산하지 않게 합니다.',
  'repo_market:collateral_vault:unlock':'상환 등으로 더 이상 해당 시장의 담보로 묶어둘 필요가 없는 배정분을 자유 담보로 돌려주기 위해 호출합니다. 다른 시장의 배정분은 유지하며, 소유자는 해제된 담보를 다시 배정하거나 별도로 인출할 수 있습니다.',
  'user:collateral_vault:withdraw':'소유자가 자유 담보를 자신의 지갑으로 회수하기 위해 호출합니다. 소유자 승인과 자유 잔액 한도를 검사하여 대출에 잠긴 담보가 빠져나가지 않게 합니다.',
@@ -126,6 +129,7 @@ const connectorRoles={
  'repo_market:lending_vault:pay_out':'LendingVault가 고정 Market 권한을 확인하고 원금을 지급합니다. 개시 거래 안에서 담보 잠금과 현금 지급이 연결되며, 뒤의 최종 검사가 실패하면 지급도 롤백됩니다.',
  'repo_router:repo_market:check_account_status':'RepoRouter가 마지막 검사 결과를 요구합니다. 담보비율이 부족하면 이번 개시 거래의 예치·잠금·지급·포지션 기록을 모두 롤백하는 연결 역할입니다.',
  'repo_market:fixed_price_adapter:quote':'Market의 최종 담보 평가에 사용할 가치를 계산합니다. Router는 check_account_status 결과가 실패하면 전체 개시 거래를 거절합니다.',
+ 'repo_market:lending_vault:pay_fee':'생성 시 고정한 수수료 정책으로 상환 이자 수수료를 즉시 지급합니다. 실패 시 전체 상환을 취소합니다.',
  'repo_market:lending_vault:settle':'RepoMarket이 현금 수납·잔여 채권 정산을 담보 해제 또는 압류와 같은 거래에서 연결합니다. 후속 담보 이전이 실패하면 같은 거래의 현금 정산도 롤백됩니다.',
  'repo_market:collateral_vault:unlock':'CollateralVault가 해당 등록 Market의 승인을 확인하고 그 시장 배정분만 해제합니다. 다른 시장에 잠긴 담보는 그대로 유지됩니다.',
  'repo_market:collateral_vault:seize':'CollateralVault가 해당 등록 Market의 승인과 그 시장 배정 한도를 검사합니다. Market A가 Market B의 주소를 넣어도 B의 승인 없이 담보를 압류할 수 없습니다. 청산인은 Market.liquidate를 호출하며, 검증을 마친 Market이 자신의 권한으로 seize를 호출합니다.'
@@ -137,7 +141,7 @@ walkthroughs.forEach((f,i)=>f.id=flowIds[i]);
 const prepStep=(from,to,fn,args,auth,effect,purpose,tx=1)=>({...step(from,to,fn,args,auth,effect,tx),purpose});
 const marketSetup={id:'create-market',title:'1. 시장 생성 · Config → Factory',note:'사전에 관리자가 ProtocolConfig에 대출 자산·담보 프로필·단계별 LTV를 등록합니다. 대여자는 현금 SAC 자격과 시장 생성 서명을 제공하며, 기초 담보 SAC 자격은 요구하지 않습니다.',steps:[
  prepStep('user','market_factory','create_market','request: MarketParams { lender, collateral, asset, maturity, apr, collateral_market, designated_borrower, grace_period, borrow_ltv, min_first_draw_bps }','lender.require_auth()','생성 요청을 승인하고 등록 담보의 기초 자산과 재담보 깊이를 확인합니다. collateral_market은 LV 지분의 실제 하위 마켓과 일치해야 하며 기초 SAC이면 None입니다. designated_borrower가 있으면 해당 주소만 개시할 수 있습니다. borrow_ltv는 Config 상한 이하, min_first_draw_bps는 1~10,000입니다. adapter·year_basis_days는 Config에서 공급합니다.','사용자가 선택하는 거래 조건과 프로토콜 정책을 구분합니다.'),
- prepStep('market_factory','protocol_config','policy','인자 없음','공개 조회','수수료 설정, 최대 재담보 깊이, revision을 읽습니다. 수수료는 현재 저장만 하며 배포 차단이나 차감에 사용하지 않습니다.','최대 깊이는 현재 1~3이며 새 마켓 깊이가 이를 넘으면 거부합니다.'),
+ prepStep('market_factory','protocol_config','policy','인자 없음','공개 조회','수수료 설정, 최대 재담보 깊이, revision을 읽습니다. 수수료 요율·수령자를 생성 마켓에 고정하며 상환 시 이자 수수료를 즉시 전송합니다.','최대 깊이는 현재 1~3이며 새 마켓 깊이가 이를 넘으면 거부합니다.'),
  prepStep('market_factory','protocol_config','lending_policy','asset: request.asset','공개 조회','현금 자산별 min_debt와 day_count_basis(360 또는 365)를 읽습니다. 미등록 현금 자산은 거부합니다.','min_debt는 토큰 최소 단위의 첫 차입 원금 하한입니다. 추가 차입에는 재적용하지 않습니다. 365는 ACT/365 Fixed입니다.'),
  prepStep('market_factory','protocol_config','collateral_profile','asset: 기초 담보 SAC','공개 조회','CollateralProfile { collateral_vault_factory, price_adapter, participants }를 읽습니다. LV 지분 담보도 기초 담보의 프로필을 사용합니다.','현재 프로필의 Registry·VaultFactory는 Factory 연결과 같아야 합니다. NAV 어댑터·floor는 별도 nav_policy에서 읽고 예치 시 검사합니다.'),
  prepStep('market_factory','protocol_config','borrow_ltv','asset: 기초 담보 SAC, depth: 담보 깊이 + 1','공개 조회','기초 담보·단계별 차입 LTV 상한을 별도 저장 키에서 읽습니다.','같은 담보의 프로필과 LTV 정책을 조합합니다. 어댑터 quote는 Factory 재진입을 피하기 위해 이 단계에서 호출하지 않습니다.'),
@@ -324,7 +328,7 @@ marketSetup.steps.splice(1,0,prepStep('market_factory','market_registry','is_fac
 const cashApprovalIndex=marketSetup.steps.findIndex(s=>s.to==='cash'&&s.fn==='set_authorized');
 marketSetup.steps.splice(cashApprovalIndex,0,prepStep('market_factory','market_registry','register','factory, market','Factory 직접 호출 권한','승인을 재확인하고 배포된 Market/LV 연결·하위 마켓·깊이를 검증한 뒤 등록합니다. 실패하면 Market/LV 배포도 취소됩니다.','배포와 등록은 TX 1로 묶입니다. 현금 SAC 발행자 승인은 이후 별도 TX 2입니다.'));
 marketSetup.steps.find(s=>s.to==='lending_vault'&&s.fn.includes('__constructor')).effect='시장 전용 LendingVault를 배포하고 RepoMarket과 연결합니다. 공식 등록은 다음 Registry.register 단계에서 수행합니다.';
-marketSetup.steps.find(s=>s.to==='protocol_config'&&s.fn==='policy').effect='max_term·max_apr·최대 재담보 깊이·revision·수수료 설정을 읽습니다. 0 < apr ≤ max_apr 및 미래 만기·max_term을 검사합니다. 수수료는 현재 저장만 합니다.';
+marketSetup.steps.find(s=>s.to==='protocol_config'&&s.fn==='policy').effect='max_term·max_apr·최대 재담보 깊이·revision·수수료 설정을 읽습니다. 0 < apr ≤ max_apr 및 미래 만기·max_term을 검사합니다. 수수료 요율·수령자는 생성 시 고정하며 상환 시 적용합니다.';
 marketSetup.note='먼저 Registry·연결 계약·Factory 배포, Factory 승인, ProtocolConfig 정책과 참여자 자격을 준비합니다. 아래 TX 1에서 검사 → Market/LV 배포 → Registry 등록을 원자적으로 실행합니다. 이후 필요한 SAC 수령 승인은 발행자가 별도 처리합니다.';
 const configFlow=walkthroughs.find(f=>f.id==='configure-protocol');
 const kycFlow=walkthroughs.find(f=>f.id==='kyc-sync');

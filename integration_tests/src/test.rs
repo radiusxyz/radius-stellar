@@ -12,7 +12,7 @@ use radius_price_adapter::{
 use radius_repo_router::{RepoRouter, RepoRouterClient};
 use radius_repo_types::{CollateralClient, LendingClient, MarketTerms};
 use soroban_sdk::{
-    testutils::{Address as _, IssuerFlags, Ledger, MockAuth, MockAuthInvoke},
+    testutils::{Address as _, Events as _, IssuerFlags, Ledger, MockAuth, MockAuthInvoke},
     token, Address, BytesN, Env, IntoVal, Vec,
 };
 
@@ -357,7 +357,8 @@ impl F {
 fn real_factories_open_repay_and_exit() {
     let f = F::new();
     f.open();
-    assert_eq!(f.market().amount_due(&f.a), 9090);
+    assert_eq!(f.market().debtOf(&f.a), 9000);
+    assert_eq!(f.market().position(&f.a).unwrap().due, 9090);
     let c = CollateralClient::new(&f.e, &f.cv);
     assert_eq!(c.allocation(&f.m), 10000);
     f.e.ledger().set_timestamp(
@@ -373,7 +374,7 @@ fn real_factories_open_repay_and_exit() {
         LendingClient::new(&f.e, &f.lv).withdraw(&1000, &f.b, &f.b, &f.b),
         1000
     );
-    assert_eq!(f.market().amount_due(&f.a), 0);
+    assert_eq!(f.market().debtOf(&f.a), 0);
 }
 // [유형: 실제 계약 혼합 통합 · 실패·롤백]
 // 검증 대상: 최종 담보 검사 실패 시 담보·현금·포지션이 함께 롤백되는지 확인한다.
@@ -504,7 +505,7 @@ fn repaid_position_rejects_repayment_and_maturity_default() {
         .try_declare_default(&f.m, &f.a, &f.b, &f.b)
         .is_err());
     assert_eq!(cash.balance(&f.a), before);
-    assert_eq!(f.market().amount_due(&f.a), 0);
+    assert_eq!(f.market().debtOf(&f.a), 0);
     assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
 }
 
@@ -542,7 +543,7 @@ fn matured_repayment_returns_collateral_and_redeems_all_lender_shares() {
     assert_eq!(cash.balance(&f.b), before + assets - 1);
     assert_eq!(cash.balance(&f.lv), 1);
     assert_eq!(vault.balance(&f.b), 0);
-    assert_eq!(f.market().amount_due(&f.a), 0);
+    assert_eq!(f.market().debtOf(&f.a), 0);
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.cv), 0);
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.a), 1_000_000);
 }
@@ -755,7 +756,7 @@ fn review_revoked_holder_can_repay_and_receive_own_lender_shares() {
         .set_timestamp(f.e.ledger().timestamp().max(m.config().params.maturity));
     m.repay(&f.b, &f.b);
     let cv = radius_collateral_vault::CollateralVaultClient::new(&f.e, &share_vault);
-    assert_eq!(m.amount_due(&f.b), 0);
+    assert_eq!(m.debtOf(&f.b), 0);
     assert_eq!(cv.allocation(&market), 0);
     assert_eq!(cv.unencumbered(), 10000);
     let shares = token::Client::new(&f.e, &f.lv);
@@ -806,8 +807,8 @@ fn three_actual_open_positions_keep_original_tokens_at_the_bottom() {
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&bcv), 0);
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&ccv), 0);
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.cv), 10000);
-    assert!(radius_repo_market::RepoMarketClient::new(&f.e, &m2).amount_due(&f.b) > 0);
-    assert!(radius_repo_market::RepoMarketClient::new(&f.e, &m3).amount_due(&f.third) > 0);
+    assert!(radius_repo_market::RepoMarketClient::new(&f.e, &m2).debtOf(&f.b) > 0);
+    assert!(radius_repo_market::RepoMarketClient::new(&f.e, &m3).debtOf(&f.third) > 0);
 }
 // [유형: 실제 계약 혼합 통합 · 권한]
 // 검증 대상: 시장 생성·볼트 배포·지급·부도 처리 등 권한이 필요한 호출을 승인 없이 실행하면 거부되는지 검사한다.
@@ -1112,7 +1113,8 @@ fn oracle_mode_prices_both_sides_and_resolves_share_underlying() {
     );
     assert_eq!(c.quote(&f.coll, &f.cash, &100), 400);
     f.open();
-    assert_eq!(f.market().amount_due(&f.a), 9090);
+    assert_eq!(f.market().debtOf(&f.a), 9000);
+    assert_eq!(f.market().position(&f.a).unwrap().due, 9090);
 }
 // [유형: 별도 가격 정책 회귀]
 // 검증 대상: 누락·0·음수·미래·오래된 가격을 고정값으로 대체하지 않고 거부하는지 확인한다.
@@ -1315,14 +1317,15 @@ fn batch_open_repay_withdraw_wasm() {
             Open(f.m.clone(), 9000, 1000 + 30 * DAY)
         ],
     );
-    assert_eq!(f.market().amount_due(&f.a), 9090);
+    assert_eq!(f.market().debtOf(&f.a), 9000);
+    assert_eq!(f.market().position(&f.a).unwrap().due, 9090);
     f.e.ledger()
         .set_timestamp(f.market().config().params.maturity);
     r.batch(
         &f.a,
         &soroban_sdk::vec![&f.e, Repay(f.m.clone()), Withdraw(f.m.clone(), 10000)],
     );
-    assert_eq!(f.market().amount_due(&f.a), 0);
+    assert_eq!(f.market().debtOf(&f.a), 0);
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.a), 1_000_000);
 }
 
@@ -1371,7 +1374,9 @@ fn batch_late_withdraw_failure_rolls_back_repayment() {
             &soroban_sdk::vec![&f.e, Repay(f.m.clone()), Withdraw(f.m.clone(), 10001)]
         )
         .is_err());
-    assert_eq!(f.market().amount_due(&f.a), 9090);
+    // 실패한 배치의 Repaid·PositionClosed는 성공 이벤트 목록에 남지 않는다.
+    assert!(f.e.events().all().events().is_empty());
+    assert_eq!(f.market().debtOf(&f.a), 9090);
     assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 10000);
     assert_eq!(token::Client::new(&f.e, &f.cash).balance(&f.a), cash_before);
 }
@@ -1512,7 +1517,7 @@ fn protocol_config_wasm_snapshots_policy_and_adapter_per_market() {
             .max(f.market().config().params.maturity),
     );
     f.market().repay(&f.a, &f.a);
-    assert_eq!(f.market().amount_due(&f.a), 0);
+    assert_eq!(f.market().debtOf(&f.a), 0);
 }
 
 // [유형: ProtocolConfig 정책 거부]
@@ -1643,9 +1648,9 @@ fn protocol_config_wasm_keep_alive_preserves_policy_without_admin_auth() {
     }
 }
 
-// [유형: 수수료 미적용] 수수료 설정이 있어도 대출·상환은 기존 금액대로 처리하고 수령자에게 차감하지 않는다.
+// [수수료 적용] 납부자는 원금+이자 전액을 내고, 이자 수수료만 수령자에게 전송한다.
 #[test]
-fn protocol_config_fee_is_metadata_only_until_future_settlement() {
+fn protocol_config_fee_is_paid_from_interest() {
     let f = F::wasm();
     let pc = radius_protocol_config::ProtocolConfigClient::new(&f.e, &f.protocol_config);
     pc.set_fee(&1000, &Some(f.b.clone()));
@@ -1663,16 +1668,16 @@ fn protocol_config_fee_is_metadata_only_until_future_settlement() {
         &params.maturity,
     );
     let client = radius_repo_market::RepoMarketClient::new(&f.e, &market);
-    assert_eq!(client.amount_due(&f.a), 9090);
+    assert_eq!(client.debtOf(&f.a), 9000);
     f.e.ledger().set_timestamp(
         f.e.ledger()
             .timestamp()
             .max(client.config().params.maturity),
     );
     client.repay(&f.a, &f.a);
-    assert_eq!(cash.balance(&lv), 20090);
-    assert_eq!(cash.balance(&f.b), recipient_before);
-    assert_eq!(client.amount_due(&f.a), 0);
+    assert_eq!(cash.balance(&lv), 20081);
+    assert_eq!(cash.balance(&f.b), recipient_before + 9);
+    assert_eq!(client.debtOf(&f.a), 0);
 }
 
 // 지정 차입자만 개시할 수 있고 거부된 시도의 예치·잠금·현금 상태는 원상복구된다.
@@ -1756,14 +1761,14 @@ fn grace_period_boundaries_keep_repayment_available_and_liquidation_disabled() {
         let open_cost = f.e.cost_estimate().resources();
         let m = radius_repo_market::RepoMarketClient::new(&f.e, &market);
         let controller = MaturityControllerClient::new(&f.e, &f.controller);
-        let due = m.amount_due(&f.a);
+        let due = m.position(&f.a).unwrap().due;
         let end = terms.maturity + grace;
         f.e.ledger().set_timestamp(end - 1);
         assert!(controller
             .try_declare_default(&market, &f.a, &f.third, &f.third)
             .is_err());
         assert!(m.position(&f.a).unwrap().default_at.is_none());
-        assert_eq!(m.amount_due(&f.a), due);
+        assert_eq!(m.debtOf(&f.a), due);
         f.e.ledger().set_timestamp(end);
         controller.declare_default(&market, &f.a, &f.third, &f.third);
         let default_cost = f.e.cost_estimate().resources();
@@ -1797,7 +1802,7 @@ fn grace_period_boundaries_keep_repayment_available_and_liquidation_disabled() {
             .set_timestamp(f.e.ledger().timestamp().max(m.config().params.maturity));
         m.repay(&f.a, &f.a);
         let repay_cost = f.e.cost_estimate().resources();
-        assert_eq!(m.amount_due(&f.a), 0);
+        assert_eq!(m.debtOf(&f.a), 0);
         assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&market), 0);
         RepoRouterClient::new(&f.e, &f.router).withdraw(&f.a, &f.m, &10000);
         assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.a), 1_000_000);
@@ -1818,12 +1823,12 @@ fn grace_period_is_not_an_extension_of_borrowing_or_interest_tenor() {
     let router = RepoRouterClient::new(&f.e, &f.router);
     router.open(&f.a, &market, &10000, &10000, &9000, &terms.maturity);
     let m = radius_repo_market::RepoMarketClient::new(&f.e, &market);
-    let due = m.amount_due(&f.a);
+    let due = m.position(&f.a).unwrap().due;
     f.e.ledger().set_timestamp(terms.maturity + DAY / 2);
     assert!(router
         .try_open(&f.third, &market, &10000, &10000, &9000, &terms.maturity)
         .is_err());
-    assert_eq!(m.amount_due(&f.a), due);
+    assert_eq!(m.debtOf(&f.a), due);
     f.e.ledger()
         .set_timestamp(f.e.ledger().timestamp().max(m.config().params.maturity));
     m.repay(&f.a, &f.a);
@@ -1868,11 +1873,11 @@ fn configured_day_basis_applies_to_open_and_maturity_repayment() {
         let m = radius_repo_market::RepoMarketClient::new(&f.e, &market);
         assert_eq!(m.config().params.year_basis_days, basis);
         assert_eq!(
-            m.amount_due(&f.a),
+            m.position(&f.a).unwrap().due,
             90000 + (270000 + basis as i128 - 1) / basis as i128
         );
         f.e.ledger().set_timestamp(1000 + 10 * DAY);
-        let expected = m.amount_due(&f.a);
+        let expected = m.position(&f.a).unwrap().due;
         let before = token::Client::new(&f.e, &f.cash).balance(&f.a);
         f.e.ledger().set_timestamp(m.config().params.maturity);
         m.repay(&f.a, &f.a);
@@ -1895,14 +1900,15 @@ fn collateral_deficit_does_not_enable_deferred_early_default() {
         .try_declare_default(&f.m, &f.a, &f.b, &f.b)
         .is_err());
     assert!(f.market().position(&f.a).unwrap().default_at.is_none());
-    assert_eq!(f.market().amount_due(&f.a), 9090);
+    assert_eq!(f.market().debtOf(&f.a), 9000);
+    assert_eq!(f.market().position(&f.a).unwrap().due, 9090);
     f.e.ledger().set_timestamp(
         f.e.ledger()
             .timestamp()
             .max(f.market().config().params.maturity),
     );
     f.market().repay(&f.a, &f.a);
-    assert_eq!(f.market().amount_due(&f.a), 0);
+    assert_eq!(f.market().debtOf(&f.a), 0);
 }
 
 // [전체 WASM: 생성 경계] 만기+유예 오버플로는 Factory와 Market 직접 배포 모두 거부한다.
@@ -1981,7 +1987,7 @@ fn kyc_preflight_revocation_and_repayment_exit() {
             .max(f.market().config().params.maturity),
     );
     f.market().repay(&f.a, &f.a);
-    assert_eq!(f.market().amount_due(&f.a), 0);
+    assert_eq!(f.market().debtOf(&f.a), 0);
     assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
 }
 
@@ -2421,7 +2427,7 @@ fn onchain_nav_feed_gates_all_rungs_and_preserves_repayment() {
     f.market().repay(&f.a, &f.a);
     lv.withdraw(&1000, &f.b, &f.b, &f.b);
     upper.withdraw(&100, &f.b, &f.b, &f.b);
-    assert_eq!(f.market().amount_due(&f.a), 0);
+    assert_eq!(f.market().debtOf(&f.a), 0);
 }
 
 // [유형: NAV 정책 고정] 상위 단계는 최하단 정책을 상속하며 새 기초 시장만 변경된 정책을 받는다.
@@ -2482,7 +2488,8 @@ fn first_draw_min_debt_uses_principal_not_interest() {
     assert_eq!(m.position(&f.a), None);
     assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&market), 0);
     r.open(&f.a, &market, &100, &100, &20, &params.maturity);
-    assert_eq!(m.amount_due(&f.a), 21);
+    assert_eq!(m.debtOf(&f.a), 20);
+    assert_eq!(m.position(&f.a).unwrap().due, 21);
 }
 
 // [추가 차입] 서로 다른 실행 시각의 가중합으로 한 번만 올림하며 최소 차입 기준은 재적용하지 않는다.
@@ -2504,12 +2511,13 @@ fn additional_draw_weights_interest_and_reconciles_vault() {
     );
     assert_eq!(m.position(&f.a).unwrap().principal, 1010);
     // 1000의 30일 이자 10 + 10의 15일 이자 0.05 → 전체 이자 올림 11.
-    assert_eq!(m.amount_due(&f.a), 1021);
+    assert_eq!(m.debtOf(&f.a), 1015);
+    assert_eq!(m.position(&f.a).unwrap().due, 1021);
     assert_eq!(lv.position_due(&f.a), 1021);
     assert_eq!(lv.available_cash(), 100000 - 1010);
     f.e.ledger().set_timestamp(m.config().params.maturity);
     m.repay(&f.a, &f.a);
-    assert_eq!(m.amount_due(&f.a), 0);
+    assert_eq!(m.debtOf(&f.a), 0);
     assert_eq!(lv.position_due(&f.a), 0);
     assert_eq!(lv.available_cash(), 100011);
     assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
@@ -2563,7 +2571,7 @@ fn repay_account_requires_own_authorization_and_uses_own_cash() {
         },
     }]);
     assert!(f.market().try_repay(&f.a, &f.a).is_err());
-    assert_eq!(f.market().amount_due(&f.a), 9090);
+    assert_eq!(f.market().debtOf(&f.a), 9090);
     assert_eq!(cash.balance(&f.a), before);
     // 본인 승인 트리에 내부 정산·현금 전송까지 포함해야 성공한다.
     let transfer = MockAuthInvoke {
@@ -2595,7 +2603,7 @@ fn repay_account_requires_own_authorization_and_uses_own_cash() {
     f.market().repay(&f.a, &f.a);
     assert_eq!(cash.balance(&f.a), before - 9090);
     assert_eq!(cash.balance(&f.b), lender_before);
-    assert_eq!(f.market().amount_due(&f.a), 0);
+    assert_eq!(f.market().debtOf(&f.a), 0);
     assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
 }
 
@@ -2619,7 +2627,7 @@ fn third_party_repayment_requires_only_payer_authorization() {
         },
     }]);
     assert!(f.market().try_repay(&f.a, &f.b).is_err());
-    assert_eq!(f.market().amount_due(&f.a), 9090);
+    assert_eq!(f.market().debtOf(&f.a), 9090);
     assert_eq!(cash.balance(&f.a), before);
     // 차입자가 자격을 잃고 신규 진입이 중지되어도 대리 상환은 가능하다.
     f.e.mock_all_auths();
@@ -2656,7 +2664,7 @@ fn third_party_repayment_requires_only_payer_authorization() {
     f.market().repay(&f.a, &f.b);
     assert_eq!(cash.balance(&f.a), before);
     assert_eq!(cash.balance(&f.b), lender_before - 9090);
-    assert_eq!(f.market().amount_due(&f.a), 0);
+    assert_eq!(f.market().debtOf(&f.a), 0);
     assert!(f.market().position(&f.a).is_none());
     assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
 }
@@ -2675,14 +2683,14 @@ fn mature_full_repayment_unlocks_collateral() {
         m.try_repay(&f.a, &f.a),
         Err(Ok(radius_repo_types::Error::NotMatured.into()))
     );
-    assert_eq!(m.amount_due(&f.a), 9090);
+    assert_eq!(m.debtOf(&f.a), 9090);
     assert_eq!(cv.allocation(&f.m), 10000);
     f.e.ledger().set_timestamp(maturity);
     let assets = lv.total_assets();
     let shares = lv.total_supply();
     assert_eq!(m.repay(&f.a, &f.a), 9090);
     assert!(m.position(&f.a).is_none());
-    assert_eq!(m.amount_due(&f.a), 0);
+    assert_eq!(m.debtOf(&f.a), 0);
     assert_eq!(lv.position_due(&f.a), 0);
     assert_eq!(lv.total_assets(), assets);
     assert_eq!(lv.total_supply(), shares);
@@ -2863,7 +2871,7 @@ fn omitted_shared_market_blocks_exit_and_rolls_back_repayment() {
         )
         .is_err());
     assert_eq!(cash.balance(&f.a), before);
-    assert_eq!(f.market().amount_due(&f.a), 9090);
+    assert_eq!(f.market().debtOf(&f.a), 9090);
     assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 10000);
     r.batch(&f.a, &soroban_sdk::vec![&f.e, Repay(f.m.clone())]);
     assert!(f.market().position(&f.a).is_none());
@@ -2871,4 +2879,208 @@ fn omitted_shared_market_blocks_exit_and_rolls_back_repayment() {
     radius_repo_market::RepoMarketClient::new(&f.e, &m2).repay(&f.a, &f.a);
     r.withdraw(&f.a, &f.m, &20000);
     assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.cv), 0);
+}
+
+// [상환 종료 이벤트] 실제 WASM 대리 상환에서 수납·해제 후 Repaid → PositionClosed 순서와 필드를 검증한다.
+#[test]
+fn full_repayment_emits_repaid_then_position_closed_once() {
+    use soroban_sdk::events::Event;
+    let f = F::wasm();
+    f.open();
+    f.e.ledger()
+        .set_timestamp(f.market().config().params.maturity);
+    let before = f.e.events().all().filter_by_contract(&f.m).events().len();
+    assert_eq!(f.market().repay(&f.a, &f.b), 9090);
+    let events = f.e.events().all().filter_by_contract(&f.m);
+    let expected = [
+        radius_repo_market::Repaid {
+            holder: f.a.clone(),
+            payer: f.b.clone(),
+            amount: 9090,
+        }
+        .to_xdr(&f.e, &f.m),
+        radius_repo_market::PositionClosed {
+            account: f.a.clone(),
+        }
+        .to_xdr(&f.e, &f.m),
+    ];
+    assert_eq!(&events.events()[before..], &expected);
+    assert!(f.market().position(&f.a).is_none());
+    assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
+    // 종료는 출금이 아니다. 담보 토큰은 CV 안에 그대로 남는다.
+    assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.cv), 10000);
+    let committed = f.e.events().all();
+    assert!(f.market().try_repay(&f.a, &f.b).is_err());
+    assert_eq!(f.e.events().all(), committed);
+}
+
+// [현재 채무 조회] ACT/360·365의 현재 발생액, 만기 상한, 미차입·상환 후 0을 확인한다.
+#[test]
+fn debt_query_tracks_elapsed_interest_and_stops_at_maturity() {
+    for basis in [360u32, 365] {
+        let f = F::wasm();
+        let pc = radius_protocol_config::ProtocolConfigClient::new(&f.e, &f.protocol_config);
+        pc.set_lending_asset(
+            &f.cash,
+            &radius_repo_types::LendingPolicy {
+                min_debt: 10,
+                day_count_basis: basis,
+            },
+        );
+        let terms = f.market().config().params;
+        let (market, lv) = f.create(&terms);
+        let m = radius_repo_market::RepoMarketClient::new(&f.e, &market);
+        assert_eq!(m.debtOf(&f.a), 0);
+        LendingClient::new(&f.e, &lv).deposit(&20000, &f.b, &f.b, &f.b);
+        RepoRouterClient::new(&f.e, &f.router).open(
+            &f.a,
+            &market,
+            &10000,
+            &10000,
+            &9000,
+            &terms.maturity,
+        );
+        assert_eq!(m.debtOf(&f.a), 9000);
+        let maturity_due = m.position(&f.a).unwrap().due;
+        for days in [1u64, 15, 30, 100] {
+            f.e.ledger().set_timestamp(1000 + days * DAY);
+            let n = 9000i128 * 1200 * days.min(30) as i128;
+            let d = 10000 * basis as i128;
+            let expected = 9000 + (n + d - 1) / d;
+            assert_eq!(m.debtOf(&f.a), expected);
+            // 건전성 담보 기준과 LV 장부는 현재 발생액이 아니라 만기 약정액을 유지한다.
+            assert_eq!(m.position(&f.a).unwrap().due, maturity_due);
+            assert_eq!(
+                radius_lending_vault::LendingVaultClient::new(&f.e, &lv).position_due(&f.a),
+                maturity_due
+            );
+            if days < 30 {
+                assert!(m.try_repay(&f.a, &f.a).is_err());
+            }
+        }
+        assert_eq!(m.repay(&f.a, &f.a), maturity_due);
+        assert_eq!(m.debtOf(&f.a), 0);
+    }
+}
+
+// [수수료 정산] 이자에만 bps를 적용해 내림하며, 생성 당시 수령자·요율을 유지한다.
+#[test]
+fn maturity_fee_is_floored_paid_immediately_and_snapshotted() {
+    use soroban_sdk::events::Event;
+    for bps in [0u32, 1, 1000, 10000] {
+        let f = F::wasm();
+        let pc = radius_protocol_config::ProtocolConfigClient::new(&f.e, &f.protocol_config);
+        pc.set_fee(&bps, &Some(f.third.clone()));
+        let terms = f.market().config().params;
+        let (market, lv) = f.create(&terms);
+        let m = radius_repo_market::RepoMarketClient::new(&f.e, &market);
+        LendingClient::new(&f.e, &lv).deposit(&20000, &f.b, &f.b, &f.b);
+        RepoRouterClient::new(&f.e, &f.router).open(
+            &f.a,
+            &market,
+            &10000,
+            &10000,
+            &9000,
+            &terms.maturity,
+        );
+        pc.set_fee(&5000, &Some(f.b.clone()));
+        f.e.ledger().set_timestamp(terms.maturity);
+        let cash = token::Client::new(&f.e, &f.cash);
+        let payer_before = cash.balance(&f.a);
+        let recipient_before = cash.balance(&f.third);
+        let fee = 90i128 * bps as i128 / 10000;
+        assert_eq!(m.repay(&f.a, &f.a), 9090);
+        let events = f.e.events().all().filter_by_contract(&market);
+        if fee > 0 {
+            assert_eq!(
+                events.events().last().unwrap(),
+                &radius_repo_market::FeePaid {
+                    recipient: f.third.clone(),
+                    amount: fee
+                }
+                .to_xdr(&f.e, &market)
+            );
+            assert_eq!(events.events().len(), 3);
+        } else {
+            assert_eq!(events.events().len(), 2);
+        }
+        assert_eq!(cash.balance(&f.a), payer_before - 9090);
+        assert_eq!(cash.balance(&f.third), recipient_before + fee);
+        assert_eq!(cash.balance(&lv), 20090 - fee);
+        assert_eq!(
+            radius_lending_vault::LendingVaultClient::new(&f.e, &lv).position_due(&f.a),
+            0
+        );
+        assert!(m.position(&f.a).is_none());
+    }
+}
+
+// [수수료 실패 원자성] 수령자 동결 또는 후속 출금 실패 시 수수료·상환·종료 이벤트까지 취소한다.
+#[test]
+fn fee_transfer_and_later_batch_failure_restore_all_balances() {
+    use radius_repo_router::BatchAction::*;
+    let f = F::wasm();
+    radius_protocol_config::ProtocolConfigClient::new(&f.e, &f.protocol_config)
+        .set_fee(&1000, &Some(f.third.clone()));
+    let terms = f.market().config().params;
+    let (market, lv) = f.create(&terms);
+    let m = radius_repo_market::RepoMarketClient::new(&f.e, &market);
+    LendingClient::new(&f.e, &lv).deposit(&20000, &f.b, &f.b, &f.b);
+    let r = RepoRouterClient::new(&f.e, &f.router);
+    r.open(&f.a, &market, &10000, &10000, &9000, &terms.maturity);
+    f.e.ledger().set_timestamp(terms.maturity);
+    let cash = token::Client::new(&f.e, &f.cash);
+    let before = (
+        cash.balance(&f.a),
+        cash.balance(&lv),
+        cash.balance(&f.third),
+    );
+    token::StellarAssetClient::new(&f.e, &f.cash).set_authorized(&f.third, &false);
+    assert!(m.try_repay(&f.a, &f.a).is_err());
+    assert!(f.e.events().all().events().is_empty());
+    assert_eq!(
+        (
+            cash.balance(&f.a),
+            cash.balance(&lv),
+            cash.balance(&f.third)
+        ),
+        before
+    );
+    assert_eq!(m.position(&f.a).unwrap().due, 9090);
+    token::StellarAssetClient::new(&f.e, &f.cash).set_authorized(&f.third, &true);
+    assert!(r
+        .try_batch(
+            &f.a,
+            &soroban_sdk::vec![&f.e, Repay(market.clone()), Withdraw(market.clone(), 10001)]
+        )
+        .is_err());
+    assert!(f.e.events().all().events().is_empty());
+    assert_eq!(
+        (
+            cash.balance(&f.a),
+            cash.balance(&lv),
+            cash.balance(&f.third)
+        ),
+        before
+    );
+    assert_eq!(
+        CollateralClient::new(&f.e, &f.cv).allocation(&market),
+        10000
+    );
+    assert_eq!(
+        radius_lending_vault::LendingVaultClient::new(&f.e, &lv).position_due(&f.a),
+        9090
+    );
+    f.e.mock_auths(&[]);
+    assert!(radius_lending_vault::LendingVaultClient::new(&f.e, &lv)
+        .try_pay_fee(&f.third, &9)
+        .is_err());
+    assert_eq!(
+        (
+            cash.balance(&f.a),
+            cash.balance(&lv),
+            cash.balance(&f.third)
+        ),
+        before
+    );
 }

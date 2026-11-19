@@ -17,6 +17,7 @@ Market과 Registry는 배포된 WASM이어야 합니다. 설정 교체·업그�
 | redeem(shares, receiver, owner, operator) | 지급 현금 반환. 출금과 같은 권한 |
 | pay_out(holder, principal, due) | 고정 Market만. 현금 지급 및 포지션별 P2 기록 |
 | settle(holder, payer, paid, remaining) | 고정 Market만. paid > 0이면 payer 및 하위 전송 승인 |
+| pay_fee(recipient, amount) | 고정 Market만. 상환 이자 수수료 즉시 전송, 실패 시 전체 거래 취소 |
 | transfer / transfer_from | OpenZeppelin SEP-41 전송 + 수령자 자격 검사 |
 | approve / allowance / burn / burn_from | OpenZeppelin 승인·소각 규칙 |
 | convert_to_* / preview_* / max_* | 현금 + 잔존 청구액 기준 변환·미리보기·한도 |
@@ -28,7 +29,7 @@ Market과 Registry는 배포된 WASM이어야 합니다. 설정 교체·업그�
 CollateralVault 출처 확인은 운영 Registry가 구현해야 합니다.
 상환·인출에는 별도 자격 게이트가 없지만 현금 SAC의 승인·동결은 실제 전송에 적용됩니다.
 
-총자산은 현금과 약정 잔존 채권의 합계이며, 미실현 손실을 자동 평가하지 않습니다.
+총자산은 현금과 만기 약정 잔존 채권(P2)의 합계이며, 미실현 손실을 자동 평가하지 않습니다. Market.debtOf의 현재 발생액 조회와는 다릅니다. 상환 수수료 전송은 현금을 감소시킵니다.
 Market이 검증한 상환·할인 상환·청산 손실을 settle로 반영해야 합니다.
 대출 중에도 유휴 현금과 지분 가치 한도에서 출금할 수 있습니다.
 

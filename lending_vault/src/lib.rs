@@ -340,6 +340,22 @@ impl LendingVault {
         let _ = add(&e, projected, 1);
         put_debt(&e, &holder, old, remaining, paid);
     }
+    // 고정 Market이 계산한 상환 수수료를 전송한다. Market을 재호출하지 않는다.
+    pub fn pay_fee(e: Env, recipient: Address, amount: i128) {
+        addr(&e, Key::Market).require_auth();
+        if amount <= 0 || recipient == e.current_contract_address() {
+            panic_with_error!(&e, Error::InvalidSettlement);
+        }
+        let before = cash(&e);
+        token::Client::new(&e, &Vault::query_asset(&e)).transfer(
+            &e.current_contract_address(),
+            &recipient,
+            &amount,
+        );
+        if cash(&e) != before - amount {
+            panic_with_error!(&e, Error::TransferMismatch);
+        }
+    }
     // 저장 상태를 읽어 TTL을 연장한다. 자산 이동이나 포지션 개시는 하지 않는다.
     pub fn keep_alive(e: Env, holder: Address) {
         let _ = debt(&e);

@@ -29,6 +29,17 @@ pub struct Repaid {
     pub payer: Address,
     pub amount: i128,
 }
+// 채무 종료를 알린다. 담보 토큰의 실제 인출 완료를 뜻하지 않는다.
+#[contractevent]
+pub struct PositionClosed {
+    pub account: Address,
+}
+// 상환 이자에서 공제해 실제 전송한 프로토콜 수수료.
+#[contractevent]
+pub struct FeePaid {
+    pub recipient: Address,
+    pub amount: i128,
+}
 #[contractevent]
 pub struct MarginDeficit {
     pub holder: Address,
@@ -134,6 +145,13 @@ impl RepoMarket {
             matches!(config.params.year_basis_days, 360 | 365) && config.min_debt > 0,
             Error::InvalidConfig,
         );
+        require(
+            &e,
+            config.protocol_policy.fee_bps <= 10000
+                && (config.protocol_policy.fee_bps == 0
+                    || config.protocol_policy.fee_recipient.is_some()),
+            Error::InvalidConfig,
+        );
         let _ = time_add(&e, config.params.maturity, config.params.grace_period);
         e.storage().instance().set(&Key::Config, &config);
         bump(&e);
@@ -153,9 +171,21 @@ impl RepoMarket {
     pub fn position(e: Env, holder: Address) -> Option<Position> {
         read(&e, &holder)
     }
-    // 저장된 잔여 상환액을 조회한다. 포지션이 없으면 0이다.
-    pub fn amount_due(e: Env, holder: Address) -> i128 {
-        read(&e, &holder).map(|p| p.due).unwrap_or(0)
+    // Ethereum debtOf와 동일: 현재까지 발생한 원금+이자. 만기 이후에는 증가하지 않는다.
+    #[allow(non_snake_case)] // Ethereum 공개 인터페이스 이름을 유지한다.
+    pub fn debtOf(e: Env, account: Address) -> i128 {
+        let p = match read(&e, &account) {
+            Some(p) if p.principal > 0 => p,
+            _ => return 0,
+        };
+        let c = cfg(&e);
+        draw_debt(
+            &e,
+            &c,
+            p.principal,
+            &weighted_start(&e, &account, &p),
+            e.ledger().timestamp(),
+        )
     }
     // 고정 Router와 보유자의 승인을 요구한다. 담보 배정·만기·자격을 검사하고 P2 기록 후 P1을 지급한다.
     // 최종 담보 가치 검사는 이 호출을 감싼 Router가 수행하며 실패 시 전체 거래가 되돌아간다.
@@ -280,7 +310,7 @@ impl RepoMarket {
     // TODO: 대여자 합의에 의한 조기 상환(repay_accrued / repay_accrued_at)은 이후 별도 설계한다.
     // Ethereum은 _msgSender()로 납부자를 얻지만 Stellar는 payer 인자와 승인으로 확인한다.
     // 누구나 account의 채무 전액을 대신 납부할 수 있다. account의 승인은 요구하지 않는다.
-    // Future TODO: 이자 × fee_bps를 fee_recipient로 즉시 전송하고 실패 시 전체 취소한다.
+    // 이자 수수료는 내림 계산해 즉시 전송하며 실패 시 상환 전체를 취소한다.
     pub fn repay(e: Env, account: Address, payer: Address) -> i128 {
         payer.require_auth();
         require(
@@ -300,8 +330,24 @@ impl RepoMarket {
         let p =
             read(&e, &account).unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::NoDebt));
         require(&e, p.due > 0, Error::NoDebt);
-        let paid = p.due;
-        LendingClient::new(&e, &c.lending_vault).settle(&account, &payer, &paid, &0);
+        let paid = Self::debtOf(e.clone(), account.clone());
+        let fee = mul_div(
+            &e,
+            paid - p.principal,
+            c.protocol_policy.fee_bps as i128,
+            10000,
+            false,
+        );
+        let lv = LendingClient::new(&e, &c.lending_vault);
+        lv.settle(&account, &payer, &paid, &0);
+        if fee > 0 {
+            let recipient = c
+                .protocol_policy
+                .fee_recipient
+                .clone()
+                .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::InvalidConfig));
+            lv.pay_fee(&recipient, &fee);
+        }
         e.storage()
             .persistent()
             .remove(&Key::Position(account.clone()));
@@ -318,6 +364,15 @@ impl RepoMarket {
             amount: paid,
         }
         .publish(&e);
+        // 수납·포지션 삭제·잠금 해제가 모두 성공한 뒤 상환 이벤트 다음에 발행한다.
+        PositionClosed { account }.publish(&e);
+        if fee > 0 {
+            FeePaid {
+                recipient: c.protocol_policy.fee_recipient.unwrap(),
+                amount: fee,
+            }
+            .publish(&e);
+        }
         paid
     }
     // 지분 직접 보유 또는 본인의 지분 볼트 보유를 통해 현재 청구권자인지 확인한다.

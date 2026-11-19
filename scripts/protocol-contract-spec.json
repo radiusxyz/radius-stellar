@@ -232,7 +232,7 @@
               "4.3절"
             ],
             [
-              "amount_due(holder), position(holder)",
+              "debtOf(account), position(holder)",
               "누구나(읽기)",
               "금액과 상태"
             ]

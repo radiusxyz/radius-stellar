@@ -169,7 +169,8 @@ fn opening_records_fixed_repurchase_price_and_payout_arguments() {
     assert!(f.client().check_position(&f.holder));
     f.client().open_position(&f.holder, &10000, &10);
     assert_eq!(f.client().position(&f.holder).unwrap().principal, 9010);
-    assert_eq!(f.client().amount_due(&f.holder), 9101);
+    assert_eq!(f.client().debtOf(&f.holder), 9010);
+    assert_eq!(f.client().position(&f.holder).unwrap().due, 9101);
 }
 
 // [유형: 만기 후 상환]
@@ -182,9 +183,9 @@ fn repayment_after_maturity_uses_fixed_due_and_rejects_double_payment() {
     let f = F::new();
     f.open();
     f.e.ledger().set_timestamp(f.maturity + 100 * DAY);
-    assert_eq!(f.client().amount_due(&f.holder), 9090);
+    assert_eq!(f.client().debtOf(&f.holder), 9090);
     f.client().repay(&f.holder, &f.holder);
-    assert_eq!(f.client().amount_due(&f.holder), 0);
+    assert_eq!(f.client().debtOf(&f.holder), 0);
     assert_eq!(f.mock().allocation(&f.market), 0);
     assert_eq!(f.mock().accounting(), (9000, 9090, 0));
     assert_eq!(
@@ -269,6 +270,6 @@ fn seizure_in_progress_rejects_repayment() {
         f.client().try_repay(&f.holder, &f.holder),
         Err(Ok(Error::SeizureInProgress.into()))
     );
-    assert_eq!(f.client().amount_due(&f.holder), 9090);
+    assert_eq!(f.client().debtOf(&f.holder), 9090);
     assert_eq!(f.mock().accounting(), (9000, 0, 9090));
 }
