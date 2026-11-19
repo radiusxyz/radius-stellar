@@ -129,7 +129,7 @@ fn settle(e: &Env, holder: &Address, payer: &Address, amount: i128) {
     LendingClient::new(e, &c.lending_vault).settle(holder, payer, &amount, &0);
     p.due = 0;
     save(e, holder, &p);
-    CollateralClient::new(e, &vault(e, &c, holder)).release(&e.current_contract_address());
+    CollateralClient::new(e, &vault(e, &c, holder)).unlock(&e.current_contract_address());
     require(e, due > 0, Error::NoPosition);
     Repaid {
         holder: holder.clone(),

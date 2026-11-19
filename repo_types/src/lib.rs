@@ -327,7 +327,7 @@ pub trait Collateral {
     fn deposit(e: Env, amount: i128);
     fn withdraw(e: Env, amount: i128);
     fn lock(e: Env, market: Address, amount: i128);
-    fn release(e: Env, market: Address);
+    fn unlock(e: Env, market: Address);
     fn seize(e: Env, market: Address, recipient: Address, amount: i128);
     fn allocation(e: Env, market: Address) -> i128;
     fn sync_balance(e: Env) -> (i128, i128);

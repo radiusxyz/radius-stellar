@@ -64,12 +64,12 @@ impl Router {
     }
 }
 #[contract]
-// 볼트에 직접 release/seize를 요청하는 Mock 마켓이다. liquidate는 현금 전송 후 압류 실패를 재현한다.
+// 볼트에 직접 unlock/seize를 요청하는 Mock 마켓이다. liquidate는 현금 전송 후 압류 실패를 재현한다.
 struct Market;
 #[contractimpl]
 impl Market {
-    pub fn release(env: Env, vault: Address, market: Address) {
-        CollateralVaultClient::new(&env, &vault).release(&market);
+    pub fn unlock(env: Env, vault: Address, market: Address) {
+        CollateralVaultClient::new(&env, &vault).unlock(&market);
     }
     pub fn seize(env: Env, vault: Address, market: Address, recipient: Address, amount: i128) {
         CollateralVaultClient::new(&env, &vault).seize(&market, &recipient, &amount);
@@ -195,12 +195,12 @@ impl Fixture {
 // 실행: M1이 자기 할당만 해제한다.
 // 기대 결과: M1 할당은 0, 자유 잔고는 150이 되고 M5 할당 150은 그대로 남는다.
 #[test]
-fn allocations_are_isolated_and_release_only_affects_own_market() {
+fn allocations_are_isolated_and_unlock_only_affects_own_market() {
     let f = Fixture::new();
     f.fund();
     assert_eq!(f.client().unencumbered(), 50);
     f.env.mock_auths(&[]);
-    MarketClient::new(&f.env, &f.m1).release(&f.vault, &f.m1);
+    MarketClient::new(&f.env, &f.m1).unlock(&f.vault, &f.m1);
     assert_eq!(f.client().unencumbered(), 150);
     assert_eq!(f.client().allocation(&f.m5), 150);
     assert_eq!(f.client().allocation(&f.m1), 0);
@@ -219,10 +219,10 @@ fn controller_cannot_take_other_market_or_exceed_allocation() {
     f.env.mock_auths(&[]);
     let m = MarketClient::new(&f.env, &f.m1);
     assert!(m.try_seize(&f.vault, &f.m5, &f.owner, &1).is_err());
-    assert!(m.try_release(&f.vault, &f.m5).is_err());
+    assert!(m.try_unlock(&f.vault, &f.m5).is_err());
     assert!(m.try_seize(&f.vault, &f.m1, &f.owner, &101).is_err());
     assert!(f.client().try_seize(&f.m1, &f.owner, &1).is_err());
-    assert!(f.client().try_release(&f.m1).is_err());
+    assert!(f.client().try_unlock(&f.m1).is_err());
     assert!(m.try_seize(&f.vault, &f.m1, &f.vault, &1).is_err());
     assert_eq!(f.client().allocation(&f.m5), 150);
     assert_eq!(f.client().allocation(&f.m1), 100);
@@ -267,7 +267,7 @@ fn donations_and_full_clawback_preserve_exact_accounting() {
     assert_eq!(f.client().allocations().len(), 0);
     f.assert_invariants();
     f.env.mock_auths(&[]);
-    MarketClient::new(&f.env, &f.m1).release(&f.vault, &f.m1);
+    MarketClient::new(&f.env, &f.m1).unlock(&f.vault, &f.m1);
 }
 
 // [유형: 계약 단위 · Mock 의존성 · 회계·반올림]
@@ -309,7 +309,7 @@ fn eleven_active_allocations_fail_and_released_slot_is_reusable() {
     assert!(RouterClient::new(&f.env, &f.router)
         .try_lock(&f.vault, &markets[10], &f.owner, &10)
         .is_err());
-    MarketClient::new(&f.env, &markets[0]).release(&f.vault, &markets[0]);
+    MarketClient::new(&f.env, &markets[0]).unlock(&f.vault, &markets[0]);
     f.lock(&markets[10], 10);
     f.assert_invariants();
 }
@@ -460,7 +460,7 @@ fn frozen_collateral_can_be_released_but_only_withdrawn_after_restore() {
     f.fund();
     let a = token::StellarAssetClient::new(&f.env, &f.asset);
     a.set_authorized(&f.vault, &false);
-    MarketClient::new(&f.env, &f.m1).release(&f.vault, &f.m1);
+    MarketClient::new(&f.env, &f.m1).unlock(&f.vault, &f.m1);
     assert_eq!(f.client().unencumbered(), 150);
     assert!(f.client().try_withdraw(&150).is_err());
     assert_eq!(f.client().unencumbered(), 150);

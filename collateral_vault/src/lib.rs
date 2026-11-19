@@ -428,8 +428,8 @@ impl CollateralVault {
         write(&env, &state);
         movement(&env, "locked", Some(market), None, amount);
     }
-    // 해당 시장의 승인으로 그 시장 배정분만 자유 담보로 되돌린다. 토큰을 밖으로 보내지는 않는다.
-    pub fn release(env: Env, market: Address) {
+    // lock의 반대 동작: 해당 시장 승인으로 배정분을 자유 담보로 되돌린다. 토큰 인출은 별도다.
+    pub fn unlock(env: Env, market: Address) {
         market_auth(&env, &market);
         let (mut state, _, _) = sync(&env);
         // Full clawback may already have removed the zero allocation.

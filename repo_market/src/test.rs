@@ -58,7 +58,7 @@ impl Dependencies {
         e.storage().instance().set(&"paid", &paid);
         e.storage().instance().set(&"remaining", &remaining);
     }
-    pub fn release(e: Env, _market: Address) {
+    pub fn unlock(e: Env, _market: Address) {
         e.storage().instance().set(&"allocation", &0i128);
     }
     pub fn balance(e: Env, account: Address) -> i128 {
