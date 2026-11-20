@@ -883,3 +883,68 @@ fn donation_after_deposit_preserves_previews_and_full_redemption_leaves_donation
     assert_eq!(c.available_cash(), 0);
     assert_eq!(token.balance(&f.v), 77);
 }
+
+// [최소 단위] 현금 0.0000001개는 지분 0.0000001개로 환산된다.
+// 지분 최소 단위는 더 작으므로 현금 1 최소 단위의 직전·정확·직후 환매를 각각 검증한다.
+#[test]
+fn thirteen_decimal_shares_preserve_minimum_deposit_and_redemption_boundaries() {
+    let f = F::new();
+    let c = f.c();
+    let token = token::Client::new(&f.e, &f.a);
+    let before = token.balance(&f.l);
+    assert_eq!(token.decimals(), 7);
+    assert_eq!(c.decimals(), 13);
+    assert_eq!(c.deposit(&1, &f.l, &f.l, &f.l), SHARE);
+    assert_eq!(c.redeem(&SHARE, &f.l, &f.l, &f.l), 1);
+    assert_eq!(token.balance(&f.l), before);
+    assert_eq!(c.total_supply(), 0);
+    assert_eq!(c.available_cash(), 0);
+
+    for (requested, paid) in [(SHARE - 1, 0), (SHARE, 1), (SHARE + 1, 1)] {
+        let f = F::new();
+        f.fund();
+        let c = f.c();
+        let token = token::Client::new(&f.e, &f.a);
+        let before = token.balance(&f.l);
+        assert_eq!(c.preview_redeem(&requested), paid);
+        assert_eq!(c.redeem(&requested, &f.l, &f.l, &f.l), paid);
+        assert_eq!(c.balance(&f.l), 1000 * SHARE - requested);
+        assert_eq!(token.balance(&f.l), before + paid);
+        assert_eq!(c.available_cash(), 1000 - paid);
+    }
+}
+
+// [이자 후 환산] 일반 사사오입이 아니라 예치·환매는 내림, 발행·출금은 올림이다.
+// 만기 상환 후 전 지분을 환매하면 지분은 0이지만 가상 지분 몫의 현금 dust는 남을 수 있다.
+#[test]
+fn interest_rounding_directions_and_full_redemption_reconcile_dust() {
+    let f = F::new();
+    f.fund();
+    f.open();
+    let c = f.c();
+    // 반년 이자 25가 발생한 상태: 유효 자산 1026, 유효 지분 1001 * SHARE.
+    f.e.ledger().set_timestamp(START + 180 * DAY);
+    assert_eq!(c.total_assets(), 1025);
+    assert_eq!(c.preview_deposit(&1), (1001 * SHARE) / 1026);
+    assert_eq!(c.preview_withdraw(&1), (1001 * SHARE + 1025) / 1026);
+    assert_eq!(c.preview_redeem(&(100 * SHARE)), 102);
+    assert_eq!(c.preview_mint(&(100 * SHARE)), 103);
+
+    f.mature();
+    MarketClient::new(&f.e, &f.m).repay(&f.v, &f.b, &f.b);
+    assert_eq!(c.outstanding(), 0);
+    assert_eq!(c.total_assets(), 1050);
+    let token = token::Client::new(&f.e, &f.a);
+    let before = token.balance(&f.l);
+    let all = c.balance(&f.l);
+    // floor(1000 * SHARE * 1051 / (1001 * SHARE)) = 1049。
+    assert_eq!(c.preview_redeem(&all), 1049);
+    assert_eq!(c.redeem(&all, &f.l, &f.l, &f.l), 1049);
+    assert_eq!(c.balance(&f.l), 0);
+    assert_eq!(c.total_supply(), 0);
+    assert_eq!(token.balance(&f.l), before + 1049);
+    assert_eq!(c.available_cash(), 1);
+    assert_eq!(c.total_assets(), 1);
+    assert_eq!(token.balance(&f.v), 1);
+    assert_eq!(c.max_redeem(&f.l), 0);
+}
