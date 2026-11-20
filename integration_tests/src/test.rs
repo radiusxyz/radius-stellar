@@ -64,6 +64,12 @@ impl F {
     }
     // SAC·참여자 승인·초기 잔액·공용 주소·팩토리·시장·담보 볼트를 구성한다.
     fn setup(vm: bool, use_oracle: bool) -> Self {
+        Self::setup_with_nav(vm, use_oracle, false)
+    }
+    fn managed_nav() -> Self {
+        Self::setup_with_nav(true, false, true)
+    }
+    fn setup_with_nav(vm: bool, use_oracle: bool, managed_nav: bool) -> Self {
         let mut e = Env::default();
         e.set_config(soroban_sdk::testutils::EnvTestConfig {
             capture_snapshot_at_drop: false,
@@ -198,6 +204,14 @@ impl F {
             e.register(NAV_ADAPTER, (nav_config,))
         } else {
             e.register(radius_price_feed_adapter::PriceFeedAdapter, (nav_config,))
+        };
+        let nav_adapter = if managed_nav {
+            e.register(
+                include_bytes!("../../artifacts/radius_nav_oracle.wasm").as_slice(),
+                (admin.clone(), coll.clone(), nav_adapter, 60u64),
+            )
+        } else {
+            nav_adapter
         };
         policies.set_nav_policy(
             &coll,
@@ -3225,3 +3239,6 @@ mod pricing_parity;
 
 #[path = "redeem_acceptance.rs"]
 mod redeem_acceptance;
+
+#[path = "nav_governance.rs"]
+mod nav_governance;
