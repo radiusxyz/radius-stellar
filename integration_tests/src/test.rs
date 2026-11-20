@@ -3242,3 +3242,6 @@ mod redeem_acceptance;
 
 #[path = "nav_governance.rs"]
 mod nav_governance;
+
+#[path = "registry_nav.rs"]
+mod registry_nav;
