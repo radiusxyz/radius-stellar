@@ -36,7 +36,7 @@ fn config(e: &Env, market: &Address, holder: &Address) -> (MarketConfig, Address
         .unwrap_or_else(|| soroban_sdk::panic_with_error!(e, Error::NoCollateral));
     (c, v)
 }
-/// Supported Radius operations; all amounts are token base units.
+/// 수량은 기초 토큰 최소 단위이며 Redeem만 CV 지분 최소 단위임
 /// Deposit/Withdraw use a registered market to resolve the holder's vault.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -46,6 +46,8 @@ pub enum BatchAction {
     Open(Address, i128, u64),
     Repay(Address),
     Withdraw(Address, i128),
+    // CV 지분 단위 환매이며 LV 환매와 구분함
+    Redeem(Address, i128),
 }
 pub const MAX_BATCH_ACTIONS: u32 = 16;
 
@@ -121,7 +123,8 @@ impl RepoRouter {
                 | BatchAction::Lock(m, _)
                 | BatchAction::Open(m, _, _)
                 | BatchAction::Repay(m)
-                | BatchAction::Withdraw(m, _) => m.clone(),
+                | BatchAction::Withdraw(m, _)
+                | BatchAction::Redeem(m, _) => m.clone(),
             };
             let (c, v) = batch_config(&e, &market, &holder);
             if !vaults.contains(&v) {
@@ -138,6 +141,10 @@ impl RepoRouter {
                 BatchAction::Withdraw(_, amount) => {
                     strict = true;
                     vc.withdraw(&amount);
+                }
+                BatchAction::Redeem(_, amount) => {
+                    strict = true;
+                    vc.redeem(&amount);
                 }
                 BatchAction::Lock(_, amount) => {
                     if let Some(p) = mc.position(&holder) {
@@ -190,6 +197,11 @@ impl RepoRouter {
     // 출금을 배치와 같은 최종 검사 경로로 보낸다.
     pub fn withdraw(e: Env, holder: Address, market: Address, amount: i128) {
         let actions = soroban_sdk::vec![&e, BatchAction::Withdraw(market, amount)];
+        Self::batch(e, holder, actions);
+    }
+    // CV 지분 환매도 출금과 동일한 전체 관련 마켓 최종 검사를 적용함
+    pub fn redeem(e: Env, holder: Address, market: Address, amount: i128) {
+        let actions = soroban_sdk::vec![&e, BatchAction::Redeem(market, amount)];
         Self::batch(e, holder, actions);
     }
     // 보유자 승인을 받아 필요한 예치와 담보 잠금을 수행하고 대출을 연 뒤 최종 LTV를 검사한다.

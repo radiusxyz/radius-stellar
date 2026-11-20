@@ -171,7 +171,7 @@ fn deterministic_addresses_separate_holders_and_assets() {
 // 검증 대상: WASM 볼트의 10개 시장 배정과 clawback 동기화 자원 사용량을 측정한다.
 // 사전 조건: 실제 WASM 볼트에 1,000을 예치하고 10개 마켓에 100씩 잠근다.
 // 실행: 333을 회수하고 동기화 자원 측정값을 출력한다.
-// 기대 결과: 자유 잔고 0, 총액과 할당 합계 667을 확인한다. 출력값은 로컬 측정이며 네트워크 한도 비교는 아니다.
+// 기대 결과: 실제 자산 667, 지분 공급은 유지됨. 가상 지분·내림 환산 때문에 배정 자산 합계는 660임
 #[test]
 fn wasm_ten_allocation_clawback_resource_measurement() {
     extern crate std;
@@ -196,5 +196,10 @@ fn wasm_ten_allocation_clawback_resource_measurement() {
     );
     assert_eq!(c.unencumbered(), 0);
     assert_eq!(c.recorded_total(), 667);
-    assert_eq!(c.allocations().iter().map(|a| a.amount).sum::<i128>(), 667);
+    assert_eq!(c.allocations().iter().map(|a| a.amount).sum::<i128>(), 660);
+    assert_eq!(c.total_supply(), 1_000_000_000);
+    assert_eq!(c.free_shares(), 0);
+    for a in c.allocations().iter() {
+        assert_eq!(c.allocated_shares(&a.market), 100_000_000);
+    }
 }

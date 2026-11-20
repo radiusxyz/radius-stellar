@@ -5,10 +5,11 @@
 
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
-    panic_with_error, token, Address, Env, Executable, Symbol, Vec, U256,
+    panic_with_error, token, Address, Env, Executable, String, Symbol, Vec, U256,
 };
 
 pub const MAX_ALLOCATIONS: u32 = 10;
+const SHARE_OFFSET: i128 = 1_000_000;
 const TTL_THRESHOLD: u32 = 100_000;
 const TTL_EXTEND: u32 = 500_000;
 
@@ -27,6 +28,8 @@ pub enum Error {
     Overflow = 9,
     MissingAccounting = 10,
     InvalidRecipient = 11,
+    ZeroShares = 12,
+    SharesNotTransferable = 13,
 }
 
 #[contracttype]
@@ -62,11 +65,12 @@ pub struct Allocation {
     pub amount: i128,
 }
 
-/// One bounded persistent entry makes proportional loss allocation atomic and
-/// keeps all accounting on the same TTL. At most ten allocations are stored.
+/// 지분 공급·자유 지분·마켓별 잠금 지분은 같은 persistent 항목과 TTL로 관리함
 #[contracttype]
 #[derive(Clone)]
 struct Accounting {
+    // 자유·배정 수량은 CV 지분 단위, total은 마지막 실제 기초 자산 잔고
+    supply: i128,
     free: i128,
     total: i128,
     allocations: Vec<Allocation>,
@@ -176,69 +180,77 @@ fn movement(
     .publish(env);
 }
 
-// 실제 토큰 잔고와 장부를 맞춘다. 기부는 자유 잔액으로, 회수 손실은 자유 잔액 우선·배정분 비례로 반영한다.
+// 기부·회수는 지분 수량을 바꾸지 않고 지분당 기초 자산 가치에 반영함
 fn sync(env: &Env) -> (Accounting, i128, i128) {
     let mut state = read(env);
-    let actual =
-        token::Client::new(env, &address(env, Key::Asset)).balance(&env.current_contract_address());
+    let actual = CollateralVault::total_assets(env.clone());
     if actual < 0 {
         panic_with_error!(env, Error::TransferMismatch);
     }
     let surplus = (actual - state.total).max(0);
     let shortfall = (state.total - actual).max(0);
-    // 장부 밖에서 직접 받은 토큰은 자유 담보로 더한다.
-    if surplus > 0 {
-        state.free = add(env, state.free, surplus);
-    } else if shortfall > 0 {
-        // 회수 손실은 자유 담보부터 흡수하여 잠긴 시장 배정분의 훼손을 줄인다.
-        let from_free = state.free.min(shortfall);
-        state.free -= from_free;
-        let remainder = shortfall - from_free;
-        if remainder > 0 {
-            let allocated = state.total - from_free - state.free;
-            // 자유 잔액으로 메우지 못한 손실을 각 시장 배정 수량에 비례하여 나눈다.
-            let denominator = U256::from_u128(env, allocated as u128);
-            let mut losses = [0i128; MAX_ALLOCATIONS as usize];
-            let mut fractions = [0u128; MAX_ALLOCATIONS as usize];
-            let mut selected = [false; MAX_ALLOCATIONS as usize];
-            let mut assigned = 0;
-            for (i, a) in state.allocations.iter().enumerate() {
-                let product = U256::from_u128(env, remainder as u128)
-                    .mul(&U256::from_u128(env, a.amount as u128));
-                let q = product.div(&denominator);
-                losses[i] = q.to_u128().unwrap() as i128;
-                fractions[i] = product.sub(&q.mul(&denominator)).to_u128().unwrap();
-                assigned += losses[i];
-            }
-            // 정수 나눗셈의 남은 최소 단위는 나머지가 큰 순서로 배분한다. 동률은 정렬된 시장 주소 순서다.
-            // Largest remainder, ties resolved by market address (sorted at lock).
-            for _ in 0..(remainder - assigned) {
-                let mut best = None;
-                for i in 0..state.allocations.len() as usize {
-                    if !selected[i] && best.map(|b| fractions[i] > fractions[b]).unwrap_or(true) {
-                        best = Some(i);
-                    }
-                }
-                let i = best.unwrap();
-                selected[i] = true;
-                losses[i] += 1;
-            }
-            let mut next = Vec::new(env);
-            for (i, mut a) in state.allocations.iter().enumerate() {
-                a.amount -= losses[i];
-                if a.amount > 0 {
-                    next.push_back(a);
-                }
-            }
-            state.allocations = next;
-        }
-    }
     state.total = actual;
     write(env, &state);
     if surplus != 0 || shortfall != 0 {
         Synced { surplus, shortfall }.publish(env);
     }
     (state, surplus, shortfall)
+}
+
+// ERC-4626의 가상 자산 1·가상 지분 10^6을 적용하고 U256으로 중간 곱셈을 보호함
+fn ratio(env: &Env, amount: i128, numerator: U256, denominator: U256, up: bool) -> i128 {
+    if amount < 0 {
+        panic_with_error!(env, Error::InvalidAmount);
+    }
+    let product = U256::from_u128(env, amount as u128).mul(&numerator);
+    let divisor = denominator;
+    let q = product.div(&divisor);
+    let q = if up && product != q.mul(&divisor) {
+        q.add(&U256::from_u128(env, 1))
+    } else {
+        q
+    };
+    q.to_u128()
+        .and_then(|n| i128::try_from(n).ok())
+        .unwrap_or_else(|| panic_with_error!(env, Error::Overflow))
+}
+fn shares(env: &Env, state: &Accounting, amount: i128, up: bool) -> i128 {
+    ratio(
+        env,
+        amount,
+        U256::from_u128(env, state.supply as u128).add(&U256::from_u128(env, SHARE_OFFSET as u128)),
+        U256::from_u128(env, state.total as u128).add(&U256::from_u128(env, 1)),
+        up,
+    )
+}
+fn assets(env: &Env, state: &Accounting, amount: i128) -> i128 {
+    ratio(
+        env,
+        amount,
+        U256::from_u128(env, state.total as u128).add(&U256::from_u128(env, 1)),
+        U256::from_u128(env, state.supply as u128).add(&U256::from_u128(env, SHARE_OFFSET as u128)),
+        false,
+    )
+}
+fn live(env: &Env) -> Accounting {
+    let mut state = read(env);
+    state.total = CollateralVault::total_assets(env.clone());
+    if state.total < 0 {
+        panic_with_error!(env, Error::TransferMismatch);
+    }
+    state
+}
+#[contractevent]
+pub struct ShareMinted {
+    pub owner: Address,
+    pub assets: i128,
+    pub shares: i128,
+}
+#[contractevent]
+pub struct ShareBurned {
+    pub owner: Address,
+    pub assets: i128,
+    pub shares: i128,
 }
 
 #[contract]
@@ -289,6 +301,7 @@ impl CollateralVault {
         write(
             &env,
             &Accounting {
+                supply: 0,
                 free: 0,
                 total: 0,
                 allocations: Vec::new(&env),
@@ -319,23 +332,82 @@ impl CollateralVault {
     pub fn total_assets(env: Env) -> i128 {
         token::Client::new(&env, &Self::asset(env.clone())).balance(&env.current_contract_address())
     }
+    // CV 자체가 비양도성 지분 토큰이며 소유자만 지분을 보유함
+    pub fn name(env: Env) -> String {
+        String::from_str(&env, "Radius Collateral Vault")
+    }
+    pub fn symbol(env: Env) -> String {
+        String::from_str(&env, "rcVAULT")
+    }
+    pub fn decimals(env: Env) -> u32 {
+        token::Client::new(&env, &Self::asset(env.clone()))
+            .decimals()
+            .checked_add(6)
+            .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow))
+    }
+    pub fn total_supply(env: Env) -> i128 {
+        read(&env).supply
+    }
+    pub fn balance(env: Env, id: Address) -> i128 {
+        if id == Self::owner(env.clone()) {
+            read(&env).supply
+        } else {
+            0
+        }
+    }
+    pub fn free_shares(env: Env) -> i128 {
+        read(&env).free
+    }
+    pub fn allocated_shares(env: Env, market: Address) -> i128 {
+        let state = read(&env);
+        market_index(&state, &market)
+            .map(|i| state.allocations.get(i).unwrap().amount)
+            .unwrap_or(0)
+    }
+    pub fn convert_to_assets(env: Env, amount: i128) -> i128 {
+        assets(&env, &live(&env), amount)
+    }
+    pub fn convert_to_shares(env: Env, amount: i128) -> i128 {
+        shares(&env, &live(&env), amount, false)
+    }
+    pub fn preview_deposit(env: Env, amount: i128) -> i128 {
+        Self::convert_to_shares(env, amount)
+    }
+    pub fn preview_withdraw(env: Env, amount: i128) -> i128 {
+        shares(&env, &live(&env), amount, true)
+    }
+    // EVM CV와 같이 일반 전송을 금지하며 외부 burn으로 담보 검사를 우회할 수 없음
+    pub fn transfer(env: Env, _from: Address, _to: Address, _amount: i128) {
+        panic_with_error!(&env, Error::SharesNotTransferable);
+    }
+    pub fn transfer_from(env: Env, _spender: Address, _from: Address, _to: Address, _amount: i128) {
+        panic_with_error!(&env, Error::SharesNotTransferable);
+    }
     // 마지막으로 동기화한 장부 총액을 조회한다.
     pub fn recorded_total(env: Env) -> i128 {
         read(&env).total
     }
-    // 아직 시장에 잠기지 않은 장부상 자유 담보를 조회한다.
+    // 자유 지분의 현재 기초 자산 환산액을 내림 조회함
     pub fn unencumbered(env: Env) -> i128 {
-        read(&env).free
+        let state = live(&env);
+        assets(&env, &state, state.free)
     }
-    // 시장 주소별 담보 배정 목록을 반환한다.
+    // 외부 호환 API: 지분 배정을 현재 기초 자산 단위로 환산함 — 0가치 배정도 최종 검사 대상으로 유지
     pub fn allocations(env: Env) -> Vec<Allocation> {
-        read(&env).allocations
+        let state = live(&env);
+        let mut result = state.allocations.clone();
+        for i in 0..result.len() {
+            let mut a = result.get(i).unwrap();
+            a.amount = assets(&env, &state, a.amount);
+            result.set(i, a);
+        }
+        result
     }
     // 특정 시장에 배정된 수량을 반환한다. 배정이 없으면 0이다.
     pub fn allocation(env: Env, market: Address) -> i128 {
-        let state = read(&env);
+        let state = live(&env);
         market_index(&state, &market)
-            .map(|i| state.allocations.get(i).unwrap().amount)
+            .map(|i| assets(&env, &state, state.allocations.get(i).unwrap().amount))
             .unwrap_or(0)
     }
     // 저장 상태를 읽어 TTL을 연장한다. 자산 이동이나 포지션 개시는 하지 않는다.
@@ -353,6 +425,10 @@ impl CollateralVault {
         let owner = Self::owner(env.clone());
         owner.require_auth();
         let (mut state, _, _) = sync(&env);
+        let minted = shares(&env, &state, amount, false);
+        if minted == 0 {
+            panic_with_error!(&env, Error::ZeroShares);
+        }
         let total = add(&env, state.total, amount);
         let client = token::Client::new(&env, &Self::asset(env.clone()));
         client.transfer(&owner, &env.current_contract_address(), &amount);
@@ -360,7 +436,14 @@ impl CollateralVault {
             panic_with_error!(&env, Error::TransferMismatch);
         }
         state.total = total;
-        state.free = add(&env, state.free, amount);
+        state.supply = add(&env, state.supply, minted);
+        state.free = add(&env, state.free, minted);
+        ShareMinted {
+            owner,
+            assets: amount,
+            shares: minted,
+        }
+        .publish(&env);
         write(&env, &state);
         movement(&env, "deposited", None, None, amount);
     }
@@ -372,11 +455,19 @@ impl CollateralVault {
         let owner = Self::owner(env.clone());
         owner.require_auth();
         let (mut state, _, _) = sync(&env);
-        if amount > state.free {
+        let burned = shares(&env, &state, amount, true);
+        if burned > state.free {
             panic_with_error!(&env, Error::InsufficientFree);
         }
-        state.free -= amount;
+        state.free -= burned;
+        state.supply -= burned;
         state.total -= amount;
+        ShareBurned {
+            owner: owner.clone(),
+            assets: amount,
+            shares: burned,
+        }
+        .publish(&env);
         // 이 실제 토큰 전송에서 SAC 승인·동결 또는 지분 수령 정책이 적용된다.
         token::Client::new(&env, &Self::asset(env.clone())).transfer(
             &env.current_contract_address(),
@@ -388,6 +479,39 @@ impl CollateralVault {
         }
         write(&env, &state);
         movement(&env, "withdrawn", None, Some(owner), amount);
+    }
+    // 자유 CV 지분을 내림 환산해 반환함 — 0자산 지분도 소각 가능하며 Router 최종 검사는 필수
+    pub fn redeem(env: Env, amount: i128) {
+        Self::router(env.clone()).require_auth();
+        let owner = Self::owner(env.clone());
+        owner.require_auth();
+        positive(&env, amount);
+        let (mut state, _, _) = sync(&env);
+        if amount > state.free {
+            panic_with_error!(&env, Error::InsufficientFree);
+        }
+        let returned = assets(&env, &state, amount);
+        state.free -= amount;
+        state.supply -= amount;
+        state.total -= returned;
+        if returned > 0 {
+            token::Client::new(&env, &Self::asset(env.clone())).transfer(
+                &env.current_contract_address(),
+                &owner,
+                &returned,
+            );
+        }
+        if Self::total_assets(env.clone()) != state.total {
+            panic_with_error!(&env, Error::TransferMismatch);
+        }
+        write(&env, &state);
+        ShareBurned {
+            owner: owner.clone(),
+            assets: returned,
+            shares: amount,
+        }
+        .publish(&env);
+        movement(&env, "redeemed", None, Some(owner), returned);
     }
     // 고정 Router와 소유자 승인으로 자유 담보를 등록 시장에 배정한다. 활성 배정은 최대 10개다.
     pub fn lock(env: Env, market: Address, amount: i128) {
@@ -401,12 +525,13 @@ impl CollateralVault {
             panic_with_error!(&env, Error::UnknownMarket);
         }
         let (mut state, _, _) = sync(&env);
-        if amount > state.free {
+        let locked = shares(&env, &state, amount, true);
+        if locked > state.free {
             panic_with_error!(&env, Error::InsufficientFree);
         }
         if let Some(i) = market_index(&state, &market) {
             let mut a = state.allocations.get(i).unwrap();
-            a.amount = add(&env, a.amount, amount);
+            a.amount = add(&env, a.amount, locked);
             state.allocations.set(i, a);
         } else {
             if state.allocations.len() >= MAX_ALLOCATIONS {
@@ -422,11 +547,11 @@ impl CollateralVault {
                 i,
                 Allocation {
                     market: market.clone(),
-                    amount,
+                    amount: locked,
                 },
             );
         }
-        state.free -= amount;
+        state.free -= locked;
         write(&env, &state);
         movement(&env, "locked", Some(market), None, amount);
     }
@@ -434,13 +559,19 @@ impl CollateralVault {
     pub fn unlock(env: Env, market: Address) {
         market_auth(&env, &market);
         let (mut state, _, _) = sync(&env);
-        // Full clawback may already have removed the zero allocation.
+        // 회수로 가치가 0이 되어도 지분 배정은 유지되므로 상환 시 해제함
         if let Some(i) = market_index(&state, &market) {
             let a = state.allocations.get(i).unwrap();
             state.allocations.remove(i);
             state.free = add(&env, state.free, a.amount);
             write(&env, &state);
-            movement(&env, "released", Some(market), None, a.amount);
+            movement(
+                &env,
+                "released",
+                Some(market),
+                None,
+                assets(&env, &state, a.amount),
+            );
         }
     }
     // 해당 시장의 승인으로 그 배정분 한도에서 수령자에게 실제 토큰을 전송한다. 다른 시장 담보는 건드리지 않는다.
@@ -461,16 +592,24 @@ impl CollateralVault {
         let i = market_index(&state, &market)
             .unwrap_or_else(|| panic_with_error!(&env, Error::InsufficientAllocation));
         let mut a = state.allocations.get(i).unwrap();
-        if amount > a.amount {
+        let burned = shares(&env, &state, amount, true);
+        if burned > a.amount {
             panic_with_error!(&env, Error::InsufficientAllocation);
         }
-        a.amount -= amount;
+        a.amount -= burned;
         if a.amount == 0 {
             state.allocations.remove(i);
         } else {
             state.allocations.set(i, a);
         }
         state.total -= amount;
+        state.supply -= burned;
+        ShareBurned {
+            owner: Self::owner(env.clone()),
+            assets: amount,
+            shares: burned,
+        }
+        .publish(&env);
         // 이 실제 토큰 전송에서 SAC 승인·동결 또는 지분 수령 정책이 적용된다.
         token::Client::new(&env, &Self::asset(env.clone())).transfer(
             &env.current_contract_address(),

@@ -332,6 +332,8 @@ pub trait Collateral {
     fn allocations(e: Env) -> Vec<VaultAllocation>;
     fn deposit(e: Env, amount: i128);
     fn withdraw(e: Env, amount: i128);
+    // CV 지분 수량을 지정해 환매하며 Router 최종 검사 경로에서만 호출함
+    fn redeem(e: Env, amount: i128);
     fn lock(e: Env, market: Address, amount: i128);
     fn unlock(e: Env, market: Address);
     fn seize(e: Env, market: Address, recipient: Address, amount: i128);

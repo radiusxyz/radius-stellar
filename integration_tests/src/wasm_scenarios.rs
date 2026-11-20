@@ -13,7 +13,7 @@ use radius_repo_types::Position;
 // 실패 전후 비교할 현금·담보·지분 잔고, 회계 합계, 포지션이다. TTL·실행 비용은 이 스냅샷에 포함하지 않는다.
 struct Snapshot {
     balances: [i128; 10],
-    vault: [i128; 4],
+    vault: [i128; 7],
     position: Option<Position>,
 }
 // 검증에 필요한 업무 상태를 실제 계약에서 읽는다. 실패 호출 전·후에 수집해 부분 반영 여부를 비교한다.
@@ -40,6 +40,9 @@ fn snapshot(f: &F) -> Snapshot {
             cv.unencumbered(),
             cv.allocation(&f.m),
             lv.outstanding(),
+            cv.total_supply(),
+            cv.free_shares(),
+            cv.allocated_shares(&f.m),
         ],
         position: f.market().position(&f.a),
     }
@@ -143,6 +146,9 @@ mod accounting {
         let lender_shares = lv.balance(&f.b);
         let borrower_cash = cash.balance(&f.a);
         f.open();
+        assert_eq!(cv.total_supply(), 10_000_000_000);
+        assert_eq!(cv.balance(&f.a), cv.total_supply());
+        assert_eq!(cv.allocated_shares(&f.m), cv.total_supply());
         assert_eq!(cash.balance(&f.a), borrower_cash + 9000);
         assert_eq!(cash.balance(&f.lv), 91000);
         assert_eq!(lv.outstanding(), 9090);
@@ -164,6 +170,7 @@ mod accounting {
         assert_eq!(cv.unencumbered(), 10000);
         RepoRouterClient::new(&f.e, &f.router).withdraw(&f.a, &f.m, &10000);
         assert_eq!(cv.recorded_total(), 0);
+        assert_eq!(cv.total_supply(), 0);
         assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.a), 1_000_000);
     }
 }
@@ -302,4 +309,39 @@ mod scenarios {
             );
         }
     }
+}
+
+// 전체 WASM: 상환 후 CV 지분 전액 환매는 Router 최종 검사를 거치며 실제 담보와 지분 공급을 정리함
+#[test]
+fn cv_share_redemption_after_repayment_and_final_health_rollback() {
+    let f = F::wasm();
+    let cv = CollateralVaultClient::new(&f.e, &f.cv);
+    let r = RepoRouterClient::new(&f.e, &f.router);
+    r.open(
+        &f.a,
+        &f.m,
+        &11000,
+        &10000,
+        &9000,
+        &f.market().config().params.maturity,
+    );
+    assert_eq!(cv.free_shares(), 1_000_000_000);
+    // 독립 회수 거래 후 미건전 상태에서 자유 지분 환매를 시도하면 소각·자산 전송이 모두 취소됨
+    token::StellarAssetClient::new(&f.e, &f.coll).clawback(&f.cv, &3000);
+    let before = snapshot(&f);
+    assert!(r.try_redeem(&f.a, &f.m, &1_000_000).is_err());
+    assert_eq!(snapshot(&f), before);
+    f.e.ledger()
+        .set_timestamp(f.market().config().params.maturity);
+    f.market().repay(&f.a, &f.a);
+    assert_eq!(cv.allocated_shares(&f.m), 0);
+    let remaining = cv.total_supply();
+    let claim = cv.convert_to_assets(&remaining);
+    let before_cash = token::Client::new(&f.e, &f.coll).balance(&f.a);
+    r.redeem(&f.a, &f.m, &remaining);
+    assert_eq!(cv.total_supply(), 0);
+    assert_eq!(
+        token::Client::new(&f.e, &f.coll).balance(&f.a),
+        before_cash + claim
+    );
 }

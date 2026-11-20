@@ -171,19 +171,27 @@ impl Fixture {
         self.lock(&self.m1, 100);
         self.lock(&self.m5, 150);
     }
-    // 모든 할당이 양수이고 자유 잔고+할당 합계=장부 총액=실제 잔고이며 할당 수가 10 이하인지 검사한다.
+    // 자유·잠금 지분 합계=공급량, 환산 자산 합계≤실제 잔고, 배정 수≤10 검사
     fn assert_invariants(&self) {
         let c = self.client();
         let sum: i128 = c
             .allocations()
             .iter()
             .map(|a| {
-                assert!(a.amount > 0);
+                assert!(a.amount >= 0);
                 a.amount
             })
             .sum();
         assert!(c.unencumbered() >= 0);
-        assert_eq!(c.unencumbered() + sum, c.recorded_total());
+        // 내림·가상 지분의 몫 때문에 자산 환산 합계는 실제 자산 이하임
+        assert!(c.unencumbered() + sum <= c.total_assets());
+        let locked: i128 = c
+            .allocations()
+            .iter()
+            .map(|a| c.allocated_shares(&a.market))
+            .sum();
+        assert_eq!(c.free_shares() + locked, c.total_supply());
+        assert_eq!(c.balance(&self.owner), c.total_supply());
         assert_eq!(c.recorded_total(), c.total_assets());
         assert!(c.allocations().len() <= MAX_ALLOCATIONS);
     }
@@ -231,52 +239,43 @@ fn controller_cannot_take_other_market_or_exceed_allocation() {
     f.assert_invariants();
 }
 
-// [유형: 계약 단위 · Mock 의존성]
-// 검증 대상: 회수 손실을 자유 잔액부터 차감한 뒤 비례 배분하며 재동기화가 추가 손실을 만들지 않는지 확인한다.
-// 사전 조건: 자유 잔고 50과 할당 100·150이 있는 볼트를 준비한다.
-// 실행: 발행자가 80을 회수한 뒤 sync_balance를 두 번 실행한다.
-// 기대 결과: 자유 잔고를 먼저 소진하고 할당은 88·132가 되며 두 번째 동기화는 손실을 다시 반영하지 않는다.
+// 회수 시 자유·잠금 지분 수량은 유지되고 모든 지분의 환산 가치가 하락함
 #[test]
-fn clawback_free_first_then_pro_rata_and_sync_idempotent() {
+fn clawback_reprices_all_shares_and_sync_is_idempotent() {
     let f = Fixture::new();
     f.fund();
     token::StellarAssetClient::new(&f.env, &f.asset).clawback(&f.vault, &80);
     f.env.mock_auths(&[]);
     assert_eq!(f.client().sync_balance(), (0, 80));
-    assert_eq!(f.client().unencumbered(), 0);
-    assert_eq!(f.client().allocation(&f.m1), 88);
-    assert_eq!(f.client().allocation(&f.m5), 132);
+    assert_eq!(f.client().unencumbered(), 36);
+    assert_eq!(f.client().allocation(&f.m1), 73);
+    assert_eq!(f.client().allocation(&f.m5), 110);
+    assert_eq!(f.client().total_supply(), 300_000_000);
     assert_eq!(f.client().sync_balance(), (0, 0));
     f.assert_invariants();
 }
 
-// [유형: 계약 단위 · Mock 의존성 · 회계·반올림]
-// 검증 대상: 직접 기부와 전액 회수 후 자유 잔액·배정분·실제 잔고의 정합성을 확인한다.
-// 사전 조건: 총액 300의 볼트에 자유 잔고와 두 마켓 할당이 있다.
-// 실행: 7을 직접 전송해 잉여를 반영한 뒤 총액 307을 전부 회수한다.
-// 기대 결과: 잉여는 자유 잔고에 더해지고 전액 회수 후 총액·자유 잔고·할당이 모두 0이 된다.
+// 기부는 기존 지분 가치를 높이며 전액 회수 후에도 잠금 지분과 검사 대상은 유지됨
 #[test]
 fn donations_and_full_clawback_preserve_exact_accounting() {
     let f = Fixture::new();
     f.fund();
     token::Client::new(&f.env, &f.asset).transfer(&f.owner, &f.vault, &7);
     assert_eq!(f.client().sync_balance(), (7, 0));
-    assert_eq!(f.client().unencumbered(), 57);
+    assert_eq!(f.client().unencumbered(), 51);
     token::StellarAssetClient::new(&f.env, &f.asset).clawback(&f.vault, &307);
     f.client().sync_balance();
-    assert_eq!(f.client().allocations().len(), 0);
+    assert_eq!(f.client().allocations().len(), 2);
+    assert_eq!(f.client().allocation(&f.m1), 0);
+    assert_eq!(f.client().total_supply(), 300_000_000);
     f.assert_invariants();
     f.env.mock_auths(&[]);
     MarketClient::new(&f.env, &f.m1).unlock(&f.vault, &f.m1);
 }
 
-// [유형: 계약 단위 · Mock 의존성 · 회계·반올림]
-// 검증 대상: 손실 배분 반올림 동률을 시장 순서로 결정하고 잔여 최소 단위가 유실되지 않는지 확인한다.
-// 사전 조건: 총액 3 중 두 마켓에 각각 1씩 할당한다.
-// 실행: 발행자가 2를 회수해 비례 손실의 반올림 동률을 만든다.
-// 기대 결과: 주소 순서로 손실을 배분하고 남은 총액 1이 장부에서 유실되지 않는다.
+// 최소 단위 미만의 환산액은 내림하며 원본 지분 수량은 유실하지 않음
 #[test]
-fn rounding_ties_use_market_order_and_do_not_create_dust() {
+fn share_conversion_rounds_down_without_destroying_shares() {
     let f = Fixture::new();
     f.client().deposit(&3);
     f.lock(&f.m5, 1);
@@ -414,6 +413,8 @@ fn router_final_failure_reverts_deposit_lock_and_position() {
     let r = RouterClient::new(&f.env, &f.router);
     assert!(r.try_open(&f.vault, &f.m1, &f.owner, &100, &true).is_err());
     assert_eq!(f.client().total_assets(), 0);
+    assert_eq!(f.client().total_supply(), 0);
+    assert_eq!(f.client().free_shares(), 0);
     assert_eq!(f.client().allocation(&f.m1), 0);
     assert_eq!(r.position(&f.owner), 0);
     assert_eq!(
@@ -483,10 +484,10 @@ fn withdraw_syncs_external_loss_and_rejects_invalid_or_locked_amounts() {
         assert!(f.client().try_withdraw(&amount).is_err());
     }
     token::StellarAssetClient::new(&f.env, &f.asset).clawback(&f.vault, &60);
-    assert!(f.client().try_withdraw(&1).is_err());
+    assert!(f.client().try_withdraw(&41).is_err());
     // 실패한 인출은 내부 동기화도 되돌린다. 별도 sync_balance를 호출해 회수 손실을 확정 반영한다.
     f.client().sync_balance();
-    assert_eq!(f.client().unencumbered(), 0);
+    assert_eq!(f.client().unencumbered(), 40);
     f.assert_invariants();
 }
 
@@ -520,7 +521,7 @@ fn permissionless_keeper_extends_accounting_and_instance_ttl() {
 // 검증 대상: 무작위 동작 시퀀스에서 동기화 후 실제 잔고·장부 합계·배정 불변식이 유지되는지 검사한다.
 // 사전 조건: 서로 다른 고정 시드 1,000개에 대해 볼트와 두 할당을 새로 만든다.
 // 실행: 각 시드에서 기부·회수·예치·인출·추가 잠금 중 12개 동작을 수행하고 매번 동기화한다.
-// 기대 결과: 자유 잔고+할당 합계=장부 총액=실제 잔고가 유지되고 재동기화는 추가 변화를 만들지 않는다.
+// 기대 결과: 지분 보존·자산 환산 상한이 유지되고 재동기화는 추가 변화를 만들지 않음
 #[test]
 fn randomized_sequences_preserve_i1_and_i2_after_each_sync() {
     // 재현 가능한 시드 1,000개마다 독립 환경을 만들고 12번의 상태 변경을 검사한다.
@@ -569,6 +570,9 @@ fn randomized_sequences_preserve_i1_and_i2_after_each_sync() {
 struct ShareToken;
 #[contractimpl]
 impl ShareToken {
+    pub fn decimals(_env: Env) -> u32 {
+        13
+    }
     pub fn seed(env: Env, owner: Address, amount: i128) {
         env.storage().persistent().set(&owner, &amount);
     }
@@ -648,4 +652,131 @@ fn missing_accounting_fails_closed_instead_of_reinitializing_balances() {
     assert!(f.client().try_sync_balance().is_err());
     assert!(f.client().try_withdraw(&1).is_err());
     assert_eq!(f.client().total_assets(), 300);
+}
+
+// 최소 예치도 6자리 offset 지분을 발행하며 자유 지분 환매 후 공급과 잔고가 0이 됨
+#[test]
+fn shares_mint_burn_and_metadata_match_underlying_plus_six() {
+    let f = Fixture::new();
+    let c = f.client();
+    assert_eq!(c.decimals(), 13);
+    assert_eq!(c.symbol(), String::from_str(&f.env, "rcVAULT"));
+    assert_eq!(
+        c.name(),
+        String::from_str(&f.env, "Radius Collateral Vault")
+    );
+    assert_eq!(c.preview_deposit(&1), 1_000_000);
+    c.deposit(&1);
+    assert_eq!(c.balance(&f.owner), 1_000_000);
+    assert_eq!(c.balance(&Address::generate(&f.env)), 0);
+    assert_eq!(c.convert_to_assets(&1_000_000), 1);
+    assert_eq!(c.preview_withdraw(&1), 1_000_000);
+    c.redeem(&1_000_000);
+    assert_eq!(c.total_assets(), 0);
+    assert_eq!(c.total_supply(), 0);
+}
+
+// 잠금 지분은 전송·직접 환매로 우회할 수 없고 해제된 지분만 소각 가능함
+#[test]
+fn locked_shares_cannot_transfer_or_redeem_and_require_router_auth() {
+    let f = Fixture::new();
+    f.fund();
+    let c = f.client();
+    assert_eq!(c.allocated_shares(&f.m1), 100_000_000);
+    assert!(c.try_redeem(&50_000_001).is_err());
+    assert!(c
+        .try_transfer(&f.owner, &Address::generate(&f.env), &1)
+        .is_err());
+    assert!(c
+        .try_transfer_from(&f.owner, &f.owner, &f.owner, &1)
+        .is_err());
+    f.env.mock_auths(&[]);
+    assert!(c.try_redeem(&1).is_err());
+    f.env.mock_all_auths();
+    c.redeem(&50_000_000);
+    assert_eq!(c.total_supply(), 250_000_000);
+    assert_eq!(c.allocation(&f.m1), 100);
+    assert_eq!(c.allocation(&f.m5), 150);
+}
+
+// 기부 후 발행은 내림·출금 소각은 올림이며 가상 지분 몫이 전액 환매 후 남을 수 있음
+#[test]
+fn donation_reprices_locked_shares_and_full_redeem_retains_virtual_dust() {
+    let f = Fixture::new();
+    let c = f.client();
+    c.deposit(&100);
+    f.lock(&f.m1, 50);
+    token::Client::new(&f.env, &f.asset).transfer(&f.owner, &f.vault, &101);
+    assert_eq!(c.allocation(&f.m1), 100);
+    assert_eq!(c.convert_to_shares(&1), 500_000);
+    assert_eq!(c.preview_withdraw(&1), 500_000);
+    MarketClient::new(&f.env, &f.m1).unlock(&f.vault, &f.m1);
+    c.redeem(&c.total_supply());
+    assert_eq!(c.total_supply(), 0);
+    assert_eq!(c.total_assets(), 1);
+    assert_eq!(c.unencumbered(), 0);
+}
+
+// 초기 기부로 환산 지분이 0이면 예치 자체를 거절하여 자산만 잃는 경우를 방지함
+#[test]
+fn donation_before_first_deposit_rejects_zero_shares() {
+    let f = Fixture::new();
+    token::Client::new(&f.env, &f.asset).transfer(&f.owner, &f.vault, &1_000_000);
+    token::StellarAssetClient::new(&f.env, &f.asset).mint(&f.owner, &1);
+    assert!(f.client().try_deposit(&1).is_err());
+    assert_eq!(f.client().total_supply(), 0);
+    assert_eq!(token::Client::new(&f.env, &f.asset).balance(&f.owner), 1);
+}
+
+// 공급량의 i128 경계를 넘는 발행은 토큰 전송까지 취소하며 U256 중간 곱셈은 안전하게 계산함
+#[test]
+fn share_supply_overflow_rejects_without_transferring_assets() {
+    let f = Fixture::new();
+    let amount = i128::MAX / SHARE_OFFSET;
+    token::StellarAssetClient::new(&f.env, &f.asset).mint(&f.owner, &(amount - 1_000_000));
+    f.client().deposit(&amount);
+    assert!(f.client().total_supply() > 0);
+    token::StellarAssetClient::new(&f.env, &f.asset).mint(&f.owner, &10);
+    let before = f.client().total_assets();
+    assert!(f.client().try_deposit(&10).is_err());
+    assert_eq!(f.client().total_assets(), before);
+    // 가상 지분을 더한 분모가 i128을 넘어도 U256 환산으로 기존 지분을 회수할 수 있음
+    let all = f.client().total_supply();
+    f.client().redeem(&all);
+    assert_eq!(f.client().total_supply(), 0);
+    assert_eq!(f.client().total_assets(), 0);
+}
+
+// 담보 전송 실패는 소각도 취소하며 전액 회수 후에는 0가치 지분을 해제·소각할 수 있음
+#[test]
+fn failed_redeem_rolls_back_shares_and_total_loss_shares_can_be_burned() {
+    let f = Fixture::new();
+    f.client().deposit(&100);
+    let admin = token::StellarAssetClient::new(&f.env, &f.asset);
+    admin.set_authorized(&f.owner, &false);
+    assert!(f.client().try_redeem(&100_000_000).is_err());
+    assert_eq!(f.client().total_supply(), 100_000_000);
+    assert_eq!(f.client().total_assets(), 100);
+    admin.clawback(&f.vault, &100);
+    f.client().redeem(&100_000_000);
+    assert_eq!(f.client().total_supply(), 0);
+}
+
+// 나누어떨어지지 않는 환산에서 예치 내림·출금 올림을 독립 정수식으로 검증함
+#[test]
+fn non_integral_share_conversion_rounding_protects_locked_balance() {
+    let f = Fixture::new();
+    let c = f.client();
+    c.deposit(&100);
+    token::Client::new(&f.env, &f.asset).transfer(&f.owner, &f.vault, &1);
+    assert_eq!(c.preview_deposit(&1), 101_000_000 / 102);
+    assert_eq!(c.preview_withdraw(&1), (101_000_000 + 101) / 102);
+    f.lock(&f.m1, 50);
+    let locked = c.allocated_shares(&f.m1);
+    let before = c.total_supply();
+    let burned = c.preview_withdraw(&1);
+    c.withdraw(&1);
+    assert_eq!(c.total_supply(), before - burned);
+    assert_eq!(c.allocated_shares(&f.m1), locked);
+    f.assert_invariants();
 }
