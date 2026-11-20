@@ -175,9 +175,9 @@ mod scenarios {
     // 검증 대상: 위 단계에는 하위 LV 지분만 존재하고 WTGXX는 최하단에 유지된다.
     // 사전 조건: 기초 마켓과 두 단계의 지분 담보·대여 현금을 모두 WASM으로 준비한다.
     // 실행: 세 포지션을 개시한 뒤 4단계 마켓을 생성하려 한다.
-    // 기대 결과: 원담보 10,000은 최하단에 유지되고 실제 깊이 3을 확인하며 4단계는 Depth 오류다.
+    // 기대 결과: 원담보는 최하단에 유지되고 4단계는 거부되며, 만기 종료 후 모든 채무·할당·지분은 0이다.
     #[test]
-    fn three_level_chain_keeps_base_tokens_at_bottom_and_rejects_fourth_level() {
+    fn three_level_chain_keeps_base_tokens_at_bottom_and_fully_unwinds() {
         let f = F::wasm();
         f.open();
         let mut params = f.market().config().params;
@@ -230,7 +230,7 @@ mod scenarios {
         assert_eq!(token.balance(&cv3), 0);
         let factory = MarketFactoryClient::new(&f.e, &f.factory);
         assert_eq!(factory.depth_of(&m3), 3);
-        params.collateral = lv3;
+        params.collateral = lv3.clone();
         params.collateral_market =
             MarketFactoryClient::new(&f.e, &f.factory).share_market(&params.collateral);
         params.borrow_ltv -= 100;
@@ -238,5 +238,68 @@ mod scenarios {
             factory.try_create_market(&radius_repo_types::MarketRequest::from(&params)),
             Err(Ok(radius_repo_types::Error::Depth.into()))
         );
+        // [전체 종료] 만기에서 기초 채무부터 상환하고, 다음 단계의 담보 지분을 해제한다.
+        // 각 환매 전 현금·총자산으로 예상 반환액과 최종 반올림 잔액까지 대조한다.
+        f.e.ledger().set_timestamp(params.maturity);
+        let cash_token = token::Client::new(&f.e, &f.cash);
+        let entries = [
+            (&f.m, &f.lv, &f.cv, &f.a, &f.b, 10000),
+            (&m2, &lv2, &cv2, &f.b, &f.third, 10000 * SHARE_SCALE),
+            (&m3, &lv3, &cv3, &f.third, &d, 10000 * SHARE_SCALE),
+        ];
+        for (market, vault, collateral_vault, borrower, lender, locked) in entries {
+            let m = radius_repo_market::RepoMarketClient::new(&f.e, market);
+            let lv = LendingVaultClient::new(&f.e, vault);
+            let cv = CollateralVaultClient::new(&f.e, collateral_vault);
+            let due = m.debtOf(borrower);
+            assert!(due > 0);
+            assert_eq!(lv.outstanding(), due);
+            assert_eq!(cv.allocation(market), locked);
+            let paid_before = cash_token.balance(borrower);
+            let received_before = cash_token.balance(vault);
+            m.repay(borrower, borrower);
+            assert_eq!(cash_token.balance(borrower), paid_before - due);
+            assert_eq!(cash_token.balance(vault), received_before + due);
+            assert_eq!(m.debtOf(borrower), 0);
+            assert_eq!(m.position(borrower), None);
+            assert_eq!(lv.outstanding(), 0);
+            assert_eq!(lv.totalBorrows(), 0);
+            assert_eq!(cv.allocation(market), 0);
+            assert_eq!(cv.unencumbered(), locked);
+            RepoRouterClient::new(&f.e, &f.router).withdraw(borrower, market, &locked);
+            assert_eq!(cv.recorded_total(), 0);
+            assert_eq!(cv.unencumbered(), 0);
+            assert_eq!(
+                token::Client::new(&f.e, &m.config().params.collateral).balance(collateral_vault),
+                0
+            );
+            // 상위 CV에 맡긴 지분은 해당 상위 대출 상환 후에만 돌아오므로 환매는 아래에서 따로 진행한다.
+            assert!(lv.balance(lender) <= lv.total_supply());
+        }
+        assert_eq!(token.balance(&f.a), 1_000_000);
+        for (vault, lender, deposited) in [
+            (&f.lv, &f.b, 100000),
+            (&lv2, &f.third, 20000),
+            (&lv3, &d, 20000),
+        ] {
+            let lv = LendingVaultClient::new(&f.e, vault);
+            let shares = lv.balance(lender);
+            assert_eq!(shares, deposited * SHARE_SCALE);
+            assert_eq!(lv.total_supply(), shares);
+            let before_assets = lv.total_assets();
+            let expected = lv.preview_redeem(&shares);
+            let before_cash = cash_token.balance(lender);
+            let received = lv.redeem(&shares, lender, lender, lender);
+            assert_eq!(received, expected);
+            assert_eq!(cash_token.balance(lender), before_cash + received);
+            assert_eq!(lv.balance(lender), 0);
+            assert_eq!(lv.total_supply(), 0);
+            assert_eq!(lv.total_assets(), before_assets - received);
+            assert_eq!(cash_token.balance(vault), before_assets - received);
+            assert!(
+                before_assets - received <= 1,
+                "가상 지분에 따른 반올림 잔액만 허용"
+            );
+        }
     }
 }
