@@ -153,7 +153,8 @@ impl MarketFactory {
     }
     // 대여자 승인과 자격을 검사하고 조건으로 주소를 계산해 시장·현금 볼트를 배포한다.
     // 재담보는 동일 Router·자산·만기·기초 담보 출처와 하위보다 낮은 LTV를 요구한다.
-    pub fn create_market(e: Env, request: MarketRequest) -> (Address, Address) {
+    // SDK가 WASM 명세에서 찾을 수 있도록 별칭 대신 실제 계약 타입을 노출한다.
+    pub fn create_market(e: Env, request: MarketParams) -> (Address, Address) {
         // 고정 대여자가 생성 요청과 하위 호출을 승인해야 한다.
         request.lender.require_auth();
         // 미승인 Factory는 배포 전에 차단하고, Registry 등록 시에도 재검사한다.

@@ -6,11 +6,11 @@ import {createHash} from 'node:crypto';
 import * as S from '@stellar/stellar-sdk';
 import {Engine, ROOT, units} from './engine.mjs';
 
-const dir=`${ROOT}out/testnet-flows-fixed-v1`;
+const dir=`${ROOT}out/testnet-flows-current-v2`;
 const json=x=>JSON.stringify(x,(_,v)=>typeof v==='bigint'?v.toString():v,2);
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 const specs=new Map();
-const modules=['collateral_vault','collateral_vault_factory','lending_vault','participant_registry','fixed_price_adapter','repo_router','repo_market','market_factory'];
+import {modules, deploymentOrder} from './deployment.mjs';
 
 class ReviewEngine extends Engine {
   constructor(options) {
@@ -57,7 +57,7 @@ catch(err){
   catch(error){if(error.code!=='ESRCH')throw error;}
   await unlink(lockPath);lock=await open(lockPath,'wx',0o600);await lock.writeFile(String(process.pid));
 }
-const e=await new ReviewEngine({directory:dir,deploymentNamespace:'radius-testnet-flows-fixed-v1'}).load();
+const e=await new ReviewEngine({directory:dir,deploymentNamespace:'radius-testnet-flows-current-v2'}).load();
 e.state.review??={startedAt:new Date().toISOString(),done:{},cases:[],checks:[],expectedRejections:[]};
 const r=e.state.review;
 const output=async()=>{
@@ -95,7 +95,7 @@ try {
   await step('bootstrap',()=>e.bootstrap());
   await step('verify-deployed-wasm',async()=>{
     for(const name of modules){const wasm=await readFile(`${ROOT}artifacts/radius_${name}.wasm`);assert.equal(createHash('sha256').update(wasm).digest('hex'),e.state.hashes[name]);}
-    for(const name of ['participant_registry','repo_router','fixed_price_adapter','collateral_vault_factory','market_factory']){
+    for(const name of deploymentOrder){
       const instance=await e.rpc.getContractInstance(e.state.contracts[name]);
       assert.equal(instance.executable().wasmHash().toString('hex'),e.state.hashes[name]);
     }

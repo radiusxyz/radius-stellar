@@ -11,14 +11,9 @@ const server = new S.rpc.Server(RPC);
 const json = value => JSON.stringify(value, (_, v) => typeof v === 'bigint' ? v.toString() : v, 2);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const roles = ['issuer', 'borrower', 'lender', 'liquidator'];
-const modules = ['collateral_vault','collateral_vault_factory','lending_vault','participant_registry','fixed_price_adapter','repo_router','repo_market','market_factory'];
-export function units(value) {
-  if (!/^(0|[1-9]\d*)(\.\d{1,7})?$/.test(String(value))) throw new Error('수량은 양수 소수점 7자리 이내로 입력하세요.');
-  const [a,b=''] = String(value).split('.');
-  const n = BigInt(a)*10000000n + BigInt(b.padEnd(7,'0'));
-  if(n <= 0n || n > 1000000000000000000n) throw new Error('수량 범위를 확인하세요.');
-  return n;
-}
+import {units} from './amounts.mjs';
+export {units} from './amounts.mjs';
+import {DEPLOYMENT_VERSION, modules, deploymentOrder, bootstrapSettings, constructorConfigs, policyCalls} from './deployment.mjs';
 export function predictAddress(deployer,salt) {
   const preimage = S.xdr.HashIdPreimage.envelopeTypeContractId(new S.xdr.HashIdPreimageContractId({
     networkId:S.hash(Buffer.from(PASS)),
@@ -27,9 +22,9 @@ export function predictAddress(deployer,salt) {
   return S.StrKey.encodeContract(S.hash(preimage.toXDR()));
 }
 export class Engine {
-  constructor({directory=DIR,deploymentNamespace=process.env.CONSOLE_DEPLOYMENT_NAMESPACE || 'radius-console-fixed-v1'}={}) { this.directory=directory;this.deploymentNamespace=deploymentNamespace; }
+  constructor({directory=DIR,deploymentNamespace=process.env.CONSOLE_DEPLOYMENT_NAMESPACE || 'radius-console-current-v2',bootstrapConfig}={}) { this.directory=directory;this.deploymentNamespace=deploymentNamespace;this.bootstrapConfig=bootstrapConfig; }
   rpc = server;
-  state = { version:1, network:'testnet', rpcUrl:RPC, accounts:{}, contracts:{}, hashes:{}, markets:[], vaults:[], transactions:[], steps:{}, ready:false };
+  state = { version:DEPLOYMENT_VERSION, network:'testnet', rpcUrl:RPC, accounts:{}, contracts:{}, hashes:{}, markets:[], vaults:[], transactions:[], steps:{}, ready:false };
   keys = {};
   clients = new Map();
   async load() {
@@ -43,12 +38,12 @@ export class Engine {
   async record(item) { this.state.transactions.unshift(item); await this.save(); }
   async finish(tx,item) {
     tx.sign(this.keys[item.actor]); item.hash=tx.hash().toString('hex');item.timeBounds=tx.timeBounds;item.sequence=tx.sequence;item.source=tx.source;item.status='submitting';await this.save();
-    const response=await server.sendTransaction(tx);
+    const response=await this.rpc.sendTransaction(tx);
     if(response.status==='ERROR') throw new Error(`거래 제출 거부: ${response.errorResult?.toXDR('base64') || response.status}`);
     if(response.status==='TRY_AGAIN_LATER') throw new Error('RPC 혼잡: 거래 해시를 재조회한 뒤 다시 시도하세요.');
     item.status='pending';await this.save();
     for(let i=0;i<90;i++) {
-      const result=await server.getTransaction(item.hash);
+      const result=await this.rpc.getTransaction(item.hash);
       if(result.status==='SUCCESS') {
         item.status='success';item.ledger=result.ledger;item.confirmedAt=new Date().toISOString();
         item.returnValue=result.returnValue ? S.scValToNative(result.returnValue) : null;
@@ -63,12 +58,12 @@ export class Engine {
     const item={id:randomBytes(12).toString('hex'),label,actor,status:'simulating',createdAt:new Date().toISOString()};
     await this.record(item);
     try {
-      const account=await server.getAccount(this.keys[actor].publicKey());
+      const account=await this.rpc.getAccount(this.keys[actor].publicKey());
       let builder=new S.TransactionBuilder(account,{fee:'10000',networkPassphrase:PASS}).setTimeout(300);
       for(const op of ops)builder.addOperation(op);
       let tx=builder.build();
       if(soroban) {
-        const sim=await server.simulateTransaction(tx,undefined,'record_allow_nonroot');
+        const sim=await this.rpc.simulateTransaction(tx,undefined,'record_allow_nonroot');
         if(!S.rpc.Api.isSimulationSuccess(sim)) throw new Error(`시뮬레이션 실패: ${sim.error || '복구 또는 자원 확인 필요'}`);
         item.simulation={minResourceFee:sim.minResourceFee,latestLedger:sim.latestLedger};
         if(sim.result)for(let i=0;i<sim.result.auth.length;i++) {
@@ -96,7 +91,6 @@ export class Engine {
   }
   async invoke(id,method,args={},actor='borrower',label=method,signers=[actor]) {
     const c=await this.client(id);
-    if(method==='repay_accrued_at')try{c.spec.getFunc(method);}catch{throw new Error('현재 시장은 이자 계산 시각 고정 상환을 지원하지 않는 이전 배포입니다. 최신 계약으로 생성한 시장에서 실행하세요.');}
     const result=await this.transact(label,actor,[new S.Contract(id).call(method,...c.spec.funcArgsToScVals(method,args))],true,signers);
     return result.returnValue ? c.spec.funcResToNative(method,result.returnValue) : null;
   }
@@ -109,20 +103,45 @@ export class Engine {
       throw new Error('기존 PriceAdapter 배포 상태입니다. 기존 시장은 그대로 유지됩니다. FixedPriceAdapter 신규 배포는 별도 directory와 deploymentNamespace의 Engine으로 실행하세요.');
     }
 
-    if(this.state.ready && this.state.markets.every(m=>m.collateralVault))return;
+    if(this.state.version!==DEPLOYMENT_VERSION)throw new Error('이전 ABI 배포 상태입니다. 별도 directory와 deploymentNamespace에서 새로 배포하세요. 기존 키·마켓은 덮어쓰지 않습니다.');
+    let input=this.bootstrapConfig;
+    if(!input&&process.env.CONSOLE_BOOTSTRAP_CONFIG)input=JSON.parse(await readFile(process.env.CONSOLE_BOOTSTRAP_CONFIG,'utf8'));
+    input??=this.state.bootstrapInput;
+    const settings=bootstrapSettings(input);
+    const fingerprint=createHash('sha256').update(json(settings)).digest('hex');
+    if(this.state.bootstrapFingerprint&&this.state.bootstrapFingerprint!==fingerprint)throw Error('초기 배포 설정이 변경되었습니다. 별도 배포 디렉터리를 사용하세요.');
+    if(this.state.deploymentNamespace&&this.state.deploymentNamespace!==this.deploymentNamespace)throw Error('배포 namespace가 저장된 상태와 다릅니다.');
     for(const item of this.state.transactions.filter(t=>['pending','submitting'].includes(t.status))) {
       await this.recheck(item.hash);
       if(['pending','submitting'].includes(item.status))throw new Error(`미확정 거래를 먼저 확인하세요: ${item.hash}`);
     }
+    for(const role of roles)if(this.state.accounts[role]&&this.keys[role]?.publicKey()!==this.state.accounts[role])throw Error('저장된 계정과 로컬 키가 일치하지 않습니다. 기존 배포 키를 복구하세요.');
     for(const role of roles)if(!this.keys[role])this.keys[role]=S.Keypair.random();
     await writeFile(`${this.directory}/keys.json`,json(Object.fromEntries(roles.map(r=>[r,this.keys[r].secret()]))),{mode:0o600});
-    this.state.accounts=Object.fromEntries(roles.map(r=>[r,this.keys[r].publicKey()]));await this.save();
+    this.state.accounts=Object.fromEntries(roles.map(r=>[r,this.keys[r].publicKey()]));
+    const assets={cash:new S.Asset('RCASH',this.state.accounts.issuer),collateral:new S.Asset('RCOLL',this.state.accounts.issuer)};
+    for(const [name,asset] of Object.entries(assets))this.state.contracts[name]=asset.contractId(PASS);
+    for(const name of deploymentOrder)this.state.contracts[name]=predictAddress(this.state.accounts.issuer,S.hash(Buffer.from(`${this.deploymentNamespace}:${name}`)));
+    const c=this.state.contracts, binaries={},specs={},hashes={};
+    // 실제 WASM 명세로 전체 생성자·정책 인자를 먼저 검증한다. 실패하면 자금을 전송하지 않는다.
+    for(const name of modules) {
+      binaries[name]=await readFile(`${ROOT}artifacts/radius_${name}.wasm`);
+      specs[name]=await S.contract.Spec.fromWasm(binaries[name]);
+      hashes[name]=createHash('sha256').update(binaries[name]).digest('hex');
+      if(this.state.hashes[name]&&this.state.hashes[name]!==hashes[name])throw Error(`${name} WASM이 기존 배포와 다릅니다. 새 배포 디렉터리를 사용하세요.`);
+    }
+    const configs=constructorConfigs(this.state.accounts,c,hashes,settings);
+    for(const name of deploymentOrder)specs[name].funcArgsToScVals('__constructor',configs[name]);
+    const policies=policyCalls(c,this.state.accounts,settings);
+    for(const [,id,method,args] of policies)specs[deploymentOrder.find(name=>c[name]===id)].funcArgsToScVals(method,args);
+    this.state.bootstrapInput=input;this.state.bootstrapFingerprint=fingerprint;this.state.deploymentNamespace=this.deploymentNamespace;
+    await this.save();
+    if(this.state.ready&&this.state.markets.every(m=>m.collateralVault&&m.shareDecimals!==undefined))return;
     for(const role of roles)await this.once(`fund-${role}`,async()=>{
-      try { await server.getAccount(this.keys[role].publicKey()); }
+      try { await this.rpc.getAccount(this.keys[role].publicKey()); }
       catch { const res=await fetch(`https://friendbot.stellar.org?addr=${this.keys[role].publicKey()}`);if(!res.ok)throw new Error(`Friendbot ${role}: ${res.status}`);await res.json(); }
     });
     await this.once('flags',()=>this.transact('mock 발행자 승인·동결·회수 플래그','issuer',[S.Operation.setOptions({setFlags:S.AuthRequiredFlag|S.AuthRevocableFlag|S.AuthClawbackEnabledFlag})],false));
-    const assets={cash:new S.Asset('RCASH',this.state.accounts.issuer),collateral:new S.Asset('RCOLL',this.state.accounts.issuer)};
     for(const [name,asset] of Object.entries(assets)) {
       this.state.contracts[name]=asset.contractId(PASS);
       await this.once(`sac-${name}`,()=>this.transact(`${name} SAC 배포`,'issuer',[S.Operation.createStellarAssetContract({asset})]));
@@ -133,33 +152,13 @@ export class Engine {
       }
     }
     for(const name of modules)await this.once(`upload-${name}`,async()=>{
-      const wasm=await readFile(`${ROOT}artifacts/radius_${name}.wasm`);
-      const hash=createHash('sha256').update(wasm).digest('hex');
-      await this.transact(`${name} WASM 업로드`,'issuer',[S.Operation.uploadContractWasm({wasm})]);this.state.hashes[name]=hash;
+      await this.transact(`${name} WASM 업로드`,'issuer',[S.Operation.uploadContractWasm({wasm:binaries[name]})]);this.state.hashes[name]=hashes[name];
     });
-    const names=['participant_registry','repo_router','fixed_price_adapter','collateral_vault_factory','market_factory'];
-    for(const name of names) {
-      const salt=S.hash(Buffer.from(`${this.deploymentNamespace}:${name}`));
-      this.state.contracts[name]=predictAddress(this.state.accounts.issuer,salt);
-    }
-    await this.save();const c=this.state.contracts;
-    const configs={
-      participant_registry:{admin:this.state.accounts.issuer,factory:c.market_factory},
-      repo_router:{factory:c.market_factory,registry:c.participant_registry,vault_factory:c.collateral_vault_factory},
-      fixed_price_adapter:{config:{factory:c.market_factory,assets:[c.collateral,c.cash]}},
-      collateral_vault_factory:{wasm_hash:Buffer.from(this.state.hashes.collateral_vault,'hex'),router:c.repo_router,market_factory:c.market_factory},
-      market_factory:{router:c.repo_router,registry:c.participant_registry,vault_factory:c.collateral_vault_factory,adapter:c.fixed_price_adapter,market_hash:Buffer.from(this.state.hashes.repo_market,'hex'),vault_hash:Buffer.from(this.state.hashes.lending_vault,'hex'),base_assets:[c.collateral,c.cash],max_depth:3},
-    };
-    for(const name of names)await this.once(`deploy-${name}`,async()=>{
-      const wasm=await readFile(`${ROOT}artifacts/radius_${name}.wasm`);const spec=await S.contract.Spec.fromWasm(wasm);
-      await this.transact(`${name} 배포`,'issuer',[S.Operation.createCustomContract({address:new S.Address(this.state.accounts.issuer),salt:S.hash(Buffer.from(`${this.deploymentNamespace}:${name}`)),wasmHash:Buffer.from(this.state.hashes[name],'hex'),constructorArgs:spec.funcArgsToScVals('__constructor',configs[name])})]);
-    });
-    if(!this.state.markets.length)await this.createMarket({label:'기본 Repo',lender:'lender',holder:'borrower',duration:'86400'});
+    for(const name of deploymentOrder)await this.once(`deploy-${name}`,()=>this.transact(`${name} 배포`,'issuer',[S.Operation.createCustomContract({address:new S.Address(this.state.accounts.issuer),salt:S.hash(Buffer.from(`${this.deploymentNamespace}:${name}`)),wasmHash:Buffer.from(hashes[name],'hex'),constructorArgs:specs[name].funcArgsToScVals('__constructor',configs[name])})]));
+    for(const [step,id,method,args] of policies)await this.once(step,()=>this.invoke(id,method,args,'issuer',step));
+    if(!this.state.markets.length)await this.createMarket({label:'기본 Repo',lender:'lender',holder:'borrower',duration:String(Math.min(86400,settings.policy.maxTerm)),apr:Math.min(1200,settings.policy.maxApr)});
     // 시장 생성은 이미 확정됐지만 후속 승인·볼트 배포가 끊긴 경우 같은 시장에서 재개한다.
-    for(const m of this.state.markets)if(!m.collateralVault) {
-      await this.invoke(c.cash,'set_authorized',{id:m.lendingVault,authorize:true},'issuer','LendingVault 현금 수령 승인');
-      m.collateralVault=await this.ensureVault(m.holder,m.collateral);await this.save();
-    }
+    for(const m of this.state.markets)await this.finishMarketSetup(m);
     this.state.ready=true;await this.save();
   }
   async ensureVault(role,asset) {
@@ -175,23 +174,50 @@ export class Engine {
     if(id?.isOk) id=id.unwrap();
     this.state.vaults.push({id,owner,role,asset});await this.save();return id;
   }
+  async finishMarketSetup(m) {
+    await this.once(`cash-authorized-${m.id}`,()=>this.invoke(this.state.contracts.cash,'set_authorized',{id:m.lendingVault,authorize:true},'issuer','LendingVault 현금 수령 승인'));
+    if(!m.collateralVault)m.collateralVault=await this.ensureVault(m.holder,m.collateral);
+    m.assetDecimals=Number(await this.read(this.state.contracts.cash,'decimals'));
+    m.collateralDecimals=Number(await this.read(m.collateral,'decimals'));
+    m.shareDecimals=Number(await this.read(m.lendingVault,'decimals'));
+    await this.save();
+  }
   async createMarket(input) {
-    const yearBasisDays=Number(input.yearBasisDays ?? 360);
-    if(!Number.isSafeInteger(yearBasisDays)||yearBasisDays<1||yearBasisDays>4294967295)throw new Error('연간 일수 기준은 1~4294967295의 정수여야 합니다.');
-    const duration=Number(input.duration || 86400);
-    if(!Number.isSafeInteger(duration)||duration<60||duration>2592000)throw new Error('만기는 60초~30일 범위입니다.');
+    if(this.state.version!==DEPLOYMENT_VERSION)throw Error('이전 배포 ABI입니다. 현재 버전으로 새로 배포하세요.');
+    const c=this.state.contracts;
+    if(!c.protocol_config||!c.market_registry)throw Error('현재 ProtocolConfig·MarketRegistry 배포가 필요합니다.');
     const lender=input.lender || 'lender',holder=input.holder || 'borrower';
     if(!['borrower','lender','liquidator'].includes(lender)||!['borrower','lender','liquidator'].includes(holder)||lender===holder)throw new Error('서로 다른 대여자와 차입자를 선택하세요.');
     const lower=input.lowerMarket ? this.state.markets.find(m=>m.id===input.lowerMarket) : null;
     if(input.lowerMarket&&!lower)throw new Error('하위 시장을 찾을 수 없습니다.');
-    const collateral=lower?.lendingVault || this.state.contracts.collateral;
-    const now=Math.floor(Date.now()/1000);const maturity=lower ? Math.min(now+duration,Number(lower.maturity)) : now+duration;
-    const params={lender:this.state.accounts[lender],collateral,cash:this.state.contracts.cash,adapter:this.state.contracts.fixed_price_adapter||this.state.contracts.price_adapter,maturity:BigInt(maturity),rate_bps:1200,year_basis_days:yearBasisDays,borrow_ltv:9200,liquidation_ltv:9500,max_discount:200,notice:30n,ladder:60n,cure:60n,priority:30n,min_principal:1000000n};
-    const result=await this.invoke(this.state.contracts.market_factory,'create_market',{params},lender,'시장 + LendingVault 생성');
-    const [id,lendingVault]=result;const m={id,lendingVault,lender,holder,collateral,maturity,yearBasisDays,label:String(input.label||`Repo ${this.state.markets.length+1}`).slice(0,60),lowerMarket:lower?.id||null};
+    const policy=await this.read(c.protocol_config,'policy');
+    const lending=await this.read(c.protocol_config,'lending_policy',{asset:c.cash});
+    if(!lending)throw Error('대출 자산 정책이 등록되지 않았습니다.');
+    if(input.yearBasisDays!==undefined&&Number(input.yearBasisDays)!==Number(lending.day_count_basis))throw Error('이자 기준 일수는 관리자 ProtocolConfig 정책을 따릅니다.');
+    const ledger=await this.rpc.getLatestLedger();const now=Number(ledger.closeTime);
+    if(!Number.isSafeInteger(now)||now<=0)throw Error('현재 원장 시각을 확인할 수 없습니다.');
+    const lowerConfig=lower?await this.read(lower.id,'config'):null;
+    const depth=lower?Number(await this.read(c.market_factory,'depth_of',{market:lower.id}))+1:1;
+    if(depth>Number(policy.max_rehypothecation_depth))throw Error('최대 재담보 단계를 초과했습니다.');
+    const cap=await this.read(c.protocol_config,'borrow_ltv',{asset:c.collateral,depth});
+    if(cap===undefined||cap===null)throw Error('해당 단계의 LTV 상한이 없습니다.');
+    const borrowLtv=Number(input.borrowLtv??Math.min(Number(cap),lowerConfig?Number(lowerConfig.params.borrow_ltv)-1:Number(cap)));
+    if(!Number.isSafeInteger(borrowLtv)||borrowLtv<=0||borrowLtv>Number(cap)||(lowerConfig&&borrowLtv>=Number(lowerConfig.params.borrow_ltv)))throw Error('LTV 상한 또는 하위 마켓보다 낮은 LTV 조건을 확인하세요.');
+    const duration=Number(input.duration??86400);
+    if(!lower&&(!Number.isSafeInteger(duration)||duration<60||duration>Number(policy.max_term)))throw Error('만기는 60초부터 ProtocolConfig max_term 이내여야 합니다.');
+    const maturity=lower?Number(lowerConfig.params.maturity):now+duration;
+    if(maturity<=now||maturity-now>Number(policy.max_term))throw Error('하위 마켓 만기가 지났거나 최대 기간을 초과했습니다.');
+    const apr=Number(input.apr??1200), minFirstDrawBps=Number(input.minFirstDrawBps??1);
+    if(!Number.isSafeInteger(apr)||apr<=0||apr>Number(policy.max_apr))throw Error('APR 상한을 확인하세요.');
+    if(!Number.isSafeInteger(minFirstDrawBps)||minFirstDrawBps<1||minFirstDrawBps>10000)throw Error('첫 차입 비율은 1~10000 bps여야 합니다.');
+    let designated;
+    if(input.designatedBorrower){designated=this.state.accounts[input.designatedBorrower]||input.designatedBorrower;if(!S.StrKey.isValidEd25519PublicKey(designated)&&!S.StrKey.isValidContract(designated))throw Error('지정 차입자 주소를 확인하세요.');if(designated===this.state.accounts[lender])throw Error('대여자와 지정 차입자는 달라야 합니다.');}
+    const collateral=lower?.lendingVault||c.collateral;
+    const request={lender:this.state.accounts[lender],collateral,asset:c.cash,maturity:BigInt(maturity),apr,borrow_ltv:borrowLtv,min_first_draw_bps:minFirstDrawBps,collateral_market:lower?.id,designated_borrower:designated};
+    const [id,lendingVault]=await this.invoke(c.market_factory,'create_market',{request},lender,'시장 + LendingVault 생성');
+    const m={id,lendingVault,lender,holder,collateral,maturity,yearBasisDays:Number(lending.day_count_basis),apr,borrowLtv,minFirstDrawBps,label:String(input.label||`Repo ${this.state.markets.length+1}`).slice(0,60),lowerMarket:lower?.id||null};
     this.state.markets.push(m);await this.save();
-    await this.invoke(this.state.contracts.cash,'set_authorized',{id:lendingVault,authorize:true},'issuer','LendingVault 현금 수령 승인');
-    m.collateralVault=await this.ensureVault(holder,collateral);await this.save();return m;
+    await this.finishMarketSetup(m);return m;
   }
   async snapshot(id,{concurrency=4}={}) {
     if(!Number.isInteger(concurrency)||concurrency<1||concurrency>16)throw new Error('조회 동시 실행 수는 1~16이어야 합니다.');
@@ -205,16 +231,18 @@ export class Engine {
     const ledger=await this.rpc.getLatestLedger();return {market:id,readAt:new Date().toISOString(),ledger:ledger.sequence,values,errors};
   }
   async action(input,{captureSnapshots=true}={}) {
+    if(this.state.version!==DEPLOYMENT_VERSION)throw Error('이전 배포 ABI입니다. 현재 버전으로 새로 배포하세요.');
     const m=this.state.markets.find(m=>m.id===input.market);if(!m)throw new Error('시장을 선택하세요.');
     const before=captureSnapshots?await this.snapshot(m.id):null;const h=this.state.accounts[m.holder],l=this.state.accounts[m.lender],c=this.state.contracts;
-    const amount=()=>units(input.amount);const idBefore=this.state.transactions[0]?.id;
+    const amount=()=>units(input.amount,['deposit_collateral','withdraw_collateral','open','top_up'].includes(input.action)?(m.collateralDecimals??(m.lowerMarket?13:7)):input.action==='redeem'?(m.shareDecimals??13):(m.assetDecimals??7));const idBefore=this.state.transactions[0]?.id;
     try {
       switch(input.action) {
         case 'deposit_cash':await this.invoke(m.lendingVault,'deposit',{amount:amount(),receiver:l,from:l,operator:l},m.lender,'대여자 현금 예치');break;
         case 'deposit_collateral':await this.invoke(m.collateralVault,'deposit',{amount:amount()},m.holder,'담보 예치');break;
         case 'withdraw_collateral':await this.invoke(c.repo_router,'withdraw',{holder:h,market:m.id,amount:amount()},m.holder,'자유 담보 인출·최종 건전성 검사');break;
+        case 'redeem':await this.invoke(m.lendingVault,'redeem',{amount:amount(),receiver:l,owner:l,operator:l},m.lender,'대여자 지분 환매');break;
         case 'withdraw_cash':await this.invoke(m.lendingVault,'withdraw',{amount:amount(),receiver:l,owner:l,operator:l},m.lender,'대여자 현금 인출');break;
-        case 'open':await this.invoke(c.repo_router,'open',{holder:h,market:m.id,deposit_amount:0n,collateral:amount(),principal:units(input.principal),maturity:BigInt(m.maturity)},m.holder,'Repo 개시');break;
+        case 'open':await this.invoke(c.repo_router,'open',{holder:h,market:m.id,deposit_amount:0n,collateral:amount(),principal:units(input.principal,m.assetDecimals??7),maturity:BigInt(m.maturity)},m.holder,'Repo 개시');break;
         case 'repay':{const r=input.actor||m.holder;if(!['borrower','lender','liquidator'].includes(r)||!this.state.accounts[r])throw new Error('납부자 오류');await this.invoke(m.id,'repay',{account:h,payer:this.state.accounts[r]},r,'만기 이후 전액 상환');break;}
         case 'repay_accrued':throw new Error('TODO: 조기 상환은 현재 지원하지 않습니다. 만기 이후 repay를 사용하세요.');
         case 'margin':await this.invoke(m.id,'check_margin',{holder:h},m.holder,'담보 부족 검사');break;
@@ -237,7 +265,7 @@ export class Engine {
   async recheck(hash) {
     if(!/^[0-9a-f]{64}$/.test(hash))throw new Error('거래 해시 형식 오류');
     const item=this.state.transactions.find(t=>t.hash===hash);if(!item)throw new Error('기록된 거래가 아닙니다.');
-    const r=await server.getTransaction(hash);
+    const r=await this.rpc.getTransaction(hash);
     if(r.status==='SUCCESS'){item.status='success';item.ledger=r.ledger;delete item.error;}
     else if(r.status==='FAILED')item.status='failed';
     item.lastCheckedAt=new Date().toISOString();item.rpcStatus=r.status;await this.save();return item;

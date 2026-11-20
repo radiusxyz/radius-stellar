@@ -82,14 +82,21 @@ Testnet 배포·거래 명령은 [스크립트 사용법](scripts/README.md)을 
 npm ci
 npm run setup
 make protocol-build
+export CONSOLE_DIRECTORY="$PWD/out/console-current-v2"
+export CONSOLE_BOOTSTRAP_CONFIG="$PWD/out/bootstrap.json"
+# 아래 설정 설명에 따라 out/bootstrap.json을 준비한 뒤 실행
 npm run console:bootstrap
 npm run console
 ```
 
 `http://127.0.0.1:4321`에서 시장별 잔고, 담보 배정과 거래 해시를 확인합니다.
-bootstrap은 모의 발행자·참여자·자산과 프로토콜 배포를 위한 도구입니다. 현재 ABI 전체에 맞춘 bootstrap 전환은 Task #10의 잔여 작업이므로, 위 명령의 성공이나 현재 계약의 Testnet 배포 완료를 전제하지 않습니다.
+Bootstrap은 테스트 계정·SAC와 13종 WASM을 준비하고, Registry/ProtocolConfig 등 의존 계약 배포 → 관리자 정책·참여자 승인 → Factory 승인 → 마켓 생성 순서로 실행합니다.
+[scripts/console/bootstrap.example.json](scripts/console/bootstrap.example.json)을 `out/bootstrap.json`으로 복사한 뒤 실제 Testnet 피드 주소·자산 식별자·소수점으로 수정하세요. 예시 WTGXX 식별자는 실제 피드 지원을 보장하지 않습니다. 피드는 PriceFeedAdapter의 인터페이스·Testnet network ID·USD 기준을 지원해야 합니다. 미설정이면 거래 제출 전에 중단하며 모의 NAV로 대체하지 않습니다. 실제 피드 연결·배포 검증은 Future TODO #47/#69입니다.
+기존 ABI 상태는 새 배포에 재사용하지 않습니다. 별도 `CONSOLE_DIRECTORY`를 사용하고, 중단된 같은 배포를 재개할 때는 설정·WASM·namespace를 유지하세요.
+`MarketParams` 9개 필드는 유지합니다. 생성 호출은 `create_market({request})`이며 일수 기준은 ProtocolConfig에서 읽고, 재담보 만기는 하위 마켓과 동일하게 설정합니다.
+현금·기초 SAC는 7자리, LV 지분은 13자리입니다. 초기 현금 1토큰(10⁷ 최소 단위) → 지분 1개(10¹³ 최소 단위)로 표시상 1:1입니다. 이자가 쌓이면 지분 가격은 달라집니다. 콘솔은 실제 `decimals()` 조회값으로 입력·표시하며 `withdraw`는 현금 수량, `redeem`은 지분 수량을 받습니다.
 콘솔은 로컬 서버가 테스트 계정으로 서명하여 실제 Testnet 거래를 제출합니다.
-키는 `out/console/keys.json`에 보관하며 브라우저에 전달하지 않습니다.
+키는 선택한 `CONSOLE_DIRECTORY/keys.json`에 보관하며 브라우저에 전달하지 않습니다.
 CLI와 웹 서버는 동일한 상태를 사용하므로 한 번에 하나만 실행하세요.
 
 ## 기능 개발

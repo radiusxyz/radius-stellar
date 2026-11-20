@@ -1,0 +1,18 @@
+{
+  "nav": {
+    "feed": "REPLACE_WITH_TESTNET_FEED_CONTRACT_ADDRESS",
+    "feedAsset": {"kind": "Other", "value": "WTGXX"},
+    "decimals": 7,
+    "maxAge": 3600,
+    "floor": "0.95",
+    "sourceDelay": 3600
+  },
+  "policy": {
+    "dayCountBasis": 360,
+    "minDebt": "0.1",
+    "maxTerm": 31536000,
+    "maxApr": 10000,
+    "borrowLtv": [9200, 9100, 9000],
+    "factoryDelay": 3600
+  }
+}
