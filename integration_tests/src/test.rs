@@ -3222,3 +3222,6 @@ fn equality_in_shared_market_rolls_back_repay_and_withdraw() {
 
 #[path = "pricing_parity.rs"]
 mod pricing_parity;
+
+#[path = "redeem_acceptance.rs"]
+mod redeem_acceptance;

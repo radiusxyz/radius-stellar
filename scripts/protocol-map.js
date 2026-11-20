@@ -161,7 +161,7 @@ walkthroughs.splice(0,walkthroughs.length,marketSetup,oldFlows['cash-deposit'],o
 oldFlows.open.note+=' 설계 §4.1 · 구현·로컬 테스트 있음. Testnet 대체 자산 개시 실거래 기록 있음.';
 oldFlows.repay.note+=' 현재 만기 이후 전액 상환은 Soroban 테스트 환경에서 검증했습니다. 과거 만기 전 상환 기록은 이전 버전 증빙이며 현재 동작의 증빙이 아닙니다.';
 oldFlows.repay.steps.push(
- prepStep('user','lending_vault','redeem','shares: S (13자리 지분 최소 단위), receiver: lender, owner: lender, operator: lender','지분 소유자 승인','거래 3: 유휴 현금 한도 내에서 지분을 소각하고 현금을 반환합니다. 담보 인출과는 별도 거래입니다.','상환으로 회수된 현금을 현재 지분 보유자가 회수하는 출구입니다.',3),
+ prepStep('user','lending_vault','redeem','amount: S (13자리 지분 최소 단위), receiver: lender, owner: lender, operator: lender','지분 소유자 승인','거래 3: 유휴 현금 한도 내에서 지분을 소각하고 현금을 반환합니다. 담보 인출과는 별도 거래입니다.','상환으로 회수된 현금을 현재 지분 보유자가 회수하는 출구입니다.',3),
  prepStep('lending_vault','cash','transfer','from: LendingVault, to: lender, amount: 환매 자산 수량','LendingVault 직접 호출 권한 · SAC 전송 조건','현금 전송과 지분 소각은 같은 환매 거래에서 성공하거나 되돌려집니다.','지분에 대응하는 실제 현금을 지급합니다.',3)
 );
 const rehypothecationFlow={id:'rehypothecation',title:'7. 재담보와 승계 · §4.4',note:'구현·로컬 통합 테스트 있음. Testnet 실거래 검증은 별도. M1: A 차입/B 대여, M2: B 차입/C 대여. 같은 그림 노드는 각 단계 인자에 명시된 시장·Vault를 나타냅니다. 사전에 M1 개시와 B의 지분 보유, M2 현금 공급을 준비합니다. 하나의 거대한 거래가 아니라 TX별 독립 거래입니다.',steps:[

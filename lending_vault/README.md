@@ -18,7 +18,7 @@ lender 승인과 배포된 Market·Registry 연결을 요구합니다. 만기·�
 | `deposit(assets, receiver, from, operator)` | 현금을 받고 지분 반환. from·receiver는 고정 lender, from/operator 승인 |
 | `mint(shares, receiver, from, operator)` | 목표 지분에 필요한 현금 반환. 예치와 같은 권한 |
 | `withdraw(assets, receiver, owner, operator)` | 현금 지급·지분 소각. operator 승인, 타인 지분이면 allowance 필요 |
-| `redeem(shares, receiver, owner, operator)` | 지분을 소각하고 현금 반환. 출금과 같은 권한 |
+| `redeem(amount, receiver, owner, operator)` | amount만큼 LV 지분을 소각하고 현금 반환. 출금과 같은 권한 |
 | `pay_out(holder, principal, due)` | 고정 Market만. 원금 지급·만기 P2·발생 이자용 원금/시각 기록 |
 | `settle(holder, payer, paid, remaining)` | 고정 Market만. 전액 상환 수납·포지션 정리, payer 승인 |
 | `pay_fee(recipient, amount)` | 고정 Market만. 수수료 즉시 지급, 실패 시 전체 상환 취소 |
@@ -81,6 +81,15 @@ OpenZeppelin 토큰·볼트 이벤트와 `DebtChanged(holder, previous, current,
 ```sh
 make -C lending_vault test
 make protocol-test
+```
+
+`redeem(amount, receiver, owner, operator)`의 amount는 현금이 아니라 소각할 지분 수량입니다.
+[직접 환매 WASM 테스트](../integration_tests/src/redeem_acceptance.rs)는 실행자 승인·allowance 부족/만료,
+0·음수·초과 수량, 제3자 수령, SAC 동결 및 자기 수령 실패 시 전체 회계 복원,
+CV에 잠긴 지분의 직접 환매 우회 거부를 검증합니다. 준비 이후에는 명시한 승인 트리만 허용합니다.
+
+```sh
+CARGO_TARGET_DIR=collateral_vault/target cargo test --manifest-path integration_tests/Cargo.toml --locked --offline redeem_acceptance
 ```
 
 실행 결과와 WASM·소스 해시는 [검증 JSON](../out/protocol-verification/protocol-validation.json)을 확인하세요. 단위 테스트에는 의존 계약 대역이 있고, 통합 테스트는 실제 구현과 WASM 연결을 사용합니다. Testnet·실피드·운영 완료를 뜻하지 않습니다.

@@ -120,7 +120,7 @@ try {
   const dv0=await snap('redeem-before',a);
   const exit=await step('redeem:limits',async()=>({maxWithdraw:await e.read(a.lendingVault,'max_withdraw',{owner:addr('lender')}),maxRedeem:await e.read(a.lendingVault,'max_redeem',{owner:addr('lender')})}));
   await reject('withdraw-above-limit',()=>e.invoke(a.lendingVault,'withdraw',{amount:n(exit.maxWithdraw)+1n,receiver:addr('lender'),owner:addr('lender'),operator:addr('lender')},'lender','검증: 현금 인출 한도 초과'),/#6/);
-  const received=await call('redeem:all-shares',a.lendingVault,'redeem',{s:n(v(dv0).lenderShares),receiver:addr('lender'),owner:addr('lender'),operator:addr('lender')},'lender');
+  const received=await call('redeem:all-shares',a.lendingVault,'redeem',{amount:n(v(dv0).lenderShares),receiver:addr('lender'),owner:addr('lender'),operator:addr('lender')},'lender');
   const dv1=await snap('redeem-after',a);
   await check('all-shares-redeemed-cash-and-dust',async()=>{assert.equal(n(v(dv1).lenderShares),0n);assert.equal(n(v(dv1).lenderCash)-n(v(dv0).lenderCash),n(received));assert.equal(n(v(dv0).cash)-n(v(dv1).cash),n(received));assert.equal(n(v(dv1).debt),0n);});
   await passed('11 대여자 전체 지분 환매·한도 초과 거부',{market:a.id,received,residualCash:v(dv1).cash});

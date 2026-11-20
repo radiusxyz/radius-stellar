@@ -710,22 +710,22 @@ impl FungibleVault for LendingVault {
         emit_withdraw(e, &operator, &receiver, &owner, amount, s);
         s
     }
-    // operator 승인으로 지정 지분을 소각하고 현금을 내림 지급한다. 유휴 현금 한도를 넘을 수 없다.
-    fn redeem(e: &Env, s: i128, receiver: Address, owner: Address, operator: Address) -> i128 {
+    // amount는 소각할 LV 지분 수량이다. operator 승인 후 현금을 내림 지급하며 유휴 현금 한도를 넘을 수 없다.
+    fn redeem(e: &Env, amount: i128, receiver: Address, owner: Address, operator: Address) -> i128 {
         operator.require_auth();
-        nonnegative(e, s);
-        if s > Self::max_redeem(e, owner.clone()) {
+        nonnegative(e, amount);
+        if amount > Self::max_redeem(e, owner.clone()) {
             panic_with_error!(e, Error::InsufficientCash)
         }
-        let amount = value(e, s, false);
+        let assets = value(e, amount, false);
         let before = actual_cash(e);
-        Vault::withdraw_internal(e, &receiver, &owner, amount, s, &operator);
-        if actual_cash(e) != before - amount {
+        Vault::withdraw_internal(e, &receiver, &owner, assets, amount, &operator);
+        if actual_cash(e) != before - assets {
             panic_with_error!(e, Error::TransferMismatch)
         }
-        set_cash(e, cash(e) - amount);
-        emit_withdraw(e, &operator, &receiver, &owner, amount, s);
-        amount
+        set_cash(e, cash(e) - assets);
+        emit_withdraw(e, &operator, &receiver, &owner, assets, amount);
+        assets
     }
 }
 #[cfg(test)]
