@@ -32,6 +32,9 @@ impl FeedMock {
     }
 }
 fn setup() -> (Env, Address, Address) {
+    setup_with_max_age(60)
+}
+fn setup_with_max_age(max_age: u64) -> (Env, Address, Address) {
     let e = Env::default();
     e.mock_all_auths();
     e.ledger().set_timestamp(1000);
@@ -47,7 +50,7 @@ fn setup() -> (Env, Address, Address) {
             feed_asset: FeedAsset::Stellar(asset),
             network_id: e.ledger().network_id(),
             decimals: 8,
-            max_age: 60,
+            max_age,
         },),
     );
     (e, feed, adapter)
@@ -96,4 +99,47 @@ fn feed_metadata_and_network_must_match() {
     f.metadata(&Symbol::new(&e, "USD"), &8);
     e.ledger().with_mut(|l| l.network_id = [7; 32]);
     assert!(c.try_get_price().is_err());
+}
+
+// 설정의 양 끝값과 중간값을 허용한다. 관측 나이가 max_age와 같으면 유효하고 1초 초과하면 거부한다.
+#[test]
+fn max_age_configuration_and_runtime_boundaries() {
+    for max_age in [60, 61, 86400, 259200] {
+        let (e, feed, adapter) = setup_with_max_age(max_age);
+        let c = PriceFeedAdapterClient::new(&e, &adapter);
+        FeedMockClient::new(&e, &feed).set(&100_000_000, &1000);
+        assert_eq!(c.config().max_age, max_age);
+        e.ledger().set_timestamp(1000 + max_age);
+        assert_eq!(c.get_price(), 10_000_000);
+        e.ledger().set_timestamp(1001 + max_age);
+        assert_eq!(c.try_get_price(), Err(Ok(Error::StalePrice.into())));
+    }
+}
+
+// 0은 무제한 유효기간으로 해석하지 않고 배포 자체를 거부한다.
+#[test]
+#[should_panic(expected = "Error(Contract, #1)")]
+fn zero_max_age_is_rejected() {
+    setup_with_max_age(0);
+}
+
+// 최소값보다 1초 짧은 59초는 InvalidConfig로 거부한다.
+#[test]
+#[should_panic(expected = "Error(Contract, #1)")]
+fn max_age_below_one_minute_is_rejected() {
+    setup_with_max_age(59);
+}
+
+// 최대값보다 1초 긴 72시간 1초는 InvalidConfig로 거부한다.
+#[test]
+#[should_panic(expected = "Error(Contract, #1)")]
+fn max_age_above_seventy_two_hours_is_rejected() {
+    setup_with_max_age(259201);
+}
+
+// 매우 큰 값으로 사실상 최신성 검사를 무력화하는 설정도 거부한다.
+#[test]
+#[should_panic(expected = "Error(Contract, #1)")]
+fn unbounded_max_age_is_rejected() {
+    setup_with_max_age(u64::MAX);
 }

@@ -6,6 +6,50 @@ use radius_lending_vault::LendingVaultClient;
 use radius_repo_market::RepoMarketClient;
 use radius_repo_types::Error;
 
+fn nav_config(f: &F) -> radius_price_feed_adapter::FeedConfig {
+    let policy = LendingVaultClient::new(&f.e, &f.lv).nav_policy();
+    radius_price_feed_adapter::PriceFeedAdapterClient::new(&f.e, &policy.adapter).config()
+}
+
+// [실제 WASM 최신성 상한] 72시간 설정과 정확한 경계는 허용하고, 1초 초과 관측은 거부한다.
+#[test]
+fn wasm_nav_max_age_upper_boundary() {
+    let f = F::wasm();
+    let mut config = nav_config(&f);
+    config.max_age = 259200;
+    NavFeedMockClient::new(&f.e, &config.feed).set(&100_000_000, &1000, &false);
+    let address = f.e.register(NAV_ADAPTER, (config.clone(),));
+    let c = radius_price_feed_adapter::PriceFeedAdapterClient::new(&f.e, &address);
+    assert_eq!(c.config(), config);
+    f.e.ledger().set_timestamp(260200);
+    assert_eq!(c.get_price(), 10_000_000);
+    f.e.ledger().set_timestamp(260201);
+    assert_eq!(
+        c.try_get_price(),
+        Err(Ok(radius_price_feed_adapter::Error::StalePrice.into()))
+    );
+}
+
+// [실제 WASM 배포 거부] 최소값보다 짧은 59초는 생성자에서 InvalidConfig로 거부한다.
+#[test]
+#[should_panic(expected = "Error(Contract, #1)")]
+fn wasm_nav_max_age_below_minimum_is_rejected() {
+    let f = F::wasm();
+    let mut config = nav_config(&f);
+    config.max_age = 59;
+    f.e.register(NAV_ADAPTER, (config,));
+}
+
+// [실제 WASM 배포 거부] 최대값보다 긴 72시간 1초도 생성자에서 거부한다.
+#[test]
+#[should_panic(expected = "Error(Contract, #1)")]
+fn wasm_nav_max_age_above_maximum_is_rejected() {
+    let f = F::wasm();
+    let mut config = nav_config(&f);
+    config.max_age = 259201;
+    f.e.register(NAV_ADAPTER, (config,));
+}
+
 // [현재 순채권·기부 분리] 원금 9,000의 30일 이자 90에서 수수료 10%를 제외하고 지분을 평가한다.
 // 중간에는 이자 45·수수료 4만 반영하며, 직접 기부 50,000은 가격과 환매 가능액을 바꾸지 않는다.
 #[test]

@@ -5,6 +5,9 @@ use soroban_sdk::{
     contract, contractclient, contracterror, contractimpl, contracttype, panic_with_error, Address,
     BytesN, Env, Executable, Symbol,
 };
+// repo-market과 동일한 설정 범위: 최소 1분, 최대 72시간. 단위는 초다.
+const MIN_MAX_AGE: u64 = 60;
+const MAX_MAX_AGE: u64 = 72 * 60 * 60;
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FeedAsset {
@@ -32,6 +35,7 @@ pub struct FeedConfig {
     pub network_id: BytesN<32>,
     // 토큰 소수점과 다른 피드 가격 정밀도. USD 7자리로 정규화한다.
     pub decimals: u32,
+    // 마지막 가격 관측 이후 허용하는 경과 시간(60~259,200초). 갱신 주기나 TTL이 아니다.
     pub max_age: u64,
 }
 #[contracterror]
@@ -84,7 +88,7 @@ impl PriceFeedAdapter {
             config.collateral.executable() == Some(Executable::StellarAsset)
                 && matches!(config.feed.executable(), Some(Executable::Wasm(_)))
                 && config.decimals <= 18
-                && config.max_age > 0,
+                && (MIN_MAX_AGE..=MAX_MAX_AGE).contains(&config.max_age),
             Error::InvalidConfig,
         );
         metadata(&e, &config);

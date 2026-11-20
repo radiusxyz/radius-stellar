@@ -330,7 +330,7 @@ for(const id of ['cash-deposit','delegated-deposit']){
   prepStep('price_feed_adapter','nav_feed','base / decimals / lastprice','feed_asset: 배포 시 지정한 자산 식별자','온체인 조회 · HTTP 호출 없음','USD 기준·정밀도·네트워크를 확인하고 양수 가격·관측 시각·미래 시각 아님·max_age 이내를 검사합니다. 누락·실패·오래된 값은 거부합니다.','7자리 USD NAV로 정규화합니다. 피드 가격 정밀도와 SAC 토큰 정밀도는 별개입니다.',tx));
 }
 const navDeployIndex=deploymentFlow.steps.findIndex(s=>s.to==='market_factory');
-deploymentFlow.steps.splice(navDeployIndex,0,prepStep('user','price_feed_adapter','배포 · __constructor','collateral, feed, feed_asset, network_id, decimals, max_age','배포 운영자','실제 온체인 피드 주소·식별자·USD 기준·허용 경과 시간을 고정합니다. 가격을 직접 입력하는 API는 없습니다.','현재 로컬 검증의 외부 피드는 대역입니다. 운영 피드 지원 여부는 별도 확인합니다.'));
+deploymentFlow.steps.splice(navDeployIndex,0,prepStep('user','price_feed_adapter','배포 · __constructor','collateral, feed, feed_asset, network_id, decimals, max_age','배포 운영자','실제 온체인 피드 주소·식별자·USD 기준·허용 경과 시간 max_age(60~259,200초)를 고정합니다. 가격을 직접 입력하는 API는 없습니다.','현재 로컬 검증의 외부 피드는 대역입니다. 운영 피드 지원 여부는 별도 확인합니다.'));
 deploymentFlow.steps.forEach((s,i)=>s.tx=i+1);
 configFlow.steps.push(prepStep('user','protocol_config','set_nav_policy','asset: 기초 담보, policy: { adapter, floor: USD 7자리 }','admin.require_auth()','등록 담보와 동일 자산의 NAV 어댑터·양수 하한을 설정합니다. 미설정이면 새 기초 시장 생성을 거부합니다.','새 기초 시장에 고정합니다. 상위 시장은 최하단 정책을 상속하며 기존 시장에는 소급하지 않습니다.'));
 const navLookupIndex=marketSetup.steps.findIndex(s=>s.to==='repo_market'&&s.fn.includes('__constructor'));

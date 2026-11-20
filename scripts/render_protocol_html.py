@@ -36,7 +36,7 @@ spec['contracts']['MarketRegistry'] = {
  'implementation_notes': ['관리자만 Factory를 승인·취소하며 최초 1회 bootstrap 이후 제안·대기를 거칩니다.', 'Market/LV 연결·만기·하위 마켓을 배포 계약에서 읽고 등록합니다. 하위와 동일 Router·대여 자산·만기 및 더 낮은 LTV를 재검사합니다. 기록은 수정·삭제하지 않습니다.', '승인 취소는 신규 등록만 중단합니다. 기존 마켓 기록과 출구는 유지됩니다.', 'CV·Router의 고정 Factory 조회 API가 중앙 등록 기록을 반환합니다. 다중 Factory 간 라우팅 자동 승인은 별도입니다.', 'TTL 키 갱신은 제공하지만 실제 Keeper 운영은 #16의 후속 작업입니다.']}
 spec['contracts']['PriceFeedAdapter'] = {
  'name': 'PriceFeedAdapter', 'blocks': [{'type': 'paragraph', 'text': '온체인 NAV 진입 검사 전용 어댑터. 담보 평가용 FixedPriceAdapter와 별개입니다.'}],
- 'implementation_notes': ['base=USD·피드 정밀도·네트워크를 매번 확인합니다.', '가격·관측 시각이 양수이며 미래가 아니고 max_age 이내여야 합니다.', '모든 재담보 단계가 최하단 NAV 정책을 상속합니다. 예치·mint와 매 차입에서 검사하고, 상환·환매·건전성·보충에는 이 게이트를 적용하지 않습니다.', '실제 운영 피드 주소·지원 자산 매핑은 별도 확정해야 합니다. 로컬 테스트는 모의 외부 피드와 실제 어댑터 WASM을 사용합니다.']}
+ 'implementation_notes': ['base=USD·피드 정밀도·네트워크를 매번 확인합니다.', 'max_age는 배포 시 60~259,200초(1분~72시간)로 고정합니다. 가격·관측 시각이 양수이며 미래가 아니고, 관측 경과 시간이 max_age 이하일 때만 허용합니다.', '모든 재담보 단계가 최하단 NAV 정책을 상속합니다. 예치·mint와 매 차입에서 검사하고, 상환·환매·건전성·보충에는 이 게이트를 적용하지 않습니다.', '실제 운영 피드 주소·지원 자산 매핑은 별도 확정해야 합니다. 로컬 테스트는 모의 외부 피드와 실제 어댑터 WASM을 사용합니다.']}
 contracts=[]
 for key,(name,group,description,authority,api) in info.items():
  source=ROOT/key/'src/lib.rs'
@@ -161,6 +161,7 @@ U256(담보 가치) × U256(borrow_ltv)</pre>
 <div class="panel"><h3>운영 정책·TTL</h3><ul>
 <li>관리자·KYC updater·비용 지급 계정과 Factory 승인 대기 시간을 결정한다.</li>
 <li>운영 max_term·max_apr·담보 단계별 LTV·최소 채무를 확정하고 설정한다.</li>
+<li>미구현 NAV 가격원 관리: 제안·대기·승인·활성화·제거 정책과 고정 Oracle 주소 아래의 가격원 전환을 구현한다. 현재 기존 마켓의 어댑터·floor는 고정되어 있다.</li>
 <li>전체 계약·코드·persistent 키 목록을 Keeper에 등록한다. Registry의 승인·제안·마켓·지분·목록 키도 포함한다.</li>
 <li>TTL 점검 주기·비용 예산·실패 알림·재시도·아카이브 복원 절차를 운영 환경에 연결한다.</li>
 </ul><p class="small">관련 작업: <a href="https://github.com/radiusxyz/radius-stellar/issues/16">TTL Risk #16</a> · <a href="../config/maintenance/README.md">Keeper 실행 안내</a></p></div>
@@ -168,7 +169,7 @@ U256(담보 가치) × U256(borrow_ltv)</pre>
 <li>WisdomTree KYC 공급자 조회·지갑 매핑·PermissionAdapter 동기화 서비스를 연결한다.</li>
 <li>승인 만료·철회 반영 시간과 공급자 장애 시 재시도·운영 대응 정책을 확정한다.</li>
 <li>실제 담보·대출 자산 주소와 발행자 승인 절차를 확인하고 연동 검증한다.</li>
-<li>운영용 온체인 NAV 피드·자산 매핑을 확정하고 실제 관측 시각·허용 경과 시간·nav_floor를 검증한다.</li>
+<li>Future TODO #47: 운영용 온체인 NAV 피드·자산 매핑 연결과 실제 관측 검증은 보류한다. max_age 설정 범위 60초~72시간은 계약에 구현되어 있으며 운영값은 피드 갱신 주기에 맞춰 결정한다.</li>
 </ul></div>
 <div class="panel" id="apr-edge-cases"><div class="eyebrow">EDGE CASE · DECISION PENDING</div><h3>금리 정밀도와 Ethereum 변환</h3>
 <p>현재 APR은 정수 <code>u32</code> bps입니다. <code>10000 = 100%</code>이며 최소 간격은 <strong>0.01%포인트</strong>입니다. Stellar 자체의 제한이 아니라 현재 프로토콜의 표현 방식입니다.</p>
