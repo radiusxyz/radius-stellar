@@ -411,6 +411,21 @@ walkthroughs.push({id:'cv-share-accounting',title:'CV 지분 발행·잠금·환
  prepStep('repo_router','collateral_vault','redeem','amount: CV 지분 수량','Router + owner 승인','자유 지분 소각 · 내림 환산한 담보 반환','CV 지분을 실제 자산으로 회수',4),
  prepStep('repo_router','repo_market','check_account_status','holder: H, 관련 마켓 전체','Router 최종 검사','채무가 남으면 건전성 검사 · 실패 시 지분 소각과 토큰 전송 전체 취소','CV 호출 종료 후 검사하여 재진입 회피',4)
 ]});
+// 기본 예치·차입·상환 흐름에도 CV 지분의 발행/잠금/소각을 표시함
+for(const flow of walkthroughs){
+ if(flow.id==='cv-share-accounting') continue;
+ for(const st of flow.steps){
+  if(st.to!=='collateral_vault') continue;
+  const effects={
+   deposit:'기초 담보 수취 후 비양도성 rcVAULT 지분을 내림 발행 · owner 지분/공급/자유 지분 증가 · 0지분 예치 거부',
+   lock:'amount는 기초 자산 수량 · 필요한 CV 지분을 올림 환산해 마켓별로 잠금 · 자유 지분 감소',
+   unlock:'해당 마켓 잠금 CV 지분을 자유 지분으로 전환 · 지분 소각이나 토큰 인출은 수행하지 않음',
+   withdraw:'amount는 기초 자산 수량 · 필요한 자유 CV 지분 올림 소각 후 담보 지급 · Router 최종 검사 실패 시 소각과 지급 전체 취소',
+   allocation:'잠금 CV 지분을 현재 기초 자산 수량으로 내림 환산 · 기부/회수 반영'
+  };
+  if(effects[st.fn]) st.effect=effects[st.fn];
+ }
+}
 const participantFlows=walkthroughs.filter(f=>!adminIds.has(f.id));
 walkthroughs.splice(0,walkthroughs.length,...participantFlows);
 for(const f of walkthroughs){
