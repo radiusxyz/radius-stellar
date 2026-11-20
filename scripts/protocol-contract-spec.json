@@ -105,8 +105,10 @@
         }
       ],
       "implementation_notes": [
-        "담보 예치·동기화·시장별 배정은 유지합니다. 현재 출금은 고정 Router와 owner 승인을 요구하며 Router가 CV 호출 종료 후 관련 마켓의 건전성을 검사합니다.",
-        "전액 상환은 해당 Market의 unlock으로 배정만 해제합니다. 실제 토큰 반환은 별도 withdraw이며 원자적 Router batch로 묶을 수 있습니다."
+        "현재 CV는 비양도성 rcVAULT 지분을 발행함 · 기초 자산 decimals + 6 · 단일 owner의 자유/잠금 지분 관리",
+        "기부·회수는 지분 환산 가치에 반영하며 아래 과거 원문의 자유 잔액 우선 손실 배분은 더 이상 적용하지 않음",
+        "withdraw(기초 자산) / redeem(CV 지분)는 고정 Router와 owner 승인 필요 · CV 반환 후 관련 마켓 최종 검사 및 실패 시 전체 취소",
+        "전액 상환은 unlock으로 지분 배정만 해제 · 신규 저장 구조는 기존 CV와 비호환이므로 신규 배포 필요"
       ],
       "name": "CollateralVault"
     },

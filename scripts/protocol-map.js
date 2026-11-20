@@ -76,7 +76,7 @@ const callPurposes={
  'user:repo_market:liquidate':'현재 담보 청산은 LiquidationNotSupported로 거절하며 자산을 이동하지 않습니다.',
  'repo_market:fixed_price_adapter:quote / amount_for_value':'청산 가능한 상태인지 평가하고, 지급 가치에 대응하는 담보 수량을 계산하기 위해 호출합니다. 담보 가치·할인 조건과 수량 환산을 통해 지급액보다 과도한 담보를 가져가지 않도록 합니다.',
  'repo_market:collateral_vault:seize':'청산 대가로 이전할 담보를 해당 시장의 배정분에서만 꺼내기 위해 호출합니다. 등록 Market의 권한과 배정 한도를 검사하여 다른 시장의 담보까지 압류되는 것을 막습니다.',
- 'user:collateral_vault:deposit':'소유자의 담보를 Vault에 보관하고 이후 Repo에 배정할 수 있는 자유 담보로 기록하기 위해 호출합니다. 예치만으로 특정 시장에 잠기거나 대출이 실행되지는 않습니다.',
+ 'user:collateral_vault:deposit':'소유자의 담보를 Vault에 보관하고 비양도성 CV 지분을 발행함. 발행한 자유 지분을 이후 Repo 담보로 배정함 예치만으로 특정 시장에 잠기거나 대출이 실행되지는 않습니다.',
  'collateral_vault:collateral:balance':'예치 후 실제 토큰 잔고가 예상한 만큼 증가했는지 확인하여 실제 보유량과 담보 장부가 어긋나는 것을 막습니다. 이 하위 조회는 공개 호출이지만 이를 감싼 deposit에는 소유자 승인이 필요합니다.'
 };
 for(const flow of walkthroughs)for(const s of flow.steps){
@@ -168,7 +168,7 @@ const rehypothecationFlow={id:'rehypothecation',title:'7. 재담보와 승계 ·
  prepStep('user','market_factory','create_market','lender: C, collateral: M1 LendingVault 지분, asset: USDM1, maturity: M1과 동일','C.require_auth()','M2와 LendingVault2를 배포합니다. 등록된 지분 출처·같은 Router/대출 자산/만기·더 낮은 LTV·깊이 상한을 검사합니다.','원본 WTGXX 대신 M1 지분을 담보로 인정하는 시장을 준비합니다.'),
  prepStep('user','collateral_vault_factory','deploy','owner: B, asset: M1 LendingVault 지분','B.require_auth()','B의 지분 전용 CollateralVault를 준비합니다. 기존 Vault는 재사용합니다.','지분은 SAC 보유 승인이 아니라 등록 출처·지분 수령 정책을 따릅니다.',2),
  prepStep('user','repo_router','open','holder: B, market: M2, deposit_amount: S (지분 13자리), collateral: S (지분 13자리), principal: P1 (현금 7자리), maturity: M2 만기','B.require_auth()','거래 3: 지분 예치·M2 잠금·대출·최종 검사를 묶습니다.','B가 M1 지분을 담보로 C에게 대출받습니다.',3),
- prepStep('repo_router','collateral_vault','deposit','B의 지분 Vault, amount: S','B 승인 트리','M1 지분을 B의 지분 Vault 자유 잔고에 수취합니다. 원본 WTGXX는 A의 Vault에 남습니다.','실제로 보유한 지분을 담보로 사용합니다.',3),
+ prepStep('repo_router','collateral_vault','deposit','B의 지분 Vault, amount: S','B 승인 트리','M1 LV 지분을 B의 CV에 수취하고 이를 나타내는 CV 지분을 발행함. 원본 WTGXX는 A의 Vault에 유지됨','실제로 보유한 지분을 담보로 사용합니다.',3),
  prepStep('repo_router','collateral_vault','lock','market: M2, amount: S','고정 Router + B 승인','M2에 지분 담보를 배정합니다.','지분 담보의 중복 사용을 막습니다.',3),
  prepStep('repo_router','repo_market','open_position','market: M2, holder: B, collateral: S, principal: P1','Router 직접 호출 권한 + B 승인','M2 채무 기록 후 LendingVault2가 B에게 현금을 지급합니다.','재담보 대출의 현금 측을 실행합니다.',3),
  prepStep('repo_router','repo_market','check_account_status','market: M2, holder: B','공개 조회','M1 LendingVault의 내부 현금·현재 발생 총채무·발생 이자 수수료와 13자리 지분을 기반으로 평가합니다. 실패하면 TX 3 전체 롤백입니다.','하위 Vault만 읽어 재담보 건전성을 확인합니다.',3),
@@ -192,7 +192,7 @@ const freezeFlow={id:'issuer-freeze',title:'9. 발행자 동결·복구 · §4.6
 const clawbackFlow={id:'issuer-clawback',title:'10. 발행자 회수·담보 보충 · §4.6',note:'구현·로컬 통합 테스트 있음. Testnet clawback·보충 실거래 검증은 별도. 이 흐름은 미상환 포지션에서 시작합니다. 회수는 자동 콜백을 일으키지 않으며 운영 키퍼 자동화 완료를 뜻하지 않습니다.',steps:[
  prepStep('user','collateral','clawback','from: CollateralVault, amount: 회수 수량','담보 SAC 관리자 승인 · 회수 가능 자산','실제 담보 수량이 감소합니다. Radius 장부는 아직 동기화되지 않았습니다.','발행자의 회수 조치를 모델링합니다.'),
  prepStep('user','repo_market','check_margin','holder: A','누구나 호출 가능 · 보유자 별도 승인 없음','거래 2: 미상환 포지션의 담보 동기화와 재평가를 시작합니다.','회수로 인한 담보 부족을 발견합니다.',2),
- prepStep('repo_market','collateral_vault','sync_balance','A의 담보 Vault','누구나 호출 가능 · 장부 변경','부족분을 자유 잔고 우선 차감하고 남은 손실을 시장 배정에 비례 배분합니다.','실제 잔고에 맞춰 장부를 수정합니다.',2),
+ prepStep('repo_market','collateral_vault','sync_balance','A의 담보 Vault','누구나 호출 가능 · 장부 변경','기부·회수 후 실제 잔고를 기록함. 자유·잠금 CV 지분 수량은 유지하고 기초 자산 환산 가치를 변경함','실제 잔고에 맞춰 장부를 수정합니다.',2),
  prepStep('repo_market','repo_market','check_account_status','holder: A','Market 내부 판단 · 별도 서명 없음','담보가 부족한지 판정합니다. 보충 기한이나 부도 상태는 기록하지 않습니다.','담보 가치 × borrow_ltv와 잔여 채무를 비교합니다.',2),
  prepStep('user','repo_router','top_up','holder: A, market: M1, deposit_amount: D, amount: 추가 잠금량','A.require_auth()','거래 3: 미상환 포지션에 추가 담보를 넣습니다. 기존 자유 잔고만 사용하면 D=0입니다.','같은 자산으로 담보를 보충합니다. 다른 자산 대체는 제공하지 않습니다.',3),
  prepStep('repo_router','collateral_vault','deposit','amount: D (0이면 생략)','A 승인 트리','SAC 전송 후 자유 잔고를 늘립니다. 동결되어 있으면 실패합니다.','새 담보를 준비합니다.',3),
@@ -311,7 +311,25 @@ marketSetup.steps.splice(1,0,prepStep('market_factory','market_registry','is_fac
 const cashApprovalIndex=marketSetup.steps.findIndex(s=>s.to==='cash'&&s.fn==='set_authorized');
 marketSetup.steps.splice(cashApprovalIndex,0,prepStep('market_factory','market_registry','register','factory, market','Factory 직접 호출 권한','승인을 재확인하고 배포된 Market/LV 연결·하위 마켓·깊이를 검증한 뒤 등록합니다. 실패하면 Market/LV 배포도 취소됩니다.','배포와 등록은 TX 1로 묶입니다. 현금 SAC 발행자 승인은 이후 별도 TX 2입니다.'));
 marketSetup.steps.find(s=>s.to==='lending_vault'&&s.fn.includes('__constructor')).effect='시장 전용 LendingVault를 배포하고 RepoMarket과 연결합니다. 공식 등록은 다음 Registry.register 단계에서 수행합니다.';
-marketSetup.steps.find(s=>s.to==='protocol_config'&&s.fn==='policy').effect='max_term·max_apr·최대 재담보 깊이·revision·수수료 설정을 읽습니다. 0 < apr ≤ max_apr 및 미래 만기·max_term을 검사합니다. 수수료 요율·수령자는 생성 시 고정하며 상환 시 적용합니다.';
+marketSetup.steps.find(s=>s.to==='protocol_config'&&s.fn==='policy').effect=[
+ 'max_term: 만기가 현재 원장 시각보다 미래이고, 남은 기간이 max_term 이내인지 검사합니다.',
+ 'max_apr: 신청 금리가 0 < apr ≤ max_apr인지 검사합니다.',
+ '최대 재담보 깊이: 새 마켓의 단계가 max_rehypothecation_depth 이하이며 구현 상한 3단계 이내인지 검사합니다.',
+ 'revision: 조회한 정책 버전을 확인합니다. 버전 자체를 금리·만기의 통과 조건으로 사용하지 않습니다.',
+ 'fee_bps: 프로토콜 수수료율을 생성 시 고정하고, 상환 시 이자에 적용합니다.',
+ 'fee_recipient: 수수료 수령 주소를 생성 시 고정하고, 상환 시 수수료를 전송합니다.'
+];
+// 항목별 설명은 목록으로 표시하고 기존 단일 설명은 문단으로 유지한다.
+function renderEffect(value){
+ const items=(Array.isArray(value)?value:[value]).flatMap(text=>String(text??'').split(/(?<=[.!?])\s+(?=[가-힣A-Za-z0-9])/)).filter(Boolean);
+ return `<ul class="explanation-list">${items.map(item=>{item=item.replace(/[.]$/, '');const i=item.indexOf(': ');return `<li>${i>0&&i<65?`<strong>${esc(item.slice(0,i))}</strong>: ${esc(item.slice(i+2))}`:esc(item)}</li>`;}).join('')}</ul>`;
+}
+marketSetup.steps.find(s=>s.to==='protocol_config'&&s.fn==='lending_policy').effect=[
+ 'asset: ProtocolConfig에 대출 자산 정책이 등록되어 있어야 함. 미등록이면 거부',
+ 'min_debt: 0보다 큰 현금 최소 단위 정수. 첫 차입 원금이 이 값 이상이어야 함. 추가 차입에는 재적용하지 않음',
+ 'day_count_basis: 360 또는 365만 허용. 이자 계산의 연간 일수로 사용하며 365는 ACT/365 Fixed',
+ '정책 적용: 생성 시 Market 조건에 저장. 이후 관리자 변경은 기존 마켓에 소급하지 않음'
+];
 marketSetup.note='먼저 Registry·연결 계약·Factory 배포, Factory 승인, ProtocolConfig 정책과 참여자 자격을 준비합니다. 아래 TX 1에서 검사 → Market/LV 배포 → Registry 등록을 원자적으로 실행합니다. 이후 필요한 SAC 수령 승인은 발행자가 별도 처리합니다.';
 const configFlow=walkthroughs.find(f=>f.id==='configure-protocol');
 const kycFlow=walkthroughs.find(f=>f.id==='kyc-sync');
@@ -333,6 +351,12 @@ const navDeployIndex=deploymentFlow.steps.findIndex(s=>s.to==='market_factory');
 deploymentFlow.steps.splice(navDeployIndex,0,prepStep('user','price_feed_adapter','배포 · __constructor','collateral, feed, feed_asset, network_id, decimals, max_age','배포 운영자','실제 온체인 피드 주소·식별자·USD 기준·허용 경과 시간 max_age(60~259,200초)를 고정합니다. 가격을 직접 입력하는 API는 없습니다.','현재 로컬 검증의 외부 피드는 대역입니다. 운영 피드 지원 여부는 별도 확인합니다.'));
 deploymentFlow.steps.forEach((s,i)=>s.tx=i+1);
 configFlow.steps.push(prepStep('user','protocol_config','set_nav_policy','asset: 기초 담보, policy: { adapter, floor: USD 7자리 }','admin.require_auth()','등록 담보와 동일 자산의 NAV 어댑터·양수 하한을 설정합니다. 미설정이면 새 기초 시장 생성을 거부합니다.','새 기초 시장에 고정합니다. 상위 시장은 최하단 정책을 상속하며 기존 시장에는 소급하지 않습니다.'));
+configFlow.steps.find(s=>s.fn==='set_lending_asset').effect=[
+ 'asset: 실제 대출용 SAC 주소인지 검사',
+ 'min_debt: 0 초과. 토큰 최소 단위로 지정',
+ 'day_count_basis: 360 또는 365',
+ '상태 변경: 자산 정책 저장 및 revision 증가'
+];
 const navLookupIndex=marketSetup.steps.findIndex(s=>s.to==='repo_market'&&s.fn.includes('__constructor'));
 marketSetup.steps.splice(navLookupIndex,0,
  prepStep('market_factory','protocol_config','nav_policy(base_collateral) · 기초 시장만','collateral_market = None일 때 실행; Some이면 다음 상속 경로 사용','공개 조회','관리자가 등록한 기초 담보의 NAV 어댑터 주소와 floor를 읽습니다. 정책 미설정이면 생성을 거부합니다.','두 NAV 조회 경로는 선택 분기입니다. 여기서는 실제 NAV 가격을 읽지 않으며 새 LendingVault에 정책을 고정합니다.'),
@@ -378,6 +402,15 @@ adminFlows.push({id:'pause-entries',title:'신규 진입 중지·재개',note:'P
  prepStep('user','participant_registry','pause_openings','paused: false','admin.require_auth()','관리자가 판단하여 신규 진입을 재개합니다.','자격·금리·LTV 등 나머지 검사는 계속 적용됩니다.',2)
 ]});
 adminFlows.push({id:'ttl-maintenance',title:'운영자 · TTL 유지',note:'정책 변경과 별개인 유지보수입니다. 호출 자체는 공개이며 실제 Keeper 주기 실행과 비용 지급 설정은 후속 운영 작업입니다.',steps:ttlSteps});
+walkthroughs.push({id:'cv-share-accounting',title:'CV 지분 발행·잠금·환매',note:'repo-market v0.0.1의 비양도성 지분 모델을 적용함 · 각 단계는 별도 거래 예시 · 상환은 만기 이후 · CV redeem과 LV redeem은 구분',steps:[
+ prepStep('user','collateral_vault','deposit','amount: 기초 자산 수량','owner 승인','실제 담보 수령 후 내림 환산한 rcVAULT 지분 발행 · 0지분 거부','예치 담보의 비례 청구권을 기록함'),
+ prepStep('repo_router','collateral_vault','lock','market: M, amount: 기초 자산 수량','Router + owner 승인','필요한 CV 지분을 올림 환산해 마켓별로 잠금','중복 사용·잠금 지분 출금 방지',2),
+ prepStep('repo_market','collateral_vault','allocation','market: M','공개 조회','잠금 지분의 현재 기초 자산 환산액을 내림 조회 · 기부·회수 반영','Market 건전성 검사에 사용',2),
+ prepStep('repo_market','collateral_vault','unlock','market: M','해당 Market 승인','전액 상환 후 잠금 지분을 자유 지분으로 전환 · 토큰 전송 없음','상환 후 담보 회수 준비',3),
+ prepStep('user','repo_router','redeem','holder: H, market: M, amount: CV 지분 수량','holder 승인','등록 시장과 CV 출처 확인','최종 검사를 포함한 CV 지분 환매',4),
+ prepStep('repo_router','collateral_vault','redeem','amount: CV 지분 수량','Router + owner 승인','자유 지분 소각 · 내림 환산한 담보 반환','CV 지분을 실제 자산으로 회수',4),
+ prepStep('repo_router','repo_market','check_account_status','holder: H, 관련 마켓 전체','Router 최종 검사','채무가 남으면 건전성 검사 · 실패 시 지분 소각과 토큰 전송 전체 취소','CV 호출 종료 후 검사하여 재진입 회피',4)
+]});
 const participantFlows=walkthroughs.filter(f=>!adminIds.has(f.id));
 walkthroughs.splice(0,walkthroughs.length,...participantFlows);
 for(const f of walkthroughs){
@@ -390,7 +423,7 @@ for(const flows of [walkthroughs,adminFlows])flows.forEach((f,i)=>{f.title=`${i+
 const actorName=s=>s.from!=='user'?mapNames[s.from]:s.fn==='keep_alive'?'운영자 / Keeper':s.auth.includes('SAC 관리자')?'자산 발행자 관리자':s.auth.includes('updater')?'KYC updater':s.auth.includes('admin')||s.auth.includes('관리자')?'관리자 · Radius / 지정 기관':s.fn.includes('__constructor')?'배포 운영자':'참여자 · 대여자 / 차입자';
 const flowIndex=id=>walkthroughs.findIndex(f=>f.id===id);
 const mapNames={...Object.fromEntries(D.contracts.map(c=>[c.id,c.name])),user:'참여자 · 대여자 / 차입자',cash:'현금 SAC',collateral:'담보 토큰 / LV 지분',nav_feed:'외부 온체인 NAV 피드'};
-Object.assign(coords,{user:[55,30],collateral:[370,540],cash:[685,540],nav_feed:[55,650]});
+Object.assign(coords,{user:[55,30],collateral:[370,650],cash:[685,650],nav_feed:[55,650]});
 // Token and participant endpoints are not additional Radius contracts.
 for(const id of ['user','collateral','cash','nav_feed']){
  const [x,y]=coords[id];$('#nodes').insertAdjacentHTML('beforeend',`<g class="endpoint" data-endpoint="${id}" transform="translate(${x},${y})"><rect width="190" height="65" rx="12"/><text x="12" y="37">${mapNames[id]}</text></g>`);
@@ -404,7 +437,7 @@ function stopMap(){clearInterval(mapTimer);mapTimer=null;$('#map-play').textCont
 function renderMap(){
  const f=walkthroughs[mapFlow],s=f.steps[mapStep];
  $('#map-flow').value=String(mapFlow);
- $('#map-note').textContent=f.note;
+ $('#map-note').innerHTML=renderEffect(f.note);
  $('#map-progress').textContent=`${f.title} · 거래 ${s.tx} · ${mapStep+1} / ${f.steps.length}`;
  $('#map-prev').disabled=mapStep===0;$('#map-next').disabled=mapStep===f.steps.length-1;
  $('#map-steps').innerHTML=f.steps.map((v,i)=>`<button class="map-step ${i===mapStep?'active':''}" aria-current="${i===mapStep?'step':'false'}" data-index="${i}"><span>${i<mapStep?'✓':i+1}</span><div><small>TX ${v.tx} · ${esc(mapNames[v.to])}</small><b>${esc(v.fn)}</b></div></button>`).join('');
@@ -423,9 +456,9 @@ function renderMap(){
  const cx=Math.max(width/2+8,Math.min(1210-width/2-8,mid.x));
  label.setAttribute('transform',`translate(${cx},${mid.y-16})`);
  const rect=label.querySelector('rect');rect.setAttribute('x',String(-width/2));rect.setAttribute('y','-26');rect.setAttribute('width',String(width));rect.setAttribute('height','54');
- $('#map-call').innerHTML=`<span class="badge">TX ${s.tx} · ${s.internal?'내부 처리':'호출'} ${mapStep+1}</span><p class="map-route">${esc(mapNames[s.from])}<br><strong>↓ ${esc(s.fn)}</strong><br>${esc(mapNames[s.to])}</p><h3>${s.internal?'처리하는 자산·지분':'전달 인자'}</h3><pre>${esc(s.args.split(', ').join('\n'))}</pre><h3>필요 승인 / 권한</h3><p class="map-auth">${esc(s.auth)}</p>${s.approvalTree||(s.to==='lending_vault'&&s.fn==='deposit')?lenderAuthExplanation:''}${s.approvalTree?`<details class="approval-detail" open><summary>호출 트리란? · 이번에 승인하는 내용</summary><pre>${esc(s.approvalTree)}</pre><p>${esc(s.approvalMeaning)}</p></details><details class="approval-detail" open><summary>SAC가 실제로 검사하는 항목</summary><ul>${s.tokenChecks.map((t,i)=>`<li>${esc(t)}${i===0?`<p><strong>lender 승인이란?</strong><br>${esc(s.lenderApproval)}</p><p>${esc(s.lenderApprovalExtra)}</p>`:''}</li>`).join('')}</ul><p class="small">현재 발행 현금 자산의 일반 계정 → Vault 예시입니다. XLM이나 발행자 자체가 보내고 받는 경우에는 일부 규칙이 다릅니다. <a href="https://github.com/stellar/stellar-protocol/blob/master/core/cap-0046-06.md" target="_blank" rel="noreferrer">SAC 명세 ↗</a></p></details>`:''}${connectorExplanation(s)}<h3>왜 필요한 호출인가?</h3><p class="map-purpose">${esc(s.purpose)}</p><h3>검사와 상태 변화</h3><p>${esc(s.effect)}</p><p class="small">설명용 호출 경로 · 실제 실행/승인 결과가 아닙니다.</p>`;
+ $('#map-call').innerHTML=`<span class="badge">TX ${s.tx} · ${s.internal?'내부 처리':'호출'} ${mapStep+1}</span><p class="map-route">${esc(mapNames[s.from])}<br><strong>↓ ${esc(s.fn)}</strong><br>${esc(mapNames[s.to])}</p><h3>${s.internal?'처리하는 자산·지분':'전달 인자'}</h3><pre>${esc(s.args.split(', ').join('\n'))}</pre><h3>필요 승인 / 권한</h3>${renderEffect(s.auth)}${s.approvalTree||(s.to==='lending_vault'&&s.fn==='deposit')?lenderAuthExplanation:''}${s.approvalTree?`<details class="approval-detail" open><summary>호출 트리란? · 이번에 승인하는 내용</summary><pre>${esc(s.approvalTree)}</pre>${renderEffect(s.approvalMeaning)}</details><details class="approval-detail" open><summary>SAC가 실제로 검사하는 항목</summary><ul>${s.tokenChecks.map((t,i)=>`<li>${esc(t)}${i===0?`<p><strong>lender 승인이란?</strong><br>${esc(s.lenderApproval)}</p>${renderEffect(s.lenderApprovalExtra)}`:''}</li>`).join('')}</ul><p class="small">현재 발행 현금 자산의 일반 계정 → Vault 예시입니다. XLM이나 발행자 자체가 보내고 받는 경우에는 일부 규칙이 다릅니다. <a href="https://github.com/stellar/stellar-protocol/blob/master/core/cap-0046-06.md" target="_blank" rel="noreferrer">SAC 명세 ↗</a></p></details>`:''}${connectorExplanation(s)}<h3>왜 필요한 호출인가?</h3>${renderEffect(s.purpose)}<h3>검사와 상태 변화</h3>${renderEffect(s.effect)}<p class="small">설명용 호출 경로 · 실제 실행/승인 결과가 아닙니다.</p>`;
  // Keep the lower flow section useful without a competing playback state.
- $('#flowtitle').textContent=f.title;$('#flowtext').innerHTML=`<h3>${esc(s.fn)}</h3>${connectorExplanation(s)}<h4>왜 필요한 호출인가?</h4><p>${esc(s.purpose)}</p><h4>검사와 상태 변화</h4><p>${esc(s.effect)}</p>`;
+ $('#flowtitle').textContent=f.title;$('#flowtext').innerHTML=`<h3>${esc(s.fn)}</h3>${connectorExplanation(s)}<h4>왜 필요한 호출인가?</h4>${renderEffect(s.purpose)}<h4>검사와 상태 변화</h4>${renderEffect(s.effect)}`;
  $('#signature').textContent=f.steps.map((v,i)=>`${i===mapStep?'▶':' '} TX ${v.tx} ${mapNames[v.from]} → ${mapNames[v.to]}.${v.fn}\n  승인: ${v.auth}`).join('\n');
  if(D.contracts.some(c=>c.id===s.to))select(s.to);
  if(mapStep===f.steps.length-1)stopMap();
@@ -458,13 +491,13 @@ let adminFlow=0,adminStep=0;
 function renderAdmin(){
  const f=adminFlows[adminFlow],s=f.steps[adminStep];
  $('#admin-flow').value=String(adminFlow);
- $('#admin-note').textContent=f.note;
+ $('#admin-note').innerHTML=renderEffect(f.note);
  $('#admin-progress').textContent=`${f.title} · TX ${s.tx} · ${adminStep+1} / ${f.steps.length}`;
  $('#admin-prev').disabled=adminStep===0;
  $('#admin-next').disabled=adminStep===f.steps.length-1;
  $('#admin-route').innerHTML=`<div><small>호출 주체</small><br><strong>${esc(actorName(s))}</strong></div><span aria-hidden="true">→</span><div><small>실행 함수</small><br><strong>${esc(s.fn)}</strong></div><span aria-hidden="true">→</span><div><small>대상 계약</small><br><strong>${esc(mapNames[s.to])}</strong></div>`;
  $('#admin-steps').innerHTML=f.steps.map((v,i)=>`<button class="map-step ${i===adminStep?'active':''}" aria-current="${i===adminStep?'step':'false'}" data-index="${i}"><span>${i+1}</span><div><small>TX ${v.tx} · ${esc(mapNames[v.to])}</small><b>${esc(v.fn)}</b></div></button>`).join('');
- $('#admin-call').innerHTML=`<span class="badge">${esc(actorName(s))}</span><h3>${esc(s.fn)}</h3><pre>${esc(s.args)}</pre><h3>필요 권한</h3><p>${esc(s.auth)}</p><h3>검사와 상태 변화</h3><p>${esc(s.effect)}</p><h3>목적</h3><p>${esc(s.purpose)}</p>`;
+ $('#admin-call').innerHTML=`<span class="badge">${esc(actorName(s))}</span><h3>${esc(s.fn)}</h3><pre>${esc(s.args)}</pre><h3>필요 권한</h3>${renderEffect(s.auth)}<h3>검사와 상태 변화</h3>${renderEffect(s.effect)}<h3>목적</h3>${renderEffect(s.purpose)}`;
 }
 $('#admin-flow').innerHTML=adminFlows.map((f,i)=>`<option value="${i}">${esc(f.title)}</option>`).join('');
 $('#admin-flow').onchange=e=>{adminFlow=+e.target.value;adminStep=0;renderAdmin();};
