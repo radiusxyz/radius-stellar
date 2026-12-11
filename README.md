@@ -114,3 +114,8 @@ SDK는 실행 환경·인증·저장소·호출 도구를 제공하며 Radius의
 
 Hello World는 [stellar/soroban-examples](https://github.com/stellar/soroban-examples)의
 교육용 예제를 기반으로 합니다. 원본 저작권과 [LICENSE](LICENSE)를 유지합니다.
+
+## 라이선스
+
+이 프로젝트는 [Apache License 2.0](LICENSE)(`Apache-2.0`)으로 배포합니다.
+`vendor/` 아래 외부 코드는 각 디렉터리의 LICENSE를 따릅니다.
