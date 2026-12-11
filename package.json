@@ -1,5 +1,6 @@
 {
   "name": "radius-stellar",
+  "license": "Apache-2.0",
   "private": true,
   "scripts": {
     "setup": "npm --prefix packages/hello_world ci && npm --prefix apps/web ci",
