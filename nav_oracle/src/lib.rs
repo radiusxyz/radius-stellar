@@ -3,7 +3,7 @@
 //! PriceFeedAdapter → NavOracle 배포 후 ProtocolConfig의 NavPolicy.adapter에 Oracle을 지정한다.
 //! 이후 생성된 Market/LV는 같은 Oracle 주소로 활성 가격원을 조회한다.
 //! 기존 Adapter 직접 참조 마켓은 소급 변경되지 않으므로 새 배포가 필요하다.
-use radius_repo_types::{bump, NavClient};
+use radius_repo_types::{bump, NavClient, TTL_EXTEND, TTL_THRESHOLD};
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, Address,
     Env, Executable,
@@ -88,14 +88,18 @@ fn source_status(e: &Env, source: &Address) -> Option<SourceStatus> {
     let key = Key::Source(source.clone());
     let value = e.storage().persistent().get(&key);
     if value.is_some() {
-        e.storage().persistent().extend_ttl(&key, 100_000, 500_000);
+        e.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND);
     }
     value
 }
 fn store_source(e: &Env, source: &Address, status: SourceStatus) {
     let key = Key::Source(source.clone());
     e.storage().persistent().set(&key, &status);
-    e.storage().persistent().extend_ttl(&key, 100_000, 500_000);
+    e.storage()
+        .persistent()
+        .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND);
 }
 fn validate_source(e: &Env, source: &Address, collateral: &Address) {
     check(

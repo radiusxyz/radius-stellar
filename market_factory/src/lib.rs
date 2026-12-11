@@ -95,7 +95,9 @@ impl MarketFactory {
             return Some(c);
         }
         if e.storage().persistent().has(&k) {
-            e.storage().persistent().extend_ttl(&k, 100_000, 500_000);
+            e.storage()
+                .persistent()
+                .extend_ttl(&k, TTL_THRESHOLD, TTL_EXTEND);
         }
         e.storage().persistent().get(&k)
     }
@@ -132,7 +134,9 @@ impl MarketFactory {
             let k = Key::ShareLender(asset.clone());
             if let Some((lender, cash)) = e.storage().persistent().get::<_, (Address, Address)>(&k)
             {
-                e.storage().persistent().extend_ttl(&k, 100_000, 500_000);
+                e.storage()
+                    .persistent()
+                    .extend_ttl(&k, TTL_THRESHOLD, TTL_EXTEND);
                 if recipient == lender && r.is_eligible(&lender, &cash) {
                     return true;
                 }
@@ -227,9 +231,8 @@ impl MarketFactory {
         // 가격 평가는 대출 시 수행한다. 여기서 quote를 호출하면 Adapter → Factory 재진입이 발생한다.
         let registry = addr(&e, Key::Registry);
         let r = RegistryClient::new(&e, &registry);
-        // [담보 등록] Factory에 등록되지 않은 담보는 UnsupportedAsset으로 거부한다.
-        let collateral = Self::asset_config(e.clone(), params.collateral.clone())
-            .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::UnsupportedAsset));
+        // [담보 등록] 함수 시작에서 조회한 담보 설정을 그대로 사용한다. 미등록 담보는 이미 거부됐다.
+        let collateral = asset;
         // [2: UnsupportedAsset] 현금 주소가 실제 Stellar Asset Contract(SAC)인지 검사한다.
         // 일반 WASM 토큰 계약이나 계정 주소는 이 시장의 현금으로 허용하지 않는다.
         require(
@@ -248,10 +251,7 @@ impl MarketFactory {
             require(&e, borrower != &params.lender, Error::InvalidConfig);
             r.can_enter(borrower, &collateral.base_asset);
         }
-        let depth = collateral.depth + 1;
-        let max = policy.max_rehypothecation_depth;
-        // [4: Depth] 새 시장 깊이(담보 깊이 + 1)가 Factory의 최대 재담보 깊이를 넘으면 거부한다.
-        require(&e, depth <= max, Error::Depth);
+        // [4: Depth] 새 시장 깊이(담보 깊이 + 1)는 함수 앞부분에서 최대 재담보 깊이와 비교했다.
         // [5: InvalidConfig] 아래 시장 조건 중 하나라도 맞지 않으면 생성을 거부한다.
         require(
             &e,
@@ -271,7 +271,8 @@ impl MarketFactory {
         );
         if collateral.kind == AssetKind::LendingShare {
             // 하위 마켓의 실제 조건과 기초 담보 출처를 비교한다.
-            let lower = Self::share_market(e.clone(), params.collateral.clone()).unwrap();
+            // 함수 앞부분에서 collateral_market이 share_market 결과와 같음을 확인했다.
+            let lower = params.collateral_market.clone().unwrap();
             let lower_config = MarketClient::new(&e, &lower).config();
             let lower_asset = Self::asset_config(e.clone(), lower_config.params.collateral.clone())
                 .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::UnknownMarket));
@@ -330,7 +331,7 @@ impl MarketFactory {
             Self::market_info(e.clone(), market.clone()).is_none(),
             Error::AlreadyCreated,
         );
-        let vsalt: BytesN<32> = e.crypto().sha256(&(salt, 1u32).to_xdr(&e)).into();
+        let vsalt: BytesN<32> = e.crypto().sha256(&(salt.clone(), 1u32).to_xdr(&e)).into();
         let lv = e
             .deployer()
             .with_current_contract(vsalt.clone())
@@ -348,21 +349,10 @@ impl MarketFactory {
         };
         let mh: BytesN<32> = e.storage().instance().get(&Key::MarketHash).unwrap();
         let vh: BytesN<32> = e.storage().instance().get(&Key::VaultHash).unwrap();
-        let msalt: BytesN<32> = e
-            .crypto()
-            .sha256(
-                &(
-                    params.clone(),
-                    policy.clone(),
-                    lending.min_debt,
-                    nav_policy.clone(),
-                )
-                    .to_xdr(&e),
-            )
-            .into();
+        // 시장은 주소 계산에 사용한 salt 그대로 배포한다.
         let deployed = e
             .deployer()
-            .with_current_contract(msalt)
+            .with_current_contract(salt)
             .deploy_contract(ContractExecutable::Wasm(mh), (config,));
         // [8: InvalidConfig] 실제 배포 주소가 사전에 계산해 config에 연결한 시장 주소와 같아야 한다.
         require(&e, deployed == market, Error::InvalidConfig);
@@ -394,12 +384,16 @@ impl MarketFactory {
                 depth,
             },
         );
-        e.storage().persistent().extend_ttl(&k, 100_000, 500_000);
+        e.storage()
+            .persistent()
+            .extend_ttl(&k, TTL_THRESHOLD, TTL_EXTEND);
         let k = Key::ShareLender(lv.clone());
         e.storage()
             .persistent()
             .set(&k, &(params.lender.clone(), params.asset.clone()));
-        e.storage().persistent().extend_ttl(&k, 100_000, 500_000);
+        e.storage()
+            .persistent()
+            .extend_ttl(&k, TTL_THRESHOLD, TTL_EXTEND);
         MarketCreated {
             market: market.clone(),
             lender: params.lender,

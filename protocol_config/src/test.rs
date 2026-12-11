@@ -223,10 +223,10 @@ fn permissionless_maintenance_preserves_all_asset_keys_across_ttl_cycles() {
         c.keep_alive(&f.asset);
         f.e.as_contract(&f.id, || {
             let storage = f.e.storage().persistent();
-            assert!(storage.get_ttl(&Key::Lending(f.asset.clone())) >= EXTEND);
-            assert!(storage.get_ttl(&Key::Collateral(f.asset.clone())) >= EXTEND);
+            assert!(storage.get_ttl(&Key::Lending(f.asset.clone())) >= TTL_EXTEND);
+            assert!(storage.get_ttl(&Key::Collateral(f.asset.clone())) >= TTL_EXTEND);
             for depth in 1..=3 {
-                assert!(storage.get_ttl(&Key::Ltv(f.asset.clone(), depth)) >= EXTEND);
+                assert!(storage.get_ttl(&Key::Ltv(f.asset.clone(), depth)) >= TTL_EXTEND);
             }
         });
         assert_eq!(c.policy(), policy);

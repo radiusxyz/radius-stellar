@@ -4,7 +4,8 @@
 // 오라클 장애·오래된 가격을 고정 가격으로 대체하지 않고 실패시킨다.
 
 use radius_repo_types::{
-    bump, require, AssetKind, Error as RepoError, FactoryClient, LendingClient,
+    bump, require, AssetKind, Error as RepoError, FactoryClient, LendingClient, TTL_EXTEND,
+    TTL_THRESHOLD,
 };
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
@@ -293,12 +294,16 @@ impl PriceAdapter {
                     check(&e, micros > old, Error::Replay);
                     e.storage().persistent().set(&Key::PythPrice(id), &p);
                     e.storage().persistent().set(&Key::PythTime(id), &micros);
-                    e.storage()
-                        .persistent()
-                        .extend_ttl(&Key::PythPrice(id), 100_000, 500_000);
-                    e.storage()
-                        .persistent()
-                        .extend_ttl(&Key::PythTime(id), 100_000, 500_000);
+                    e.storage().persistent().extend_ttl(
+                        &Key::PythPrice(id),
+                        TTL_THRESHOLD,
+                        TTL_EXTEND,
+                    );
+                    e.storage().persistent().extend_ttl(
+                        &Key::PythTime(id),
+                        TTL_THRESHOLD,
+                        TTL_EXTEND,
+                    );
                     PriceUpdated {
                         feed_id: id,
                         price: p.price,

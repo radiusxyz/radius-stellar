@@ -1,13 +1,14 @@
 #![no_std]
 //! 프로토콜 공통·자산별 설정 저장소. MarketFactory는 생성 시 조회한 값을 시장에 고정한다.
 //! 자산 이동·수수료 정산·NAV 조회는 수행하지 않는다.
-use radius_repo_types::{CollateralProfile, LendingPolicy, NavClient, NavPolicy, ProtocolPolicy};
+use radius_repo_types::{
+    bump, CollateralProfile, LendingPolicy, NavClient, NavPolicy, ProtocolPolicy, TTL_EXTEND,
+    TTL_THRESHOLD,
+};
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, Address,
     Env, Executable,
 };
-const THRESHOLD: u32 = 100_000;
-const EXTEND: u32 = 500_000;
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[repr(u32)]
@@ -39,9 +40,6 @@ pub struct ConfigChanged {
 #[contract]
 pub struct ProtocolConfig;
 // V1: 접근 시 TTL 연장. 미사용 키·코드의 주기적 연장과 복원은 storage_keeper.mjs가 담당
-fn bump(e: &Env) {
-    e.storage().instance().extend_ttl(THRESHOLD, EXTEND);
-}
 fn admin(e: &Env) {
     let a: Address = e.storage().instance().get(&Key::Admin).unwrap();
     a.require_auth();
@@ -62,7 +60,9 @@ fn contract_address(e: &Env, a: &Address) {
 fn read<T: soroban_sdk::TryFromVal<Env, soroban_sdk::Val>>(e: &Env, k: &Key) -> Option<T> {
     bump(e);
     if e.storage().persistent().has(k) {
-        e.storage().persistent().extend_ttl(k, THRESHOLD, EXTEND);
+        e.storage()
+            .persistent()
+            .extend_ttl(k, TTL_THRESHOLD, TTL_EXTEND);
     }
     e.storage().persistent().get(k)
 }
@@ -164,7 +164,9 @@ impl ProtocolConfig {
         );
         let k = Key::Lending(asset);
         e.storage().persistent().set(&k, &policy);
-        e.storage().persistent().extend_ttl(&k, THRESHOLD, EXTEND);
+        e.storage()
+            .persistent()
+            .extend_ttl(&k, TTL_THRESHOLD, TTL_EXTEND);
         changed(&e);
     }
     pub fn lending_policy(e: Env, asset: Address) -> Option<LendingPolicy> {
@@ -188,7 +190,9 @@ impl ProtocolConfig {
         contract_address(&e, &profile.participants);
         let k = Key::Collateral(asset);
         e.storage().persistent().set(&k, &profile);
-        e.storage().persistent().extend_ttl(&k, THRESHOLD, EXTEND);
+        e.storage()
+            .persistent()
+            .extend_ttl(&k, TTL_THRESHOLD, TTL_EXTEND);
         changed(&e);
     }
     pub fn collateral_profile(e: Env, asset: Address) -> Option<CollateralProfile> {
@@ -223,7 +227,9 @@ impl ProtocolConfig {
         );
         let k = Key::Nav(asset);
         e.storage().persistent().set(&k, &policy);
-        e.storage().persistent().extend_ttl(&k, THRESHOLD, EXTEND);
+        e.storage()
+            .persistent()
+            .extend_ttl(&k, TTL_THRESHOLD, TTL_EXTEND);
         changed(&e);
     }
     pub fn nav_policy(e: Env, asset: Address) -> Option<NavPolicy> {
@@ -241,7 +247,9 @@ impl ProtocolConfig {
         }
         let k = Key::Ltv(asset, depth);
         e.storage().persistent().set(&k, &ltv_bps);
-        e.storage().persistent().extend_ttl(&k, THRESHOLD, EXTEND);
+        e.storage()
+            .persistent()
+            .extend_ttl(&k, TTL_THRESHOLD, TTL_EXTEND);
         changed(&e);
     }
     pub fn borrow_ltv(e: Env, asset: Address, depth: u32) -> Option<u32> {

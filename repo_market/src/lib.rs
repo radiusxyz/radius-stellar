@@ -77,7 +77,9 @@ fn nav_above_floor(e: &Env, c: &MarketConfig) -> bool {
 fn read(e: &Env, who: &Address) -> Option<Position> {
     let k = Key::Position(who.clone());
     if e.storage().persistent().has(&k) {
-        e.storage().persistent().extend_ttl(&k, 100_000, 500_000);
+        e.storage()
+            .persistent()
+            .extend_ttl(&k, TTL_THRESHOLD, TTL_EXTEND);
     }
     bump(e);
     e.storage().persistent().get(&k)
@@ -86,7 +88,9 @@ fn read(e: &Env, who: &Address) -> Option<Position> {
 fn save(e: &Env, who: &Address, p: &Position) {
     let k = Key::Position(who.clone());
     e.storage().persistent().set(&k, p);
-    e.storage().persistent().extend_ttl(&k, 100_000, 500_000);
+    e.storage()
+        .persistent()
+        .extend_ttl(&k, TTL_THRESHOLD, TTL_EXTEND);
     bump(e);
 }
 // 보유자와 시장 담보에 해당하는 정식 볼트를 찾는다. 미배포 상태는 거부한다.
@@ -111,11 +115,15 @@ fn weighted_start(e: &Env, holder: &Address, p: &Position) -> U256 {
     // 이자 가중합과 마지막 차입 시각은 함께 보존해야 과거 시각 상환을 막을 수 있다.
     let last = Key::LastDraw(holder.clone());
     if e.storage().persistent().has(&last) {
-        e.storage().persistent().extend_ttl(&last, 100_000, 500_000);
+        e.storage()
+            .persistent()
+            .extend_ttl(&last, TTL_THRESHOLD, TTL_EXTEND);
     }
     let k = Key::PrincipalTimesStart(holder.clone());
     if e.storage().persistent().has(&k) {
-        e.storage().persistent().extend_ttl(&k, 100_000, 500_000);
+        e.storage()
+            .persistent()
+            .extend_ttl(&k, TTL_THRESHOLD, TTL_EXTEND);
     }
     e.storage().persistent().get(&k).unwrap_or_else(|| {
         U256::from_u128(e, p.principal as u128).mul(&U256::from_u128(e, p.opened as u128))
@@ -260,10 +268,14 @@ impl RepoMarket {
         };
         let key = Key::PrincipalTimesStart(holder.clone());
         e.storage().persistent().set(&key, &ps);
-        e.storage().persistent().extend_ttl(&key, 100_000, 500_000);
+        e.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND);
         let key = Key::LastDraw(holder.clone());
         e.storage().persistent().set(&key, &now);
-        e.storage().persistent().extend_ttl(&key, 100_000, 500_000);
+        e.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND);
         // 뒤의 지급·Router 최종 검사가 실패하면 이 고정도 원자적으로 취소된다.
         if c.params.designated_borrower.is_none()
             && !e.storage().instance().has(&Key::FirstBorrower)

@@ -164,6 +164,20 @@ fn market_index(state: &Accounting, market: &Address) -> Option<u32> {
         .map(|i| i as u32)
 }
 // 예치·인출·잠금·해제·압류의 수량과 대상을 공통 이벤트로 기록한다.
+// 볼트의 SAC를 수령자에게 보낸다. 이 실제 전송에서 SAC 승인·동결 또는 지분 수령 정책이 적용된다.
+fn transfer_out(env: &Env, to: &Address, amount: i128) {
+    token::Client::new(env, &CollateralVault::asset(env.clone())).transfer(
+        &env.current_contract_address(),
+        to,
+        &amount,
+    );
+}
+// 전송 후 실제 보유 잔액이 장부상 총자산과 같은지 확인한다.
+fn check_total(env: &Env, expected: i128) {
+    if CollateralVault::total_assets(env.clone()) != expected {
+        panic_with_error!(env, Error::TransferMismatch);
+    }
+}
 fn movement(
     env: &Env,
     kind: &str,
@@ -468,15 +482,8 @@ impl CollateralVault {
             shares: burned,
         }
         .publish(&env);
-        // 이 실제 토큰 전송에서 SAC 승인·동결 또는 지분 수령 정책이 적용된다.
-        token::Client::new(&env, &Self::asset(env.clone())).transfer(
-            &env.current_contract_address(),
-            &owner,
-            &amount,
-        );
-        if Self::total_assets(env.clone()) != state.total {
-            panic_with_error!(&env, Error::TransferMismatch);
-        }
+        transfer_out(&env, &owner, amount);
+        check_total(&env, state.total);
         write(&env, &state);
         movement(&env, "withdrawn", None, Some(owner), amount);
     }
@@ -495,15 +502,9 @@ impl CollateralVault {
         state.supply -= amount;
         state.total -= returned;
         if returned > 0 {
-            token::Client::new(&env, &Self::asset(env.clone())).transfer(
-                &env.current_contract_address(),
-                &owner,
-                &returned,
-            );
+            transfer_out(&env, &owner, returned);
         }
-        if Self::total_assets(env.clone()) != state.total {
-            panic_with_error!(&env, Error::TransferMismatch);
-        }
+        check_total(&env, state.total);
         write(&env, &state);
         ShareBurned {
             owner: owner.clone(),
@@ -610,15 +611,8 @@ impl CollateralVault {
             shares: burned,
         }
         .publish(&env);
-        // 이 실제 토큰 전송에서 SAC 승인·동결 또는 지분 수령 정책이 적용된다.
-        token::Client::new(&env, &Self::asset(env.clone())).transfer(
-            &env.current_contract_address(),
-            &recipient,
-            &amount,
-        );
-        if Self::total_assets(env.clone()) != state.total {
-            panic_with_error!(&env, Error::TransferMismatch);
-        }
+        transfer_out(&env, &recipient, amount);
+        check_total(&env, state.total);
         write(&env, &state);
         movement(&env, "seized", Some(market), Some(recipient), amount);
     }

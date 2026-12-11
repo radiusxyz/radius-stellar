@@ -1,6 +1,6 @@
 #![no_std]
 
-use radius_repo_types::{bump, require, Error};
+use radius_repo_types::{bump, require, Error, TTL_EXTEND, TTL_THRESHOLD};
 use soroban_sdk::{contract, contractevent, contractimpl, contracttype, Address, Env, Executable};
 
 #[contracttype]
@@ -45,7 +45,9 @@ impl PermissionAdapter {
         );
         let key = Key::Approval(participant.clone(), asset.clone());
         e.storage().persistent().set(&key, &valid_until);
-        e.storage().persistent().extend_ttl(&key, 100_000, 500_000);
+        e.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND);
         ApprovalUpdated {
             participant,
             asset,
@@ -74,7 +76,9 @@ impl PermissionAdapter {
             return false;
         }
         let until: u64 = e.storage().persistent().get(&key).unwrap();
-        e.storage().persistent().extend_ttl(&key, 100_000, 500_000);
+        e.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND);
         e.ledger().timestamp() < until
     }
 }
