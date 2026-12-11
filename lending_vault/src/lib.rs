@@ -61,6 +61,8 @@ enum Key {
     Cash,
     Accrual,
     HolderAccrual(Address),
+    // 수령자 전송 실패로 보류한 프로토콜 수수료. 대여자 현금(Cash)과 분리해 보관한다.
+    DeferredFee,
 }
 // 원금과 각 차입 원금 × 실행 시각의 합. 전체 장부와 보유자별 장부를 함께 보존한다.
 #[contracttype]
@@ -122,6 +124,15 @@ fn set_cash(e: &Env, amount: i128) {
     nonnegative(e, amount);
     e.storage().persistent().set(&Key::Cash, &amount);
     bump(e, &Key::Cash);
+}
+// 보류 중인 수수료 합계. 항목이 없으면 0이다.
+fn deferred_fee(e: &Env) -> i128 {
+    let k = Key::DeferredFee;
+    if !e.storage().persistent().has(&k) {
+        return 0;
+    }
+    bump(e, &k);
+    e.storage().persistent().get(&k).unwrap()
 }
 fn actual_cash(e: &Env) -> i128 {
     token::Client::new(e, &Vault::query_asset(e)).balance(&e.current_contract_address())
@@ -506,8 +517,10 @@ impl LendingVault {
         e.storage().persistent().remove(&key);
         put_debt(&e, &holder, old, 0, paid);
     }
-    // 고정 Market이 계산한 상환 수수료를 전송한다. Market을 재호출하지 않는다.
-    pub fn pay_fee(e: Env, recipient: Address, amount: i128) {
+    // 고정 Market이 계산한 상환 수수료를 대여자 현금에서 떼어 전송한다. Market을 재호출하지 않는다.
+    // 수령자 trustline 해제 등으로 전송이 실패해도 상환을 막지 않도록 수수료를 보류 장부로 옮긴다.
+    // 실제로 전송했으면 true, 보류했으면 false를 반환한다.
+    pub fn pay_fee(e: Env, recipient: Address, amount: i128) -> bool {
         addr(&e, Key::Market).require_auth();
         if amount <= 0 || recipient == e.current_contract_address() {
             panic_with_error!(&e, Error::InvalidSettlement);
@@ -517,6 +530,47 @@ impl LendingVault {
         }
         let before = actual_cash(&e);
         set_cash(&e, cash(&e) - amount);
+        let sent = matches!(
+            token::Client::new(&e, &Vault::query_asset(&e)).try_transfer(
+                &e.current_contract_address(),
+                &recipient,
+                &amount,
+            ),
+            Ok(Ok(()))
+        );
+        if sent {
+            if actual_cash(&e) != before - amount {
+                panic_with_error!(&e, Error::TransferMismatch);
+            }
+        } else {
+            // 실패한 전송은 롤백되므로 실제 잔고는 그대로여야 한다.
+            if actual_cash(&e) != before {
+                panic_with_error!(&e, Error::TransferMismatch);
+            }
+            let k = Key::DeferredFee;
+            e.storage()
+                .persistent()
+                .set(&k, &add(&e, deferred_fee(&e), amount));
+            bump(&e, &k);
+        }
+        sent
+    }
+    // 보류 중인 프로토콜 수수료 합계를 조회한다.
+    pub fn deferred_fees(e: Env) -> i128 {
+        deferred_fee(&e)
+    }
+    // 고정 Market의 요청으로 보류 수수료 전액을 수령자에게 전송한다. 전송 실패 시 보류 상태를 유지한다.
+    pub fn claim_deferred_fee(e: Env, recipient: Address) -> i128 {
+        addr(&e, Key::Market).require_auth();
+        if recipient == e.current_contract_address() {
+            panic_with_error!(&e, Error::InvalidSettlement);
+        }
+        let amount = deferred_fee(&e);
+        if amount == 0 {
+            return 0;
+        }
+        e.storage().persistent().remove(&Key::DeferredFee);
+        let before = actual_cash(&e);
         token::Client::new(&e, &Vault::query_asset(&e)).transfer(
             &e.current_contract_address(),
             &recipient,
@@ -525,12 +579,14 @@ impl LendingVault {
         if actual_cash(&e) != before - amount {
             panic_with_error!(&e, Error::TransferMismatch);
         }
+        amount
     }
     // 저장 상태를 읽어 TTL을 연장한다. 자산 이동이나 포지션 개시는 하지 않는다.
     pub fn keep_alive(e: Env, holder: Address) {
         let _ = debt(&e);
         let _ = cash(&e);
         let _ = accrual(&e, &Key::Accrual);
+        let _ = deferred_fee(&e);
         if Self::position_due(e.clone(), holder.clone()) > 0 {
             let _ = accrual(&e, &Key::HolderAccrual(holder));
         }

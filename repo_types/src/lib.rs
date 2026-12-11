@@ -363,7 +363,10 @@ pub trait Lending {
     fn preview_withdraw(e: Env, assets: i128) -> i128;
     fn pay_out(e: Env, holder: Address, principal: i128, due: i128);
     fn settle(e: Env, holder: Address, payer: Address, paid: i128, remaining: i128);
-    fn pay_fee(e: Env, recipient: Address, amount: i128);
+    // 전송했으면 true, 수령자 전송 실패로 보류했으면 false를 반환한다.
+    fn pay_fee(e: Env, recipient: Address, amount: i128) -> bool;
+    fn deferred_fees(e: Env) -> i128;
+    fn claim_deferred_fee(e: Env, recipient: Address) -> i128;
     fn deposit(e: Env, assets: i128, receiver: Address, from: Address, operator: Address) -> i128;
     fn withdraw(e: Env, assets: i128, receiver: Address, owner: Address, operator: Address)
         -> i128;

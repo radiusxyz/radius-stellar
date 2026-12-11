@@ -189,7 +189,7 @@ U256(담보 가치) × U256(borrow_ltv)</pre>
 <li>단위 변경 시 ABI·저장 구조·기존 스냅샷·배포 마이그레이션 정책을 정한다.</li>
 </ul><p class="small">현재 금리 단위와 계산 코드는 변경하지 않았습니다. 관련 작업: <a href="https://github.com/radiusxyz/radius-stellar/issues/50">Task #50 · Edge Cases and Precision Review</a></p></div>
 <div class="panel"><h3>후속 금융 기능 · 정책 결정 필요</h3><ul>
-<li>이자 수수료 즉시 전송·실패 시 전체 상환 취소는 구현되어 있다. 운영 수수료율·수령자 권한을 확정하고 Testnet에서 실제 전송을 검증한다.</li>
+<li>이자 수수료 즉시 전송과 전송 실패 시 LV 보류·collect_fees 후속 지급은 구현되어 있다. 운영 수수료율·수령자 권한을 확정하고 Testnet에서 실제 전송을 검증한다.</li>
 <li>담보 청산·할인·부분 청산·손실 정산 정책을 확정한 뒤 구현한다.</li>
 <li>청산 구현 시 압류 상태 시작·종료를 연결한다. 현재 상환의 압류 거부 검사는 내부 상태를 설정한 단위 테스트로 검증하며 공개 청산 실행은 미지원이다.</li>
 <li>조기 상환 repay_accrued·repay_accrued_at의 이자 할인·대여자 합의·시각 고정 정책은 Future TODO로 보류한다.</li>
