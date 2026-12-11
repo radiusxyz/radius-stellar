@@ -21,7 +21,9 @@ lender 승인과 배포된 Market·Registry 연결을 요구합니다. 만기·�
 | `redeem(amount, receiver, owner, operator)` | amount만큼 LV 지분을 소각하고 현금 반환. 출금과 같은 권한 |
 | `pay_out(holder, principal, due)` | 고정 Market만. 원금 지급·만기 P2·발생 이자용 원금/시각 기록 |
 | `settle(holder, payer, paid, remaining)` | 고정 Market만. 전액 상환 수납·포지션 정리, payer 승인 |
-| `pay_fee(recipient, amount)` | 고정 Market만. 수수료 즉시 지급, 실패 시 전체 상환 취소 |
+| `pay_fee(recipient, amount)` | 고정 Market만. 수수료 즉시 지급, 전송 실패 시 보류 장부로 옮기고 `false` 반환 |
+| `deferred_fees()` | 보류 중인 수수료 합계 조회 |
+| `claim_deferred_fee(recipient)` | 고정 Market만. 보류 수수료 전액 전송, 실패 시 보류 유지 |
 | `convert_to_* / preview_* / max_*` | 현재 순자산 기준 환산·미리보기·현금/정수 범위 한도 |
 | `available_cash()` | 직접 기부를 제외한 내부 회계 현금 |
 | `totalBorrows()` / `accruedFees()` | 현재 발생 총채무 / 그 이자에 대한 수수료 평가액 |
@@ -43,7 +45,7 @@ total_assets = 내부 회계 현금 + totalBorrows - accruedFees
 
 Market의 개별 `debtOf`와 만기 상환액은 이자를 올림하고, LV의 전체 채무 평가는 이자를 내림합니다. 따라서 상환 시 개별 반올림 차이가 순자산으로 실현될 수 있습니다. 만기 P2를 개시 시점부터 전부 총자산에 더하지 않습니다.
 
-수수료 평가액은 지분 가치에서 먼저 차감합니다. 실제 수수료 송금은 만기 전액 상환 시 수행하며, 송금에 실패하면 수납·정산·포지션 삭제도 함께 취소됩니다.
+수수료 평가액은 지분 가치에서 먼저 차감합니다. 실제 수수료 송금은 만기 전액 상환 시 수행합니다. 송금이 실패하면 수수료를 대여자 현금(Cash)에서 분리한 보류 장부(DeferredFee)로 옮기고 상환은 완료합니다. 보류 수수료는 대여자 출금 한도와 지분 가치에 포함되지 않습니다.
 
 ## 내부 현금과 직접 기부
 

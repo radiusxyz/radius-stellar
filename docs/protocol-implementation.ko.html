@@ -126,7 +126,7 @@ U256(담보 가치) × U256(borrow_ltv)</pre>
 <li>단위 변경 시 ABI·저장 구조·기존 스냅샷·배포 마이그레이션 정책을 정한다</li>
 </ul><ul class="small"><li>현재 금리 단위와 계산 코드는 변경하지 않았음</li><li>관련 작업: <a href="https://github.com/radiusxyz/radius-stellar/issues/50">Task #50 · Edge Cases and Precision Review</a></li></ul></div>
 <div class="panel"><h3>후속 금융 기능 · 정책 결정 필요</h3><ul>
-<li>이자 수수료 즉시 전송·실패 시 전체 상환 취소는 구현되어 있다. 운영 수수료율·수령자 권한을 확정하고 Testnet에서 실제 전송을 검증한다</li>
+<li>이자 수수료 즉시 전송과 전송 실패 시 LV 보류·collect_fees 후속 지급은 구현되어 있다. 운영 수수료율·수령자 권한을 확정하고 Testnet에서 실제 전송을 검증한다</li>
 <li>담보 청산·할인·부분 청산·손실 정산 정책을 확정한 뒤 구현한다</li>
 <li>청산 구현 시 압류 상태 시작·종료를 연결한다. 현재 상환의 압류 거부 검사는 내부 상태를 설정한 단위 테스트로 검증하며 공개 청산 실행은 미지원이다</li>
 <li>조기 상환 repay_accrued·repay_accrued_at의 이자 할인·대여자 합의·시각 고정 정책은 Future TODO로 보류한다</li>
@@ -179,7 +179,7 @@ const walkthroughs=[
  step('repo_market','lending_vault','settle','holder: H, payer: P, paid: 실제 수납액, remaining: 0','고정 Market 직접 호출 권한 + payer.require_auth()','상환금을 내부 현금에 더하고 만기 P2·원금·가중 시각 기록을 정리함.'),
  step('lending_vault','cash','transfer','from: payer, to: LendingVault, amount: 실제 수납액','payer 승인 트리','현금을 수취함. 전송 실패 시 상환 거래를 롤백함.'),
  step('repo_market','lending_vault','pay_fee','recipient: 생성 시 fee_recipient, amount: floor(이자 × fee_bps / 10000)','고정 Market 직접 호출 권한','수수료가 양수일 때만 호출함. LV 내부 현금과 실제 현금을 수수료만큼 줄임.'),
- step('lending_vault','cash','transfer','from: LendingVault, to: fee_recipient, amount: fee','LendingVault 직접 호출 권한','수수료를 즉시 지급함. 수령자 동결 등 실패 시 상환과 모든 상태 변경이 취소됨.'),
+ step('lending_vault','cash','transfer','from: LendingVault, to: fee_recipient, amount: fee','LendingVault 직접 호출 권한','수수료를 즉시 지급함. 수령자 동결 등으로 전송이 실패하면 LV에 보류하고 상환은 완료함.'),
  step('repo_market','collateral_vault','unlock','market: M','등록된 해당 Market 직접 호출 권한','전액 수납 후 해당 마켓의 담보 배정을 해제함. 반환 후 Market은 Repaid → PositionClosed(account) → FeePaid(양수 수수료)를 순서대로 발행함. 담보 토큰 인출 완료를 뜻하지 않으며 후속 배치 실패 시 이벤트도 확정되지 않음.'),
  step('user','repo_router','withdraw','holder: H, market: M, amount: W','holder.require_auth() — 전체 승인 트리','거래 2: Router를 통해 출금함. repay와 Withdraw를 하나의 batch로 묶을 수도 있음.',2),
  step('repo_router','collateral_vault','withdraw','amount: W (자유 담보 이하)','고정 Router + owner 승인','자유 담보만 전송함. CV 직접 호출은 Router 승인 없이는 거부함.',2),
@@ -220,7 +220,7 @@ const callPurposes={
  'repo_router:repo_market:check_account_status':'대출 지급까지 반영된 상태에서 담보가 약정 상환액을 충분히 뒷받침하는지 최종 확인하기 위해 호출함. 단순히 담보가 예치되어 있다는 사실만으로는 대출의 담보비율 충족을 보장할 수 없음.',
  'repo_market:fixed_price_adapter:quote':'담보 수량을 대출 현금과 비교할 수 있는 가치로 환산하기 위해 호출함. Market은 반환된 가치에 차입 LTV를 적용해 약정 상환액을 감당하는지 판단함.',
  'user:repo_market:repay':'시장이 정한 잔여 상환액을 지급하고 해당 대출을 종료하기 위해 호출함. 실제 수납과 채권 정산을 거친 뒤 담보를 해제하여, 현금을 갚지 않고 잠금만 풀 수 없게 함.',
- 'repo_market:lending_vault:pay_fee':'생성 시 고정한 수수료 정책으로 상환 이자 수수료를 즉시 지급함. 실패 시 전체 상환을 취소함.',
+ 'repo_market:lending_vault:pay_fee':'생성 시 고정한 수수료 정책으로 상환 이자 수수료를 즉시 지급함. 전송 실패 시 LV에 보류하고 collect_fees로 나중에 지급함.',
  'repo_market:lending_vault:settle':'만기 전액 상환을 내부 현금에 반영하고 해당 포지션의 만기 P2·원금·가중 시각을 정리함. 부분 상환·청산 실행은 현재 지원하지 않음.',
  'repo_market:collateral_vault:unlock':'상환 등으로 더 이상 해당 시장의 담보로 묶어둘 필요가 없는 배정분을 자유 담보로 돌려주기 위해 호출함. 다른 시장의 배정분은 유지하며, 소유자는 해제된 담보를 다시 배정하거나 별도로 인출할 수 있음.',
  'user:collateral_vault:withdraw':'소유자가 자유 담보를 자신의 지갑으로 회수하기 위해 호출함. 소유자 승인과 자유 잔액 한도를 검사하여 대출에 잠긴 담보가 빠져나가지 않게 함.',
@@ -273,7 +273,7 @@ const connectorRoles={
  'repo_market:lending_vault:pay_out':'LendingVault가 고정 Market 권한을 확인하고 원금을 지급함. 개시 거래 안에서 담보 잠금과 현금 지급이 연결되며, 뒤의 최종 검사가 실패하면 지급도 롤백됨.',
  'repo_router:repo_market:check_account_status':'RepoRouter가 마지막 검사 결과를 요구함. 담보비율이 부족하면 이번 개시 거래의 예치·잠금·지급·포지션 기록을 모두 롤백하는 연결 역할임.',
  'repo_market:fixed_price_adapter:quote':'Market의 최종 담보 평가에 사용할 가치를 계산함. Router는 check_account_status 결과가 실패하면 전체 개시 거래를 거절함.',
- 'repo_market:lending_vault:pay_fee':'생성 시 고정한 수수료 정책으로 상환 이자 수수료를 즉시 지급함. 실패 시 전체 상환을 취소함.',
+ 'repo_market:lending_vault:pay_fee':'생성 시 고정한 수수료 정책으로 상환 이자 수수료를 즉시 지급함. 전송 실패 시 LV에 보류하고 collect_fees로 나중에 지급함.',
  'repo_market:lending_vault:settle':'RepoMarket이 현금 수납·잔여 채권 정산을 담보 해제 또는 압류와 같은 거래에서 연결함. 후속 담보 이전이 실패하면 같은 거래의 현금 정산도 롤백됨.',
  'repo_market:collateral_vault:unlock':'CollateralVault가 해당 등록 Market의 승인을 확인하고 그 시장 배정분만 해제함. 다른 시장에 잠긴 담보는 그대로 유지됨.',
  'repo_market:collateral_vault:seize':'CollateralVault가 해당 등록 Market의 승인과 그 시장 배정 한도를 검사함. Market A가 Market B의 주소를 넣어도 B의 승인 없이 담보를 압류할 수 없음. 청산인은 Market.liquidate를 호출하며, 검증을 마친 Market이 자신의 권한으로 seize를 호출함.'

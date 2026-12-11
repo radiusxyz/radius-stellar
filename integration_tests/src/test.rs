@@ -3053,9 +3053,78 @@ fn maturity_fee_is_floored_paid_immediately_and_snapshotted() {
     }
 }
 
-// [수수료 실패 원자성] 수령자 동결 또는 후속 출금 실패 시 수수료·상환·종료 이벤트까지 취소한다.
+// [수수료 보류] 수령자 전송이 실패해도 상환은 완료하고, 수수료는 LV에 따로 보류했다가 나중에 전송한다.
 #[test]
-fn fee_transfer_and_later_batch_failure_restore_all_balances() {
+fn fee_transfer_failure_defers_fee_without_blocking_repay() {
+    use soroban_sdk::events::Event;
+    let f = F::wasm();
+    radius_protocol_config::ProtocolConfigClient::new(&f.e, &f.protocol_config)
+        .set_fee(&1000, &Some(f.third.clone()));
+    let terms = f.market().config().params;
+    let (market, lv) = f.create(&terms);
+    let m = radius_repo_market::RepoMarketClient::new(&f.e, &market);
+    let v = radius_lending_vault::LendingVaultClient::new(&f.e, &lv);
+    LendingClient::new(&f.e, &lv).deposit(&20000, &f.b, &f.b, &f.b);
+    RepoRouterClient::new(&f.e, &f.router).open(
+        &f.a,
+        &market,
+        &10000,
+        &10000,
+        &9000,
+        &terms.maturity,
+    );
+    f.e.ledger().set_timestamp(terms.maturity);
+    let cash = token::Client::new(&f.e, &f.cash);
+    let sac = token::StellarAssetClient::new(&f.e, &f.cash);
+    let (payer_before, lv_before, third_before) = (
+        cash.balance(&f.a),
+        cash.balance(&lv),
+        cash.balance(&f.third),
+    );
+    sac.set_authorized(&f.third, &false);
+    // 수령자가 동결돼도 상환·포지션 종료·담보 해제는 완료된다.
+    assert_eq!(m.repay(&f.a, &f.a), 9090);
+    assert_eq!(
+        f.e.events()
+            .all()
+            .filter_by_contract(&market)
+            .events()
+            .last()
+            .unwrap(),
+        &radius_repo_market::FeeDeferred {
+            recipient: f.third.clone(),
+            amount: 9
+        }
+        .to_xdr(&f.e, &market)
+    );
+    assert!(m.position(&f.a).is_none());
+    assert_eq!(v.position_due(&f.a), 0);
+    assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&market), 0);
+    assert_eq!(cash.balance(&f.a), payer_before - 9090);
+    // 수수료는 실제로 LV에 남지만 대여자 현금 장부에서는 빠져 있다.
+    assert_eq!(cash.balance(&lv), lv_before + 9090);
+    assert_eq!(cash.balance(&f.third), third_before);
+    assert_eq!(v.deferred_fees(), 9);
+    assert_eq!(v.available_cash(), lv_before + 9090 - 9);
+    assert_eq!(v.total_assets(), lv_before + 9090 - 9);
+    // 수령자가 계속 동결이면 수집은 실패하고 보류액은 유지된다.
+    assert!(m.try_collect_fees().is_err());
+    assert_eq!(v.deferred_fees(), 9);
+    // 승인이 복구되면 누구나 수집을 호출해 고정 수령자에게 보낼 수 있다.
+    sac.set_authorized(&f.third, &true);
+    assert_eq!(m.collect_fees(), 9);
+    assert_eq!(cash.balance(&f.third), third_before + 9);
+    assert_eq!(cash.balance(&lv), lv_before + 9090 - 9);
+    assert_eq!(v.deferred_fees(), 0);
+    assert_eq!(m.collect_fees(), 0);
+    // 대여자 출금 한도는 보류 수수료를 제외한 현금 기준이며, 가상 지분 때문에 최소 단위 1 이내로 내림된다.
+    let lender_max = v.max_withdraw(&f.b);
+    assert!(lender_max <= v.available_cash() && lender_max >= v.available_cash() - 1);
+}
+
+// [후속 실패 원자성] 상환 뒤 같은 배치의 출금이 실패하면 수수료·상환·종료 이벤트까지 취소한다.
+#[test]
+fn later_batch_failure_restores_fee_and_repayment() {
     use radius_repo_router::BatchAction::*;
     let f = F::wasm();
     radius_protocol_config::ProtocolConfigClient::new(&f.e, &f.protocol_config)
@@ -3073,19 +3142,6 @@ fn fee_transfer_and_later_batch_failure_restore_all_balances() {
         cash.balance(&lv),
         cash.balance(&f.third),
     );
-    token::StellarAssetClient::new(&f.e, &f.cash).set_authorized(&f.third, &false);
-    assert!(m.try_repay(&f.a, &f.a).is_err());
-    assert!(f.e.events().all().events().is_empty());
-    assert_eq!(
-        (
-            cash.balance(&f.a),
-            cash.balance(&lv),
-            cash.balance(&f.third)
-        ),
-        before
-    );
-    assert_eq!(m.position(&f.a).unwrap().due, 9090);
-    token::StellarAssetClient::new(&f.e, &f.cash).set_authorized(&f.third, &true);
     assert!(r
         .try_batch(
             &f.a,
@@ -3101,18 +3157,18 @@ fn fee_transfer_and_later_batch_failure_restore_all_balances() {
         ),
         before
     );
+    assert_eq!(m.position(&f.a).unwrap().due, 9090);
     assert_eq!(
         CollateralClient::new(&f.e, &f.cv).allocation(&market),
         10000
     );
-    assert_eq!(
-        radius_lending_vault::LendingVaultClient::new(&f.e, &lv).position_due(&f.a),
-        9090
-    );
+    let v = radius_lending_vault::LendingVaultClient::new(&f.e, &lv);
+    assert_eq!(v.position_due(&f.a), 9090);
+    assert_eq!(v.deferred_fees(), 0);
+    // Market 승인 없이는 수수료 지급·보류 수수료 수령을 호출할 수 없다.
     f.e.mock_auths(&[]);
-    assert!(radius_lending_vault::LendingVaultClient::new(&f.e, &lv)
-        .try_pay_fee(&f.third, &9)
-        .is_err());
+    assert!(v.try_pay_fee(&f.third, &9).is_err());
+    assert!(v.try_claim_deferred_fee(&f.third).is_err());
     assert_eq!(
         (
             cash.balance(&f.a),
