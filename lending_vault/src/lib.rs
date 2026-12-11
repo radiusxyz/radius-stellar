@@ -1,5 +1,5 @@
 #![no_std]
-use radius_repo_types::{LendingTerms, NavClient, NavPolicy};
+use radius_repo_types::{LendingTerms, NavClient, NavPolicy, TTL_EXTEND, TTL_THRESHOLD};
 
 // 시장별 현금을 보관하고 대여자의 청구권을 지분 토큰으로 표현한다.
 // 지분 가격은 내부 현금 + 현재 발생 채무 - 미정산 이자 수수료로 계산한다. 직접 기부는 장부에 포함하지 않는다.
@@ -95,8 +95,10 @@ fn add(e: &Env, a: i128, b: i128) -> i128 {
 }
 // 스토리지의 TTL(원장 보존 기간)을 연장해 사용 중인 상태의 만료를 늦춘다.
 fn bump(e: &Env, k: &Key) {
-    e.storage().instance().extend_ttl(100_000, 500_000);
-    e.storage().persistent().extend_ttl(k, 100_000, 500_000);
+    e.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND);
+    e.storage()
+        .persistent()
+        .extend_ttl(k, TTL_THRESHOLD, TTL_EXTEND);
 }
 // 전체 잔여 청구권 장부값을 조회한다. 회계 항목 누락은 오류로 처리한다.
 fn debt(e: &Env) -> i128 {
@@ -306,6 +308,47 @@ fn put_debt(e: &Env, holder: &Address, old: i128, new: i128, paid: i128) {
     }
     .publish(e);
 }
+// 신규 입금을 받을 수 있는 수령자인지 판단한다. 조건 확인 순서는 max_deposit·max_mint와 같다.
+fn accepts(e: &Env, receiver: &Address) -> bool {
+    *receiver == addr(e, Key::Lender)
+        && e.ledger().timestamp() < LendingVault::maturity(e.clone())
+        && eligible(e, receiver)
+        && nav_open(e)
+}
+// 대여자 현금을 받아 지분을 발행하고, 실제 잔액 증가를 확인한 뒤 내부 현금과 이벤트를 갱신한다.
+fn receive_cash(
+    e: &Env,
+    receiver: &Address,
+    amount: i128,
+    s: i128,
+    from: &Address,
+    operator: &Address,
+) {
+    let before = actual_cash(e);
+    Vault::deposit_internal(e, receiver, amount, s, from, operator);
+    if actual_cash(e) != add(e, before, amount) {
+        panic_with_error!(e, Error::TransferMismatch)
+    }
+    set_cash(e, add(e, cash(e), amount));
+    emit_deposit(e, operator, from, receiver, amount, s);
+}
+// 지분을 소각하고 현금을 지급한 뒤 실제 잔액 감소를 확인하고 내부 현금과 이벤트를 갱신한다.
+fn pay_cash(
+    e: &Env,
+    receiver: &Address,
+    owner: &Address,
+    amount: i128,
+    s: i128,
+    operator: &Address,
+) {
+    let before = actual_cash(e);
+    Vault::withdraw_internal(e, receiver, owner, amount, s, operator);
+    if actual_cash(e) != before - amount {
+        panic_with_error!(e, Error::TransferMismatch)
+    }
+    set_cash(e, cash(e) - amount);
+    emit_withdraw(e, operator, receiver, owner, amount, s);
+}
 #[contract]
 pub struct LendingVault;
 #[contractimpl]
@@ -361,7 +404,7 @@ impl LendingVault {
         );
     }
     pub fn terms(e: Env) -> LendingTerms {
-        e.storage().instance().extend_ttl(100_000, 500_000);
+        e.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND);
         e.storage().instance().get(&Key::Terms).unwrap()
     }
     // 현재 전체 채무: 개별 채무 올림과 달리 전체 원금·가중시각으로 한 번만 내림한다.
@@ -390,11 +433,11 @@ impl LendingVault {
     }
     // 시장에 고정된 대여자 주소를 조회한다.
     pub fn nav_policy(e: Env) -> NavPolicy {
-        e.storage().instance().extend_ttl(100_000, 500_000);
+        e.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND);
         e.storage().instance().get(&Key::NavPolicy).unwrap()
     }
     pub fn maturity(e: Env) -> u64 {
-        e.storage().instance().extend_ttl(100_000, 500_000);
+        e.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND);
         e.storage().instance().get(&Key::Maturity).unwrap()
     }
     pub fn lender(e: Env) -> Address {
@@ -609,11 +652,7 @@ impl FungibleVault for LendingVault {
     }
     // 수령 자격과 자산·지분의 정수 범위를 고려한 입금 상한을 계산한다.
     fn max_deposit(e: &Env, receiver: Address) -> i128 {
-        if receiver != addr(e, Key::Lender)
-            || e.ledger().timestamp() >= Self::maturity(e.clone())
-            || !eligible(e, &receiver)
-            || !nav_open(e)
-        {
+        if !accepts(e, &receiver) {
             return 0;
         }
         let supply = TotalSupply::total_supply(e);
@@ -628,11 +667,7 @@ impl FungibleVault for LendingVault {
     }
     // 수령 자격과 정수 범위를 고려한 지분 발행 상한을 계산한다.
     fn max_mint(e: &Env, receiver: Address) -> i128 {
-        if receiver != addr(e, Key::Lender)
-            || e.ledger().timestamp() >= Self::maturity(e.clone())
-            || !eligible(e, &receiver)
-            || !nav_open(e)
-        {
+        if !accepts(e, &receiver) {
             return 0;
         }
         let supply = TotalSupply::total_supply(e);
@@ -660,13 +695,7 @@ impl FungibleVault for LendingVault {
             panic_with_error!(e, Error::Overflow)
         }
         let s = shares(e, amount, false);
-        let before = actual_cash(e);
-        Vault::deposit_internal(e, &receiver, amount, s, &from, &operator);
-        if actual_cash(e) != add(e, before, amount) {
-            panic_with_error!(e, Error::TransferMismatch)
-        }
-        set_cash(e, add(e, cash(e), amount));
-        emit_deposit(e, &operator, &from, &receiver, amount, s);
+        receive_cash(e, &receiver, amount, s, &from, &operator);
         s
     }
     // 목표 지분을 발행하고 올림 계산한 현금을 대여자에게서 받는다.
@@ -677,13 +706,7 @@ impl FungibleVault for LendingVault {
             panic_with_error!(e, Error::Overflow)
         }
         let amount = value(e, s, true);
-        let before = actual_cash(e);
-        Vault::deposit_internal(e, &receiver, amount, s, &from, &operator);
-        if actual_cash(e) != add(e, before, amount) {
-            panic_with_error!(e, Error::TransferMismatch)
-        }
-        set_cash(e, add(e, cash(e), amount));
-        emit_deposit(e, &operator, &from, &receiver, amount, s);
+        receive_cash(e, &receiver, amount, s, &from, &operator);
         amount
     }
     // operator 승인으로 지정 현금을 지급하고 필요한 지분을 올림 소각한다.
@@ -701,13 +724,7 @@ impl FungibleVault for LendingVault {
             panic_with_error!(e, Error::InsufficientCash)
         }
         let s = shares(e, amount, true);
-        let before = actual_cash(e);
-        Vault::withdraw_internal(e, &receiver, &owner, amount, s, &operator);
-        if actual_cash(e) != before - amount {
-            panic_with_error!(e, Error::TransferMismatch)
-        }
-        set_cash(e, cash(e) - amount);
-        emit_withdraw(e, &operator, &receiver, &owner, amount, s);
+        pay_cash(e, &receiver, &owner, amount, s, &operator);
         s
     }
     // amount는 소각할 LV 지분 수량이다. operator 승인 후 현금을 내림 지급하며 유휴 현금 한도를 넘을 수 없다.
@@ -718,13 +735,7 @@ impl FungibleVault for LendingVault {
             panic_with_error!(e, Error::InsufficientCash)
         }
         let assets = value(e, amount, false);
-        let before = actual_cash(e);
-        Vault::withdraw_internal(e, &receiver, &owner, assets, amount, &operator);
-        if actual_cash(e) != before - assets {
-            panic_with_error!(e, Error::TransferMismatch)
-        }
-        set_cash(e, cash(e) - assets);
-        emit_withdraw(e, &operator, &receiver, &owner, assets, amount);
+        pay_cash(e, &receiver, &owner, assets, amount, &operator);
         assets
     }
 }

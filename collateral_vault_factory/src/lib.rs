@@ -7,6 +7,9 @@ use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, xdr::ToXdr, Address,
     BytesN, ContractExecutable, Env,
 };
+// 컨트랙트 WASM에 다른 컨트랙트 크레이트를 링크하지 않으려고 CollateralVault와 같은 값을 따로 둔다.
+const TTL_THRESHOLD: u32 = 100_000;
+const TTL_EXTEND: u32 = 500_000;
 #[contracttype]
 #[derive(Clone)]
 enum Key {
@@ -47,7 +50,9 @@ impl CollateralVaultFactory {
         env.storage()
             .instance()
             .set(&Key::MarketFactory, &market_factory);
-        env.storage().instance().extend_ttl(100_000, 500_000);
+        env.storage()
+            .instance()
+            .extend_ttl(TTL_THRESHOLD, TTL_EXTEND);
     }
     // 새 볼트 배포에 사용할 WASM 코드 해시를 반환한다.
     pub fn wasm_hash(env: Env) -> BytesN<32> {
@@ -82,7 +87,7 @@ impl CollateralVaultFactory {
         if env.storage().persistent().has(&key) {
             env.storage()
                 .persistent()
-                .extend_ttl(&key, 100_000, 500_000);
+                .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND);
         }
         env.storage().persistent().get(&key)
     }
@@ -92,7 +97,7 @@ impl CollateralVaultFactory {
         if env.storage().persistent().has(&key) {
             env.storage()
                 .persistent()
-                .extend_ttl(&key, 100_000, 500_000);
+                .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND);
         }
         env.storage().persistent().get(&key)
     }
@@ -122,13 +127,15 @@ impl CollateralVaultFactory {
             .set(&identity, &(owner.clone(), asset.clone()));
         env.storage()
             .persistent()
-            .extend_ttl(&identity, 100_000, 500_000);
+            .extend_ttl(&identity, TTL_THRESHOLD, TTL_EXTEND);
         let key = Key::Vault(owner.clone(), asset.clone());
         env.storage().persistent().set(&key, &vault);
         env.storage()
             .persistent()
-            .extend_ttl(&key, 100_000, 500_000);
-        env.storage().instance().extend_ttl(100_000, 500_000);
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND);
+        env.storage()
+            .instance()
+            .extend_ttl(TTL_THRESHOLD, TTL_EXTEND);
         VaultDeployed {
             owner,
             asset,

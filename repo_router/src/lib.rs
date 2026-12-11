@@ -29,12 +29,15 @@ fn config(e: &Env, market: &Address, holder: &Address) -> (MarketConfig, Address
         c.market_factory == f && c.params.collateral == record.collateral,
         Error::UnknownMarket,
     );
-    let r = RegistryClient::new(e, &addr(e, Key::Registry));
-    r.can_enter(holder, &record.collateral);
+    can_enter(e, holder, &record.collateral);
     let v = VaultFactoryClient::new(e, &addr(e, Key::VaultFactory))
         .vault_of(holder, &record.collateral)
         .unwrap_or_else(|| soroban_sdk::panic_with_error!(e, Error::NoCollateral));
     (c, v)
+}
+// 신규 진입 중지와 보유자 자격을 Registry에서 검사한다. 실패하면 Registry 오류로 중단한다.
+fn can_enter(e: &Env, holder: &Address, collateral: &Address) {
+    RegistryClient::new(e, &addr(e, Key::Registry)).can_enter(holder, collateral);
 }
 /// 수량은 기초 토큰 최소 단위이며 Redeem만 CV 지분 최소 단위임
 /// Deposit/Withdraw use a registered market to resolve the holder's vault.
@@ -150,7 +153,7 @@ impl RepoRouter {
                     if let Some(p) = mc.position(&holder) {
                         require(&e, p.due > 0, Error::NoPosition);
                     } else {
-                        config(&e, &market, &holder);
+                        can_enter(&e, &holder, &c.params.collateral);
                     }
                     vc.lock(&market, &amount);
                     if !locked.contains(&market) {
@@ -159,7 +162,7 @@ impl RepoRouter {
                 }
                 BatchAction::Open(_, principal, maturity) => {
                     strict = true;
-                    config(&e, &market, &holder);
+                    can_enter(&e, &holder, &c.params.collateral);
                     require(&e, maturity == c.params.maturity, Error::Maturity);
                     mc.open_position(&holder, &vc.allocation(&market), &principal);
                     touched.set(market.clone(), true);

@@ -158,7 +158,9 @@ pub(super) fn read_source(e: &Env, o: &OracleConfig, id: &OracleAsset) -> PriceD
                 .persistent()
                 .get(&k)
                 .unwrap_or_else(|| panic_with_error!(e, Error::MissingPrice));
-            e.storage().persistent().extend_ttl(&k, 100_000, 500_000);
+            e.storage()
+                .persistent()
+                .extend_ttl(&k, TTL_THRESHOLD, TTL_EXTEND);
             p
         }
         _ => panic_with_error!(e, Error::InvalidConfig),

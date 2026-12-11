@@ -283,9 +283,13 @@ pub fn accrued(e: &Env, principal: i128, rate: u32, seconds: u64, year_basis_day
         ),
     )
 }
+// 남은 TTL이 이 원장 수 아래로 내려가면 연장한다.
+pub const TTL_THRESHOLD: u32 = 100_000;
+// 연장할 때 목표로 하는 TTL 원장 수.
+pub const TTL_EXTEND: u32 = 500_000;
 // 스토리지의 TTL(원장 보존 기간)을 연장해 사용 중인 상태의 만료를 늦춘다.
 pub fn bump(e: &Env) {
-    e.storage().instance().extend_ttl(100_000, 500_000)
+    e.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND)
 }
 // 외부 KYC의 온체인 승인 기록을 조회하는 인터페이스. SAC 검사는 Registry에서 수행한다.
 #[contractclient(name = "PermissionAdapterClient")]

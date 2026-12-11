@@ -1,6 +1,8 @@
 #![no_std]
 
-use radius_repo_types::{LendingClient, MarketClient, MarketRecord, RegisteredMarket};
+use radius_repo_types::{
+    bump, LendingClient, MarketClient, MarketRecord, RegisteredMarket, TTL_EXTEND, TTL_THRESHOLD,
+};
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, Address,
     Env, Executable, Vec,
@@ -59,11 +61,6 @@ pub struct MarketRegistered {
     pub lending_vault: Address,
     pub depth: u32,
 }
-const THRESHOLD: u32 = 100_000;
-const EXTEND: u32 = 500_000;
-fn bump(e: &Env) {
-    e.storage().instance().extend_ttl(THRESHOLD, EXTEND);
-}
 fn check(e: &Env, ok: bool, err: Error) {
     if !ok {
         panic_with_error!(e, err);
@@ -80,13 +77,17 @@ fn admin(e: &Env) {
 fn read<T: soroban_sdk::TryFromVal<Env, soroban_sdk::Val>>(e: &Env, k: &Key) -> Option<T> {
     bump(e);
     if e.storage().persistent().has(k) {
-        e.storage().persistent().extend_ttl(k, THRESHOLD, EXTEND);
+        e.storage()
+            .persistent()
+            .extend_ttl(k, TTL_THRESHOLD, TTL_EXTEND);
     }
     e.storage().persistent().get(k)
 }
 fn write<T: soroban_sdk::IntoVal<Env, soroban_sdk::Val>>(e: &Env, k: &Key, value: &T) {
     e.storage().persistent().set(k, value);
-    e.storage().persistent().extend_ttl(k, THRESHOLD, EXTEND);
+    e.storage()
+        .persistent()
+        .extend_ttl(k, TTL_THRESHOLD, TTL_EXTEND);
 }
 fn add_factory(e: &Env, factory: &Address) {
     check(

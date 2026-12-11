@@ -3,7 +3,9 @@
 // 참여 자격은 SAC 승인과 별도 KYC 온체인 기록을 모두 만족해야 한다.
 // 관리자의 신규 개시 중지와 참여자의 대리인 등록을 별도로 관리한다.
 
-use radius_repo_types::{bump, require, Error, FactoryClient, PermissionAdapterClient};
+use radius_repo_types::{
+    bump, require, Error, FactoryClient, PermissionAdapterClient, TTL_EXTEND, TTL_THRESHOLD,
+};
 use soroban_sdk::{
     contract, contractevent, contractimpl, contracttype, token, Address, Env, Executable,
 };
@@ -109,7 +111,9 @@ impl ParticipantRegistry {
         participant.require_auth();
         let k = Key::Delegate(participant.clone(), agent.clone());
         e.storage().persistent().set(&k, &allowed);
-        e.storage().persistent().extend_ttl(&k, 100_000, 500_000);
+        e.storage()
+            .persistent()
+            .extend_ttl(&k, TTL_THRESHOLD, TTL_EXTEND);
         bump(&e);
         DelegateSet {
             participant,
@@ -122,7 +126,9 @@ impl ParticipantRegistry {
     pub fn is_delegate(e: Env, participant: Address, agent: Address) -> bool {
         let k = Key::Delegate(participant, agent);
         if e.storage().persistent().has(&k) {
-            e.storage().persistent().extend_ttl(&k, 100_000, 500_000);
+            e.storage()
+                .persistent()
+                .extend_ttl(&k, TTL_THRESHOLD, TTL_EXTEND);
         }
         bump(&e);
         e.storage().persistent().get(&k).unwrap_or(false)
