@@ -268,14 +268,14 @@ for(const f of walkthroughs){
    if(next?.from==='permission_adapter'&&['cash','collateral'].includes(next.to)){
     updated.push({...next,from:'participant_registry',effect:'Registry가 SAC 보유 승인을 직접 조회합니다. false 또는 조회 실패이면 거절합니다.',purpose:'발행자의 자산 보유 승인과 외부 KYC는 별도 조건입니다.'});i++;
    }
-   updated.push({...s,fn:'is_approved',effect:'참여자·기초 SAC별 온체인 KYC 기록을 읽습니다. 미등록·철회·만료·조회 실패는 거절합니다.',purpose:'SAC 승인도 통과하고 KYC 기록도 유효해야 합니다. 실제 외부 API 동기화는 미구현입니다.'});
+   updated.push({...s,fn:'is_address_whitelisted',effect:'참여자·기초 SAC별 온체인 KYC 기록을 읽습니다. 미등록·철회·만료·조회 실패는 거절합니다.',purpose:'SAC 승인도 통과하고 KYC 기록도 유효해야 합니다. 실제 외부 API 동기화는 미구현입니다.'});
   }else updated.push(s);
  }
  f.steps=updated;
 }
 walkthroughs.push({id:'kyc-sync',title:'KYC whitelist 기록 · 만료·철회',note:'외부 KYC 공급자 → 오프체인 동기화 주체 → 온체인 기록. 실제 WisdomTree API·지갑 매핑·자동 동기화 서비스는 아직 없습니다. 아래는 기록 인터페이스입니다.',steps:[
  prepStep('user','permission_adapter','set_approval','participant, 기초 SAC, valid_until: 미래 Unix 초','고정 updater.require_auth()','참여자·자산별 KYC 승인과 만료 시각을 저장하고 이벤트를 남깁니다.','외부 공급자의 최신 결과를 확인하는 책임은 updater에 있습니다.'),
- prepStep('participant_registry','permission_adapter','is_approved','participant, 기초 SAC','공개 조회','현재 시각 < valid_until인 승인 기록만 통과합니다.','TTL을 연장해도 KYC 만료 시각은 변하지 않습니다.',2),
+ prepStep('participant_registry','permission_adapter','is_address_whitelisted','participant, 기초 SAC','공개 조회','현재 시각 < valid_until인 승인 기록만 통과합니다.','TTL을 연장해도 KYC 만료 시각은 변하지 않습니다.',2),
  prepStep('user','permission_adapter','revoke','participant, 기초 SAC','고정 updater.require_auth()','승인 기록을 삭제하고 다음 조회부터 거절합니다.','동기화 장애 시 철회 반영이 지연될 수 있으므로 운영 유효기간·재시도 정책이 필요합니다.',3)
 ]});
 // 현재 정책: 생성 기간, 첫 차입자 고정, 예치 만기 경계를 표시한다.

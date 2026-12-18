@@ -84,7 +84,7 @@ impl ParticipantRegistry {
         let adapter = Self::permission_adapter(e.clone());
         // 공급자 오류·미구현·거절은 모두 자격 없음으로 처리한다.
         matches!(
-            PermissionAdapterClient::new(&e, &adapter).try_is_approved(&who, &base),
+            PermissionAdapterClient::new(&e, &adapter).try_is_address_whitelisted(&who, &base),
             Ok(Ok(true))
         )
     }

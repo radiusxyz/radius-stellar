@@ -321,7 +321,7 @@
       ],
       "implementation_notes": [
         "can_enter: pause 검사 후 is_eligible 호출. Paused/Ineligible 구분.",
-        "is_eligible: 기초 SAC authorized를 직접 조회하고 PermissionAdapter.is_approved도 요구합니다.",
+        "is_eligible은 기초 SAC의 authorized와 PermissionAdapter.is_address_whitelisted가 모두 true일 때 허용함",
         "대여자는 대출 자산, 차입자는 담보 자산 기준입니다. 기존 자격 조회 경로에도 두 조건을 적용합니다."
       ],
       "name": "ParticipantRegistry"
@@ -361,7 +361,7 @@
       ],
       "implementation_notes": [
         "외부 KYC 온체인 whitelist: 고정 updater만 자산별 승인·만료·철회를 기록합니다.",
-        "is_approved는 미등록·만료·철회 시 false이며 SAC 조회는 Registry가 수행합니다.",
+        "is_address_whitelisted는 미등록·만료·철회 시 false를 반환함. 기존 is_approved도 같은 기록을 조회함. SAC 승인은 Registry가 검사함",
         "실제 WisdomTree API·주소 매핑·동기화 서비스는 미구현입니다."
       ]
     }

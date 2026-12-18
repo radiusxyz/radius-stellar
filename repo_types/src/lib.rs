@@ -294,6 +294,7 @@ pub fn bump(e: &Env) {
 // 외부 KYC의 온체인 승인 기록을 조회하는 인터페이스. SAC 검사는 Registry에서 수행한다.
 #[contractclient(name = "PermissionAdapterClient")]
 pub trait PermissionProvider {
+    fn is_address_whitelisted(e: Env, participant: Address, asset: Address) -> bool;
     fn is_approved(e: Env, participant: Address, asset: Address) -> bool;
 }
 #[contractclient(name = "RegistryClient")]

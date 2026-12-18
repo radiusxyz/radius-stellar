@@ -22,18 +22,41 @@ fn setup() -> (Env, Address, Address, Address, Address) {
 fn missing_expiry_renewal_and_revocation() {
     let (e, _, who, asset, id) = setup();
     let c = PermissionAdapterClient::new(&e, &id);
-    assert!(!c.is_approved(&who, &asset));
+    let check = |expected| {
+        assert_eq!(c.is_address_whitelisted(&who, &asset), expected);
+        assert_eq!(c.is_approved(&who, &asset), expected);
+    };
+    check(false);
     c.set_approval(&who, &asset, &1100);
-    assert!(!c.is_approved(&Address::generate(&e), &asset));
-    assert!(!c.is_approved(&who, &Address::generate(&e)));
     e.ledger().set_timestamp(1099);
-    assert!(c.is_approved(&who, &asset));
+    check(true);
     e.ledger().set_timestamp(1100);
-    assert!(!c.is_approved(&who, &asset));
+    check(false);
     c.set_approval(&who, &asset, &1200);
-    assert!(c.is_approved(&who, &asset));
+    check(true);
     c.revoke(&who, &asset);
-    assert!(!c.is_approved(&who, &asset));
+    check(false);
+}
+// 같은 참여자의 서로 다른 SAC 승인과 같은 SAC의 서로 다른 참여자 승인은 독립적임
+#[test]
+fn whitelist_is_scoped_to_participant_and_sac() {
+    let (e, _, who, asset, id) = setup();
+    let other = Address::generate(&e);
+    let second = e
+        .register_stellar_asset_contract_v2(Address::generate(&e))
+        .address();
+    let c = PermissionAdapterClient::new(&e, &id);
+    c.set_approval(&who, &asset, &1100);
+    assert!(!c.is_address_whitelisted(&other, &asset));
+    assert!(!c.is_address_whitelisted(&who, &second));
+    assert!(!c.is_address_whitelisted(&who, &id));
+    c.set_approval(&who, &second, &1200);
+    c.set_approval(&other, &asset, &1200);
+    c.revoke(&who, &asset);
+    e.mock_auths(&[]);
+    assert!(!c.is_address_whitelisted(&who, &asset));
+    assert!(c.is_address_whitelisted(&who, &second));
+    assert!(c.is_address_whitelisted(&other, &asset));
 }
 // 승인·철회 모두 고정 updater의 정확한 서명을 요구한다. 조회는 서명 없이 가능하다.
 #[test]
@@ -85,7 +108,7 @@ fn storage_retention_does_not_extend_kyc_validity() {
     c.set_approval(&who, &asset, &1100);
     e.ledger()
         .set_sequence_number(e.ledger().sequence() + 420000);
-    assert!(c.is_approved(&who, &asset));
+    assert!(c.is_address_whitelisted(&who, &asset));
     e.as_contract(&id, || {
         assert_eq!(
             e.storage()

@@ -85,7 +85,7 @@ MarketParams는 10개에서 9개로 줄었고 `grace_period`, `MarketConfig.cont
 | `lending_vault/` | 시장별 현금·SEP-56 Vault·SEP-41 청구권 지분 |
 | `market_registry/` | Factory 승인·대기·취소와 공식 마켓·지분 출처 등록 |
 | `protocol_config/` | 관리자 정책·자산별 이자 기준·LTV 상한·NAV 정책 |
-| `permission_adapter/` | 고정 updater의 KYC 승인·만료·철회 기록 |
+| [`permission_adapter/`](permission_adapter/README.md) | 고정 updater의 KYC 승인·만료·철회 기록과 `is_address_whitelisted` 조회 |
 | `price_feed_adapter/` | 온체인 USD NAV 피드 유효성·최신성 조회 |
 | `participant_registry/` | SAC 자격·KYC 조회·신규 개시 pause·대리인 |
 | `fixed_price_adapter/` | 불변 1:1 SAC 평가·직하위 LendingVault 지분 평가 |

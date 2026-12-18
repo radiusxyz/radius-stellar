@@ -1992,6 +1992,7 @@ fn kyc_preflight_revocation_and_repayment_exit() {
     let mut params = f.market().config().params;
     params.designated_borrower = Some(f.a.clone());
     kyc.revoke(&f.a, &f.coll);
+    assert!(!kyc.is_address_whitelisted(&f.a, &f.coll));
     assert!(MarketFactoryClient::new(&f.e, &f.factory)
         .try_create_market(&radius_repo_types::MarketRequest::from(&params))
         .is_err());
@@ -2000,6 +2001,7 @@ fn kyc_preflight_revocation_and_repayment_exit() {
         .is_err());
     assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 0);
     kyc.set_approval(&f.a, &f.coll, &(f.e.ledger().timestamp() + 100));
+    assert!(kyc.is_address_whitelisted(&f.a, &f.coll));
     f.create(&params);
     f.open();
     kyc.revoke(&f.a, &f.coll);

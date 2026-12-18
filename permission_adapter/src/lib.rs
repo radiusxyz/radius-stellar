@@ -68,18 +68,21 @@ impl PermissionAdapter {
         }
         .publish(&e);
     }
-    // 미등록·만료는 거절한다. SAC 승인은 Registry에서 독립적으로 검사한다.
-    pub fn is_approved(e: Env, participant: Address, asset: Address) -> bool {
+    /// 참여자와 기초 SAC에 대한 KYC 기록만 조회함
+    /// 발행자의 SAC 보유 승인과 신규 진입 중지는 ParticipantRegistry에서 검사함
+    pub fn is_address_whitelisted(e: Env, participant: Address, asset: Address) -> bool {
         bump(&e);
         let key = Key::Approval(participant, asset);
-        if !e.storage().persistent().has(&key) {
+        let records = e.storage().persistent();
+        let Some(until) = records.get::<_, u64>(&key) else {
             return false;
-        }
-        let until: u64 = e.storage().persistent().get(&key).unwrap();
-        e.storage()
-            .persistent()
-            .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND);
+        };
+        records.extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND);
         e.ledger().timestamp() < until
+    }
+    /// 기존 클라이언트용 조회 함수로 동일한 KYC 기록과 만료 기준을 사용함
+    pub fn is_approved(e: Env, participant: Address, asset: Address) -> bool {
+        Self::is_address_whitelisted(e, participant, asset)
     }
 }
 

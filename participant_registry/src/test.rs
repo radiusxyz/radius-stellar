@@ -189,13 +189,23 @@ fn adapter_connection_is_fixed_and_requires_wasm() {
     ));
 }
 
-// 자격 메서드가 없는 공급자가 연결되어도 기본 허용으로 우회하지 않는다.
+#[contract]
+struct LegacyAdapter;
+#[contractimpl]
+impl LegacyAdapter {
+    pub fn is_approved(_participant: Address, _asset: Address) -> bool {
+        true
+    }
+}
+
+// 새 조회 함수가 없는 구형 공급자의 승인으로 신규 진입을 허용하지 않음
 #[test]
 fn missing_provider_method_fails_closed() {
     let f = F::new();
+    let legacy = f.e.register(LegacyAdapter, ());
     let id = f.e.register(
         ParticipantRegistry,
-        (f.admin.clone(), f.factory.clone(), f.factory.clone()),
+        (f.admin.clone(), f.factory.clone(), legacy),
     );
     assert!(!ParticipantRegistryClient::new(&f.e, &id).is_eligible(&f.who, &f.asset));
 }
@@ -264,6 +274,7 @@ fn sac_and_kyc_are_both_required() {
     kyc.set_approval(&f.who, &f.asset, &(f.e.ledger().timestamp() + 10));
     assert!(f.client().is_eligible(&f.who, &f.asset));
     token::StellarAssetClient::new(&f.e, &f.asset).set_authorized(&f.who, &false);
+    assert!(kyc.is_address_whitelisted(&f.who, &f.asset));
     assert!(!f.client().is_eligible(&f.who, &f.asset));
     token::StellarAssetClient::new(&f.e, &f.asset).set_authorized(&f.who, &true);
     f.e.ledger().set_timestamp(f.e.ledger().timestamp() + 10);
