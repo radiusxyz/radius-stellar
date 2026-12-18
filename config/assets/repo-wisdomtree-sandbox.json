@@ -21,11 +21,17 @@
     "sac_deployment_status": "testnet_symbol_decimals_simulation_succeeded"
   },
   "cash": {
-    "symbol": "RCASH",
-    "role": "USDM1_test_double",
-    "issuer": null,
-    "sac_address": null,
-    "source": "Resolve from a separate Testnet deployment; do not substitute production addresses"
+    "stellar_code": "USDC",
+    "issuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+    "sac_address": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+    "source": "https://developers.circle.com/stablecoins/usdc-contract-addresses"
+  },
+  "usdm1": {
+    "stellar_code": "USDM1",
+    "issuer": "GAZIOOM7UV6SWY6DSCKCZOXAQ5VT6RHFZEYW4RDVIUENEVJKJZ2VH2HW",
+    "sac_address": "CCIFNKDTPGK2ZXRCDEH7PL2C4OWQE3XCLJEZGTOGYHXEZZ2TVGYUAHKL",
+    "source": "repo-market-frontend STELLAR_TESTNET_USDM1_ISSUER",
+    "identity_status": "Testnet configuration matched Horizon and SAC. Official issuer affiliation unverified."
   },
   "pricing": {
     "mode": "Fixed",
@@ -36,9 +42,8 @@
   },
   "deployment_ready": false,
   "requirements": [
-    "SAC read simulation confirmed; holder/vault eligibility and balances still required",
-    "Obtain sandbox tokens and issuer authorization for holder and predicted CollateralVault",
-    "Resolve RCASH issuer/SAC from the intended Testnet deployment",
-    "Deploy a separate factory/adapter/market configured for these exact assets"
+    "Verify both cash policies and the WTGXX collateral profile on Testnet",
+    "Set a verified WTGXX NAV policy before opening a market",
+    "Confirm issuer authorization and Radius eligibility for the relevant accounts and verify vault authorization"
   ]
 }

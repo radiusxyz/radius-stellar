@@ -88,3 +88,40 @@ node scripts/console/testnet-flows.mjs
 `storage_keeper.mjs`는 등록한 코드·인스턴스·persistent 키의 TTL을 점검하고 `--execute`에서 복원·연장합니다. [설정 및 실행 안내](../config/maintenance/README.md)를 참고하세요. `make test-storage-keeper`로 단위·대역 테스트를 실행합니다. 실제 전체 키 목록·비용 계정·주기 실행·알림 연결은 별도 운영 작업입니다.
 
 [현재 구현·호출 흐름](../docs/protocol-implementation.ko.html) · [과거 Notion 사용 설명서](https://app.notion.com/p/40f0727039a6812395fce0d9957973fb)
+
+## Stellar Testnet assets
+
+- `config/assets/repo-wisdomtree-sandbox.json`에서 Circle USDC와 프런트엔드의 USDM1을 현금 자산으로, WisdomTree Sandbox WTGXX를 담보로 사용함
+- 기존 `out/wtgxx-sandbox-kyc/deployment/state.json`과 동일한 경로를 sandbox의 `chain.state_path` 및 frontend의 `STELLAR_TESTNET_STATE_PATH`로 지정함
+- 프런트엔드의 `STELLAR_TESTNET_USDM1_ISSUER`를 자산 프로필의 `usdm1.issuer`와 일치시킴
+- 배포 명령은 기존 KYC 배포를 보유한 환경에서만 사용함. 신규 환경은 검증할 Testnet 주소록을 먼저 준비함
+
+```bash
+# 활성 주소록과 Testnet 정책을 조회함
+node scripts/console/testnet-assets.mjs check
+
+# RCASH 기반 KYC 배포를 전환할 때만 사용함
+node scripts/console/testnet-assets.mjs plan
+node scripts/console/testnet-assets.mjs apply
+```
+
+- `plan`은 Testnet 네트워크, 코드별 발행자와 SAC, 기존 PermissionAdapter의 updater, 기존 WASM 해시와 생성자 인자를 검사함
+- `apply`는 `out/console/keys.json`의 issuer로 서명함. 기존 Testnet WASM이 원장에 남아 있어야 함. 사용자 지갑의 신뢰선, KYC 기록, 잔액은 변경하지 않음
+- 기존 PermissionAdapter를 유지하고 새 MarketFactory, MarketRegistry, ParticipantRegistry, RepoRouter, CollateralVaultFactory, ProtocolConfig, FixedPriceAdapter를 배포함
+- 최소 원금은 각 0.1, 이자 기준은 ACT/360, 최대 기간은 365일, 최대 APR은 100%, 깊이별 LTV 상한은 92%, 91%, 90%임
+- 기존 주소록은 `out/testnet-assets/previous-state.json`에 보관함. 진행 내역은 `out/testnet-assets/state.json`에 기록하고 검증 후에만 활성 주소록을 교체함
+- 중단 후 같은 명령으로 재개할 수 있음. 미확정 거래는 해시로 재조회함. 이미 전환된 주소록에서는 재배포 없이 검증함
+- `assetPoliciesVerified`는 자산 등록과 정책 검증 결과임. 실제 시장 개설에는 유효한 WTGXX NAV 정책과 참여자별 자격이 필요함. 이 명령은 NAV를 임의 설정하거나 `ready`를 활성화하지 않음
+
+### Testnet 지갑 승인 조회
+
+프런트엔드와 같은 형식의 `STELLAR_TESTNET_ACCOUNTS` 환경 변수에 공개 주소를 설정한 뒤 실행함
+
+```bash
+# STELLAR_TESTNET_ACCOUNTS 예시 형식 [{"role":"alice","address":"G..."}]
+node scripts/console/check-wallets.mjs
+```
+
+- USDC, USDM1, WTGXX의 잔액, 신뢰선과 발행자 승인을 읽기 전용으로 조회함
+- `Approved`는 Horizon과 SAC에서 확인한 온체인 보유 승인 상태임. WisdomTree 포털 내부 승인 상태는 별도임
+- `KYC`, `Eligible`, `CanEnter`는 위 Testnet 주소록과 Radius 컨트랙트가 필요함. 조회할 수 없는 값은 `?`로 표시함

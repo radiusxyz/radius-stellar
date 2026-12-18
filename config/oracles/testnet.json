@@ -113,7 +113,11 @@
         {
           "role": "cash",
           "asset": "USDM1",
-          "stellar_asset": null,
+          "stellar_asset": "CCIFNKDTPGK2ZXRCDEH7PL2C4OWQE3XCLJEZGTOGYHXEZZ2TVGYUAHKL",
+          "stellar_code": "USDM1",
+          "issuer": "GAZIOOM7UV6SWY6DSCKCZOXAQ5VT6RHFZEYW4RDVIUENEVJKJZ2VH2HW",
+          "identity_source": "config/assets/repo-wisdomtree-sandbox.json",
+          "identity_status": "testnet_configuration_matched_horizon",
           "provider": null,
           "dataset": null,
           "feed_key": null,

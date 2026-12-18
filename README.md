@@ -4,7 +4,7 @@ Fixed-term repo markets on Stellar, built with Rust and Soroban smart contracts.
 
 A lender supplies cash to one borrower until a fixed maturity. The borrower pledges collateral, such as WTGXX, and draws cash at a fixed APR. The lender receives shares in the market's lending vault and can pledge those shares to borrow in another market.
 
-The local sandbox uses mock USDC and USDM1 for lending and mock WTGXX for collateral. The [Testnet console](#testnet-console) issues its own RCASH and RCOLL test assets.
+The local sandbox uses mock USDC, USDM1 and WTGXX. The [Stellar Testnet asset deployment](#stellar-testnet-assets) registers USDC and USDM1 for lending and WTGXX as collateral. The separate [Testnet console](#testnet-console) issues RCASH and RCOLL for isolated tests.
 
 ## Background
 
@@ -217,6 +217,20 @@ profile=profiles/stellar-local.yaml
 The sandbox starts the node and calls [`DEPLOY_LOCAL.sh`](scripts/DEPLOY_LOCAL.sh). The script verifies the standalone network, funds development accounts, issues mock assets and applies lending, collateral and NAV policies. The local demo keys are publicly reproducible. Never fund them on a public network.
 
 The native runtime keeps the v2 address book in `.sandbox/stellar-local/native/deployment/state.json` and the deployment journal in the adjacent `steps.json`. Run `start` again to resume an interrupted deployment. `stop` preserves the ledger and deployment files.
+
+### Stellar Testnet assets
+
+The [asset profile](config/assets/repo-wisdomtree-sandbox.json) lists each issuer and its Stellar Asset Contract (SAC). The frontend and the sandbox must resolve the same three contract IDs.
+
+| Address book key | Role | Issuer source |
+|---|---|---|
+| `contracts.cash` | USDC lending | [Circle Testnet](https://developers.circle.com/stablecoins/usdc-contract-addresses) |
+| `contracts.usdm1` | USDM1 lending | The frontend's `STELLAR_TESTNET_USDM1_ISSUER`. Publisher affiliation is unverified. |
+| `contracts.collateral` | WTGXX collateral | [WisdomTree Connect Sandbox](https://docs.wisdomtreeconnect.com/smart-contracts/addresses?chain=stellar&env=sandbox) |
+
+Run `node scripts/console/testnet-assets.mjs check` with the shared Testnet address book installed. It checks the two lending policies, factory registration, collateral routing and fixed 1:1 test quotes without submitting transactions.
+
+**Market readiness.** Asset registration alone cannot enable borrowing. The deployment keeps `ready: false` until a verified WTGXX NAV policy is in place. Each participant also needs the relevant issuer authorization and Radius approval. See the [deployment procedure](scripts/README.md#stellar-testnet-assets).
 
 ### Testnet console
 
