@@ -6,9 +6,6 @@ A lender supplies cash to one borrower until a fixed maturity. The borrower pled
 
 The local sandbox uses mock USDC and USDM1 for lending and mock WTGXX for collateral. The [Testnet console](#testnet-console) issues its own RCASH and RCOLL test assets.
 
-> [!WARNING]
-> Experimental, unaudited software. Use a standalone ledger or Stellar Testnet with test assets only. Liquidation and automatic WisdomTree KYC synchronization are unavailable.
-
 ## Background
 
 The EVM version of [repo-market](https://github.com/radiusxyz/repo-market) uses the Ethereum Vault Connector (EVC) to coordinate a draw. On Stellar, [`RepoRouter`](repo_router/src/lib.rs) coordinates the draw and schedules the final collateral checks. Two rules explain the call order.
