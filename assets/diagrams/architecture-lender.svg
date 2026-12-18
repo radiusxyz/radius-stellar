@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" width="960" height="600" role="img" aria-labelledby="title" font-family="Figtree, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">The lender creates a market and funds LendingVault for rlVault shares. LendingVault pays the borrower and collects repayment. The lender redeems shares for available cash.</title>
+<defs>
+<marker id="architecture-lender-call" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1456c2"/></marker>
+<marker id="architecture-lender-deployment" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7042bc"/></marker>
+<marker id="architecture-lender-transfer" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#007a53"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="24" y="33" font-size="20" font-weight="800" fill="#101318" text-anchor="start">Lender  /  LendingVault</text>
+<text x="936" y="32" font-size="14" font-weight="600" fill="#506079" text-anchor="end">One lending vault per market</text>
+<path d="M24 52 H936" fill="none" stroke="#cdd8ea" stroke-width="1"/>
+<rect x="24" y="76" width="222" height="88" rx="10" fill="#17263c" stroke="none" stroke-width="0"/>
+<text x="135" y="115" font-size="17" font-weight="750" fill="#ffffff" text-anchor="middle">Lender</text>
+<text x="135" y="137" font-size="13" font-weight="500" fill="#e1ebfa" text-anchor="middle">Sets terms and supplies cash</text>
+<rect x="374" y="76" width="232" height="88" rx="10" fill="#ffffff" stroke="#7042bc" stroke-width="2"/>
+<text x="490" y="106" font-size="17" font-weight="750" fill="#7042bc" text-anchor="middle">MarketFactory</text>
+<text x="490" y="130" font-size="13.5" font-weight="500" fill="#101318" text-anchor="middle">Checks protocol limits</text>
+<text x="490" y="149" font-size="13.5" font-weight="500" fill="#101318" text-anchor="middle">and participant eligibility</text>
+<rect x="714" y="76" width="222" height="88" rx="10" fill="#ffffff" stroke="#506079" stroke-width="2"/>
+<text x="825" y="106" font-size="17" font-weight="750" fill="#506079" text-anchor="middle">MarketRegistry</text>
+<text x="825" y="130" font-size="13.5" font-weight="500" fill="#101318" text-anchor="middle">Records the market and</text>
+<text x="825" y="149" font-size="13.5" font-weight="500" fill="#101318" text-anchor="middle">its lending vault</text>
+<path d="M246 120 H371" fill="none" stroke="#1456c2" stroke-width="2.4" marker-end="url(#architecture-lender-call)"/>
+<text x="310" y="108" font-size="13" font-weight="700" fill="#1456c2" text-anchor="middle" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">create_market</text>
+<path d="M607 120 H711" fill="none" stroke="#1456c2" stroke-width="2.4" marker-end="url(#architecture-lender-call)"/>
+<text x="660" y="108" font-size="13" font-weight="700" fill="#1456c2" text-anchor="middle" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">register</text>
+<rect x="24" y="248" width="236" height="112" rx="10" fill="#ffffff" stroke="#007a53" stroke-width="2"/>
+<text x="142" y="278" font-size="17" font-weight="750" fill="#007a53" text-anchor="middle">LendingVault</text>
+<text x="142" y="302" font-size="13.5" font-weight="500" fill="#101318" text-anchor="middle">Mints and burns rlVault shares</text>
+<text x="142" y="321" font-size="13.5" font-weight="500" fill="#101318" text-anchor="middle">Checks NAV on new deposits</text>
+<text x="142" y="340" font-size="13.5" font-weight="500" fill="#101318" text-anchor="middle">Limits exits to available cash</text>
+<rect x="374" y="248" width="232" height="112" rx="10" fill="#ffffff" stroke="#1456c2" stroke-width="2"/>
+<text x="490" y="278" font-size="17" font-weight="750" fill="#1456c2" text-anchor="middle">RepoMarket</text>
+<text x="490" y="302" font-size="13.5" font-weight="500" fill="#101318" text-anchor="middle">Records the borrower’s debt</text>
+<text x="490" y="321" font-size="13.5" font-weight="500" fill="#101318" text-anchor="middle">Checks the collateral limit</text>
+<text x="490" y="340" font-size="13.5" font-weight="500" fill="#101318" text-anchor="middle">Clears debt on repayment</text>
+<rect x="714" y="260" width="222" height="88" rx="10" fill="#17263c" stroke="none" stroke-width="0"/>
+<text x="825" y="299" font-size="17" font-weight="750" fill="#ffffff" text-anchor="middle">Payer</text>
+<text x="825" y="321" font-size="13" font-weight="500" fill="#e1ebfa" text-anchor="middle">Repays in full at maturity</text>
+<path d="M119 164 V245" fill="none" stroke="#1456c2" stroke-width="2.4" marker-end="url(#architecture-lender-call)"/>
+<text x="119" y="193" font-size="13" font-weight="700" fill="#1456c2" text-anchor="middle" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">deposit · mint</text>
+<text x="119" y="222" font-size="13" font-weight="700" fill="#1456c2" text-anchor="middle" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">withdraw · redeem</text>
+<path d="M400 165 V205 H233 V245" fill="none" stroke="#7042bc" stroke-width="2.4" marker-end="url(#architecture-lender-deployment)" stroke-dasharray="6 5"/>
+<path d="M490 165 V245" fill="none" stroke="#7042bc" stroke-width="2.4" marker-end="url(#architecture-lender-deployment)" stroke-dasharray="6 5"/>
+<text x="318" y="193" font-size="13" font-weight="700" fill="#7042bc" text-anchor="middle" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">deploys</text>
+<text x="536" y="210" font-size="13" font-weight="700" fill="#7042bc" text-anchor="middle" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">deploys</text>
+<path d="M373 304 H263" fill="none" stroke="#1456c2" stroke-width="2.4" marker-end="url(#architecture-lender-call)"/>
+<text x="318" y="292" font-size="13" font-weight="700" fill="#1456c2" text-anchor="middle" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">pay_out</text>
+<text x="318" y="326" font-size="13" font-weight="700" fill="#1456c2" text-anchor="middle" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">settle</text>
+<path d="M714 304 H609" fill="none" stroke="#1456c2" stroke-width="2.4" marker-end="url(#architecture-lender-call)"/>
+<text x="660" y="292" font-size="13" font-weight="700" fill="#1456c2" text-anchor="middle" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">repay</text>
+<rect x="24" y="378" width="912" height="145" rx="10" fill="#eff7f4" stroke="none" stroke-width="0"/>
+<text x="44" y="402" font-size="13.5" font-weight="750" fill="#007a53" text-anchor="start">Fund</text>
+<text x="353" y="402" font-size="14" font-weight="600" fill="#101318" text-anchor="end">Lender</text>
+<path d="M375 397 h75" fill="none" stroke="#007a53" stroke-width="3" marker-end="url(#architecture-lender-transfer)"/>
+<text x="474" y="402" font-size="14" font-weight="600" fill="#101318" text-anchor="start">LendingVault</text>
+<text x="650" y="402" font-size="13.5" font-weight="500" fill="#101318" text-anchor="start">Cash for new rlVault shares</text>
+<text x="44" y="434" font-size="13.5" font-weight="750" fill="#007a53" text-anchor="start">Draw</text>
+<text x="353" y="434" font-size="14" font-weight="600" fill="#101318" text-anchor="end">LendingVault</text>
+<path d="M375 429 h75" fill="none" stroke="#007a53" stroke-width="3" marker-end="url(#architecture-lender-transfer)"/>
+<text x="474" y="434" font-size="14" font-weight="600" fill="#101318" text-anchor="start">Borrower</text>
+<text x="650" y="434" font-size="13.5" font-weight="500" fill="#101318" text-anchor="start">Loan principal</text>
+<text x="44" y="466" font-size="13.5" font-weight="750" fill="#007a53" text-anchor="start">Repay</text>
+<text x="353" y="466" font-size="14" font-weight="600" fill="#101318" text-anchor="end">Payer</text>
+<path d="M375 461 h75" fill="none" stroke="#007a53" stroke-width="3" marker-end="url(#architecture-lender-transfer)"/>
+<text x="474" y="466" font-size="14" font-weight="600" fill="#101318" text-anchor="start">LendingVault</text>
+<text x="650" y="466" font-size="13.5" font-weight="500" fill="#101318" text-anchor="start">Principal plus interest</text>
+<text x="44" y="498" font-size="13.5" font-weight="750" fill="#007a53" text-anchor="start">Redeem</text>
+<text x="353" y="498" font-size="14" font-weight="600" fill="#101318" text-anchor="end">LendingVault</text>
+<path d="M375 493 h75" fill="none" stroke="#007a53" stroke-width="3" marker-end="url(#architecture-lender-transfer)"/>
+<text x="474" y="498" font-size="14" font-weight="600" fill="#101318" text-anchor="start">Lender</text>
+<text x="650" y="498" font-size="13.5" font-weight="500" fill="#101318" text-anchor="start">Cash for burned rlVault shares</text>
+<path d="M24 540 H936" fill="none" stroke="#cdd8ea" stroke-width="1"/>
+<text x="24" y="571" font-size="14" font-weight="750" fill="#506079" text-anchor="start">Arrow key</text>
+<path d="M156 566 h44" fill="none" stroke="#1456c2" stroke-width="2.4" marker-end="url(#architecture-lender-call)"/>
+<text x="211" y="571" font-size="14" font-weight="650" fill="#1456c2" text-anchor="start">Contract call</text>
+<path d="M389 566 h44" fill="none" stroke="#7042bc" stroke-width="2.4" marker-end="url(#architecture-lender-deployment)" stroke-dasharray="6 5"/>
+<text x="444" y="571" font-size="14" font-weight="650" fill="#7042bc" text-anchor="start">Contract deployment</text>
+<path d="M688 566 h44" fill="none" stroke="#007a53" stroke-width="3" marker-end="url(#architecture-lender-transfer)"/>
+<text x="743" y="571" font-size="14" font-weight="650" fill="#007a53" text-anchor="start">Asset transfer</text>
+</svg>

@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" width="960" height="420" role="img" aria-labelledby="title" font-family="Figtree, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">RepoRouter.open for one draw. The vault returns before the market reads its allocation. No contract reenters an active vault.</title>
+<defs>
+<marker id="m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#101318"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="24" y="30" font-size="17" font-weight="800" fill="#101318" text-anchor="start">One draw with new collateral</text>
+<text x="936" y="30" font-size="13" font-weight="600" fill="#545d69" text-anchor="end">Selected calls   /   Time runs left to right</text>
+<path d="M24 51 H936" fill="none" stroke="#101318" stroke-width="2" marker-end="url(#m-ink)"/>
+<rect x="24" y="70" width="912" height="42" rx="6" fill="#101318" stroke="none" stroke-width="3"/>
+<text x="42" y="96" font-size="16" font-weight="800" fill="#ffffff" text-anchor="start">RepoRouter.open</text>
+<text x="918" y="96" font-size="14" font-weight="500" fill="#ffffff" text-anchor="end">One invocation spans all four steps</text>
+<text x="132" y="141" font-size="15" font-weight="800" fill="#101318" text-anchor="middle">1   Pledge</text>
+<rect x="25" y="157" width="214" height="58" rx="6" fill="#ffffff" stroke="#00838f" stroke-width="3"/>
+<text x="132" y="182" font-size="15" font-weight="800" fill="#101318" text-anchor="middle">CollateralVault</text>
+<text x="132" y="200" font-size="12" font-weight="400" fill="#545d69" text-anchor="middle">deposit, lock, allocation</text>
+<text x="132" y="258" font-size="13" font-weight="400" fill="#545d69" text-anchor="middle">Lock new shares and</text>
+<text x="132" y="276" font-size="13" font-weight="400" fill="#545d69" text-anchor="middle">read the amount pledged</text>
+<text x="132" y="331" font-size="13" font-weight="700" fill="#00838f" text-anchor="middle">Vault calls return</text>
+<path d="M248 122 V346" fill="none" stroke="#8c949e" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="364" y="141" font-size="15" font-weight="800" fill="#101318" text-anchor="middle">2   Draw</text>
+<rect x="257" y="157" width="214" height="58" rx="6" fill="#ffffff" stroke="#0a5cff" stroke-width="3"/>
+<text x="364" y="182" font-size="15" font-weight="800" fill="#101318" text-anchor="middle">RepoMarket</text>
+<text x="364" y="200" font-size="12" font-weight="400" fill="#545d69" text-anchor="middle">open_position</text>
+<rect x="257" y="228" width="214" height="32" rx="6" fill="#e1f5eb" stroke="none" stroke-width="3"/>
+<text x="364" y="249" font-size="13" font-weight="600" fill="#101318" text-anchor="middle">CollateralVault.allocation</text>
+<rect x="257" y="268" width="214" height="32" rx="6" fill="#f4f5f7" stroke="none" stroke-width="3"/>
+<text x="364" y="289" font-size="13" font-weight="600" fill="#101318" text-anchor="middle">LendingVault.pay_out</text>
+<text x="364" y="331" font-size="13" font-weight="700" fill="#0a5cff" text-anchor="middle">Market returns</text>
+<path d="M480 122 V346" fill="none" stroke="#8c949e" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="596" y="141" font-size="15" font-weight="800" fill="#101318" text-anchor="middle">3   Refresh</text>
+<rect x="489" y="157" width="214" height="58" rx="6" fill="#ffffff" stroke="#00838f" stroke-width="3"/>
+<text x="596" y="182" font-size="15" font-weight="800" fill="#101318" text-anchor="middle">CollateralVault</text>
+<text x="596" y="200" font-size="12" font-weight="400" fill="#545d69" text-anchor="middle">sync_balance, allocations</text>
+<text x="596" y="258" font-size="13" font-weight="400" fill="#545d69" text-anchor="middle">Sync the balance and</text>
+<text x="596" y="276" font-size="13" font-weight="400" fill="#545d69" text-anchor="middle">list affected markets</text>
+<text x="596" y="331" font-size="13" font-weight="700" fill="#00838f" text-anchor="middle">Vault calls return</text>
+<path d="M712 122 V346" fill="none" stroke="#8c949e" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="828" y="141" font-size="15" font-weight="800" fill="#101318" text-anchor="middle">4   Verify</text>
+<rect x="721" y="157" width="214" height="58" rx="6" fill="#ffffff" stroke="#0a5cff" stroke-width="3"/>
+<text x="828" y="182" font-size="15" font-weight="800" fill="#101318" text-anchor="middle">RepoMarket</text>
+<text x="828" y="200" font-size="12" font-weight="400" fill="#545d69" text-anchor="middle">check_account_status</text>
+<rect x="721" y="228" width="214" height="32" rx="6" fill="#e1f5eb" stroke="none" stroke-width="3"/>
+<text x="828" y="249" font-size="13" font-weight="600" fill="#101318" text-anchor="middle">CollateralVault.allocation</text>
+<rect x="721" y="268" width="214" height="32" rx="6" fill="#f4f5f7" stroke="none" stroke-width="3"/>
+<text x="828" y="289" font-size="13" font-weight="600" fill="#101318" text-anchor="middle">FixedPriceAdapter.quote</text>
+<text x="828" y="331" font-size="13" font-weight="700" fill="#0a5cff" text-anchor="middle">Market returns</text>
+<rect x="24" y="356" width="912" height="44" rx="6" fill="#e6efff" stroke="none" stroke-width="3"/>
+<text x="480" y="383" font-size="14" font-weight="600" fill="#101318" text-anchor="middle">Each step finishes before the next begins. The market reads the vault only after the previous vault call returns.</text>
+</svg>

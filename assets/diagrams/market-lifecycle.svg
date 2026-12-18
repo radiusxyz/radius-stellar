@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 365" width="960" height="365" role="img" aria-labelledby="title" font-family="Figtree, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="title">A lender funds the market, the borrower draws before maturity, and any payer can repay in full at or after maturity. Repayment releases the collateral.</title>
+<defs>
+<marker id="m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#101318"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<rect x="24" y="24" width="228" height="76" rx="6" fill="#f4f5f7" stroke="none" stroke-width="3"/>
+<text x="138" y="49" font-size="15" font-weight="800" fill="#101318" text-anchor="middle">1  Create and fund</text>
+<text x="138" y="67" font-size="12" font-weight="400" fill="#545d69" text-anchor="middle">Set APR, borrow LTV and maturity</text>
+<text x="138" y="83" font-size="12" font-weight="400" fill="#545d69" text-anchor="middle">Deposit cash for rlVault shares</text>
+<rect x="299" y="24" width="246" height="76" rx="6" fill="#f4f5f7" stroke="none" stroke-width="3"/>
+<text x="422" y="49" font-size="15" font-weight="800" fill="#101318" text-anchor="middle">3  Draw again</text>
+<text x="422" y="67" font-size="12" font-weight="400" fill="#545d69" text-anchor="middle">Reuse or increase the allocation</text>
+<text x="422" y="83" font-size="12" font-weight="400" fill="#545d69" text-anchor="middle">Recheck NAV and the debt limit</text>
+<rect x="692" y="24" width="244" height="76" rx="6" fill="#f4f5f7" stroke="none" stroke-width="3"/>
+<text x="814" y="49" font-size="15" font-weight="800" fill="#101318" text-anchor="middle">5  Exit after repayment</text>
+<text x="814" y="67" font-size="12" font-weight="400" fill="#545d69" text-anchor="middle">Borrower withdraws free collateral</text>
+<text x="814" y="83" font-size="12" font-weight="400" fill="#545d69" text-anchor="middle">Lender redeems shares for cash</text>
+<rect x="108" y="260" width="237" height="76" rx="6" fill="#f4f5f7" stroke="none" stroke-width="3"/>
+<text x="226.5" y="285" font-size="15" font-weight="800" fill="#101318" text-anchor="middle">2  Pledge and draw</text>
+<text x="226.5" y="303" font-size="12" font-weight="400" fill="#545d69" text-anchor="middle">Lock collateral vault shares</text>
+<text x="226.5" y="319" font-size="12" font-weight="400" fill="#545d69" text-anchor="middle">Receive the loan principal</text>
+<rect x="505" y="260" width="262" height="76" rx="6" fill="#f4f5f7" stroke="none" stroke-width="3"/>
+<text x="636" y="285" font-size="15" font-weight="800" fill="#101318" text-anchor="middle">4  Repay in full</text>
+<text x="636" y="303" font-size="12" font-weight="400" fill="#545d69" text-anchor="middle">Any payer can settle the entire debt</text>
+<text x="636" y="319" font-size="12" font-weight="400" fill="#545d69" text-anchor="middle">Unlock this market’s collateral</text>
+<path d="M96 100 V133" fill="none" stroke="#545d69" stroke-width="1.5" stroke-dasharray="3 4"/>
+<path d="M422 100 V133" fill="none" stroke="#545d69" stroke-width="1.5" stroke-dasharray="3 4"/>
+<path d="M839 100 V182" fill="none" stroke="#545d69" stroke-width="1.5" stroke-dasharray="3 4"/>
+<path d="M226 260 V211" fill="none" stroke="#545d69" stroke-width="1.5" stroke-dasharray="3 4"/>
+<path d="M636 260 V228" fill="none" stroke="#545d69" stroke-width="1.5" stroke-dasharray="3 4"/>
+<rect x="96" y="133" width="540" height="22" rx="3" fill="#fde8e7" stroke="none" stroke-width="0"/>
+<text x="366" y="148" font-size="13" font-weight="700" fill="#e6261f" text-anchor="middle">Cash deposits and draws allowed before maturity</text>
+<rect x="226" y="159" width="410" height="22" rx="3" fill="#e1f5eb" stroke="none" stroke-width="0"/>
+<text x="431" y="174" font-size="13" font-weight="700" fill="#007442" text-anchor="middle">Each draw earns simple interest until maturity</text>
+<rect x="636" y="159" width="280" height="22" rx="3" fill="#e6efff" stroke="none" stroke-width="0"/>
+<text x="776" y="174" font-size="13" font-weight="700" fill="#0a5cff" text-anchor="middle">Full repayment allowed</text>
+<path d="M34 195 H928" fill="none" stroke="#101318" stroke-width="3" marker-end="url(#m-ink)"/>
+<circle cx="96" cy="195" r="7" fill="#fff" stroke="#101318" stroke-width="3"/>
+<circle cx="226" cy="195" r="4" fill="#fff" stroke="#101318" stroke-width="3"/>
+<circle cx="422" cy="195" r="4" fill="#fff" stroke="#101318" stroke-width="3"/>
+<circle cx="636" cy="195" r="7" fill="#fff" stroke="#101318" stroke-width="3"/>
+<circle cx="839" cy="195" r="4" fill="#fff" stroke="#101318" stroke-width="3"/>
+<text x="96" y="220" font-size="13" font-weight="800" fill="#101318" text-anchor="middle">Creation</text>
+<text x="636" y="220" font-size="13" font-weight="800" fill="#101318" text-anchor="middle">Maturity</text>
+</svg>

@@ -1,178 +1,277 @@
 # radius-stellar
 
-Radius Repo 인프라의 2.1 설계를 구현한 Stellar 스마트 컨트랙트 저장소입니다.
+Fixed-term repo markets on Stellar, built with Rust and Soroban smart contracts.
 
-**[구현 구조·호출·권한·검증 HTML](docs/protocol-implementation.ko.html)** 을 브라우저에서 열면
-12개 컨트랙트 구조도와 개시·만기 상환·출금·재담보 흐름을 볼 수 있습니다.
-[설계 원문 v1.1](docs/repo-infra-on-stellar-technical-architecture.ko.html)과
-[실행 증빙 JSON](out/protocol-verification/protocol-validation.json)도 함께 제공합니다.
+A lender supplies cash to one borrower until a fixed maturity. The borrower pledges collateral, such as WTGXX, and draws cash at a fixed APR. The lender receives shares in the market's lending vault and can pledge those shares to borrow in another market.
 
-현재 범위는 **12개 독립 WASM 구현, Soroban 테스트 환경 통합 검증, 모의 자산용 Testnet 콘솔 도구**입니다.
-Mainnet 배포, 실제 자산 발행자 승인, 외부 감사 및 운영 키퍼는 아직 수행하지 않았습니다.
+The local sandbox uses mock USDC and USDM1 for lending and mock WTGXX for collateral. The [Testnet console](#testnet-console) issues its own RCASH and RCOLL test assets.
 
 > [!WARNING]
-> **외부 보안 감사를 받지 않은 실험용 코드임**
-> - 실제 자산이나 Mainnet 운영에 사용하지 않음
-> - 검증 범위는 로컬 Soroban 테스트 환경과 모의 자산 Testnet 콘솔에 한정됨
-> - Apache-2.0 라이선스에 따라 어떤 보증도 없이 "있는 그대로" 제공됨
+> Experimental, unaudited software. Use a standalone ledger or Stellar Testnet with test assets only. Liquidation and automatic WisdomTree KYC synchronization are unavailable.
 
-## 설계 문서 및 프로세싱 (v0.0.1)
+## Background
 
-전체 설계와 처리 흐름은 [Stellar 설계 문서 및 프로세싱 (v0.0.1)](https://carpal-coin-287.notion.site/Stellar-v0-0-1-4210727039a6806084a8e902dfc6b1a8)에 정리함
+The EVM version of [repo-market](https://github.com/radiusxyz/repo-market) uses the Ethereum Vault Connector (EVC) to coordinate a draw. On Stellar, [`RepoRouter`](repo_router/src/lib.rs) coordinates the draw and schedules the final collateral checks. Two rules explain the call order.
 
-**개요**
-- 목적: Ethereum Repo Market v0.0.1의 고정 만기·고정 금리 Repo 만기 처리 경로를 Stellar(Soroban)로 옮김
-  - 담보: WisdomTree 토큰화 펀드
-  - Soroban의 재진입 제한에 맞춰 컨트랙트 호출 구조를 다시 설계함
-  - 만기 처리의 업무 로직은 Ethereum v0.0.1과 같게 유지함
-- 자산 구조: WTGXX-USDC를 기본 페어로 삼음. 실제 담보·대출 자산은 마켓 생성 시 등록된 자산 중에서 지정함
-  - 로컬 테스트 자산: RCOLL·RCASH 대역
-- 기본 거래 흐름: 마켓 생성 → 대여금 예치 → 담보 볼트 준비 → 담보 예치·잠금·차입 → 만기 상환 → 담보 인출 → 대여자 환매
-- 비교 기준: [repo-market v0.0.1](https://github.com/radiusxyz/repo-market/releases/tag/v0.0.1)
-- 구현 이슈: [Milestone 1](https://github.com/radiusxyz/radius-stellar/milestone/1)
+- **No cross-contract reentry.** The [Soroban host](https://docs.rs/soroban-env-host/latest/src/soroban_env_host/host/frame.rs.html#1150-1181) rejects `A → B → A` while the first invocation of A is active, even if the second call only reads state. Once A returns, the same transaction can call it again.
+- **One operation per smart contract transaction.** A [Stellar contract invocation](https://developers.stellar.org/docs/learn/fundamentals/transactions/operations-and-transactions) uses a single `InvokeHostFunction` operation. That operation can make many nested calls.
 
-**검증 범위**
-- `cargo test` 기반 단위 테스트와 WASM 통합 테스트는 로컬 Soroban 테스트 환경에서만 실행됨
-- 실제 네트워크 실행은 아님
-- Testnet 배포·거래 검증은 TODO, Mainnet 배포·운영 검증은 수행하지 않음
-- 실제 WTGXX·현금 자산 발행자 연동, 운영 NAV 피드, WisdomTree API 동기화는 완료되지 않음
+| Design choice | repo-market (EVM) | radius-stellar (Soroban) |
+|---|---|---|
+| Schedule a check | [`borrow`](https://github.com/radiusxyz/repo-market/blob/6acd39b2970518b07f6bade1cbc3ade40a59b0b7/src/market/modules/MarketBorrowing.sol#L51-L72) calls back into the active EVC to request a check. The market guards `borrow` itself with `nonReentrant`. | The router collects affected markets before and after the draw. Each vault call returns before the router asks a market to read that vault. |
+| Combine actions | The EVC runs [`checkAccountStatus`](https://github.com/radiusxyz/repo-market/blob/6acd39b2970518b07f6bade1cbc3ade40a59b0b7/src/market/Market.sol#L186-L201) at the end of a call or batch. | `RepoRouter.open` bundles a draw into one invocation. For custom sequences, `RepoRouter.batch` accepts 1–16 supported actions. The router sets this limit. |
+| Authorize a draw | The market borrows on behalf of the account identified by the EVC. | Both [`lock`](collateral_vault/src/lib.rs#L518-L529) and [`open_position`](repo_market/src/lib.rs#L225-L231) use `require_auth` to verify the configured router and the holder. |
 
-| 범위 | 현재 상태 |
-| --- | --- |
-| 마켓 생성, Registry 등록, ProtocolConfig 연동 | 구현 및 Soroban 테스트 환경 검증 |
-| 예치, 차입, 추가 차입, 만기 전액 상환, 인출, 환매 | 구현 및 Soroban 테스트 환경 검증 |
-| 3단계 재담보 및 종료 시나리오 | 구현 및 Soroban 테스트 환경 검증 |
-| NAV 가격원 제안, 대기, 승인, 전환 | 구현 및 로컬 대역 피드 검증 |
-| Bootstrap, 현재 ABI, 현금과 지분 단위 처리 | 구현 및 로컬 클라이언트 검증 |
-| 실제 NAV 피드, 공개 네트워크 배포, 지갑 운영 | Future TODO |
-| 조기·부분 상환, 청산, Keeper 운영 정책 | Future TODO |
+## Architecture
 
-**문서 구성**
-- 설계 문서
-  - 계약별 요약
-  - 계층별 구조
-  - 계층 간 주요 호출과 의존 관계
-  - 공통 구현 기반
-- 프로세싱
-  - 사전 준비: 관리자 설정, 차입자 KYC·지갑 승인·담보 확보
-  - 단계별 시퀀스: 단계마다 번호별 동작 설명과 Ethereum EVC 대비 Stellar 구현 비교를 포함함
+The lender funds the lending vault. The borrower pledges assets in a separate collateral vault and draws cash through the router. The market tracks the debt and releases the pledge once a payer settles it in full at or after maturity.
 
-| 단계 | 주체 | 처리 |
-| --- | --- | --- |
-| 1 | 대여자 | 마켓 생성 |
-| 2 | 대여자 | 대여금 예치 및 LV 지분 수령 |
-| 3 | 차입자 | CollateralVault 준비 및 담보 예치 |
-| 4 | 차입자 | 담보 잠금 및 차입 |
-| 5 | 차입자 | 만기 이후 전액 상환 및 담보 잠금 해제 |
-| 6 | 차입자 | 담보 인출 및 CV 지분 환매 |
-| 7 | 대여자 | LV 지분 환매 |
+[Lender view](#lender-view) · [Borrower view](#borrower-view) · [One draw, in call order](#one-draw-in-call-order)
 
-## 현재 만기 정책
+![One repo market from creation to repayment. MarketFactory deploys RepoMarket and LendingVault together. RepoRouter coordinates the borrower’s collateral vault and the market. LendingVault pays the borrower directly.](assets/diagrams/architecture.svg)
 
-Ethereum `main`의 `07dd265`를 기준으로 RepoMarket의 `isMatured()`가 `현재 시각 >= maturity`를 판정합니다. 정확한 만기부터 현금 예치·신규/추가 차입은 금지하고, 전액 상환을 허용하며 이자는 만기까지만 계산합니다. 별도 부도 선언과 MaturityController는 사용하지 않습니다. 청산 실행은 미지원입니다.
+**How to read the three maps**
 
-MarketParams는 10개에서 9개로 줄었고 `grace_period`, `MarketConfig.controller`, `Position.default_at`이 제거되었습니다. ABI·저장 구조가 달라 기존 배포를 자동 업그레이드할 수 없으며 신규 배포와 바인딩 갱신이 필요합니다.
+| Arrow | Meaning | Direction |
+|---|---|---|
+| Solid blue | Contract call | Caller to the contract that executes the named function |
+| Dashed purple | Contract deployment | Factory to the contract it creates |
+| Solid green | Asset transfer | Sender to recipient of cash or collateral |
 
-## 구조
+Each map spans several transactions. A green arrow from `LendingVault` to the borrower shows payment of the loan principal. It does not imply a callback into the borrower.
 
-| 경로 | 역할 |
-| --- | --- |
-| `collateral_vault_factory/` | 보유자·자산별 Vault 배포·주소 예측·출처 조회 |
-| `collateral_vault/` | 자유 담보·시장별 배정·동기화·압류 |
-| `repo_router/` | 원자적 개시·보충·최종 검사 |
-| `market_factory/` | 시장과 LendingVault 배포·깊이·만기·자산 출처 |
-| `repo_market/` | P1/P2·발생 채무 조회·만기 검사·전액 상환·수수료 정산 |
-| `lending_vault/` | 시장별 현금·SEP-56 Vault·SEP-41 청구권 지분 |
-| `market_registry/` | Factory 승인·대기·취소와 공식 마켓·지분 출처 등록 |
-| `protocol_config/` | 관리자 정책·자산별 이자 기준·LTV 상한·NAV 정책 |
-| [`permission_adapter/`](permission_adapter/README.md) | 고정 updater의 KYC 승인·만료·철회 기록과 `is_address_whitelisted` 조회 |
-| `price_feed_adapter/` | 온체인 USD NAV 피드 유효성·최신성 조회 |
-| `participant_registry/` | SAC 자격·KYC 조회·신규 개시 pause·대리인 |
-| `fixed_price_adapter/` | 불변 1:1 SAC 평가·직하위 LendingVault 지분 평가 |
-| `price_adapter/` | 기본 배포에서 제외한 기존 외부 오라클 구현·회귀 테스트 |
-| `repo_types/` | 공통 데이터·클라이언트 인터페이스·안전한 계산 |
-| `integration_tests/` | 실제 계약 구현·혼합 통합 및 전체 WASM 테스트 |
-| `vendor/openzeppelin/` | OpenZeppelin 0.8.0 원본, MIT 라이선스, SDK 29 연결 조정 |
+- **Markets.** An approved `MarketFactory` deploys a `RepoMarket` and a `LendingVault` together. The market tracks debt and maturity. The vault holds cash and issues shares. `MarketRegistry` records which factory created each pair.
+- **Collateral.** `CollateralVaultFactory` deploys one vault per owner and collateral asset. A vault can lock separate portions of its shares for different markets.
+- **Router.** `RepoRouter` can deposit collateral, lock shares, draw cash and check every affected position in one transaction. If any check fails, the entire transaction rolls back.
+- **Config.** `ProtocolConfig` sets lending policies, collateral profiles and loan-to-value (LTV) limits by depth. The factory copies the applicable terms into each new market. Changing the defaults leaves existing terms in place.
+- **Shared services.** `ParticipantRegistry` checks who may enter. `FixedPriceAdapter` values collateral. `NavOracle` supplies the net asset value (NAV) used to decide whether deposits and draws can proceed.
 
-과거 Rust 예제 `hello_world`, `sac_vault`, `mock_kyc`와 구형 P0 실행 도구는 제거했습니다.
-`apps/web`은 Repo Testnet 검증 콘솔입니다. 과거 `packages/hello_world` 바인딩은 보존하지만 콘솔에서는 사용하지 않습니다.
+### Lender view
 
-## 빌드·검증·HTML 재생성
+The lender interacts directly with [`LendingVault`](lending_vault/src/lib.rs) to fund the market and redeem shares. Only the market can instruct the vault to pay out a loan or settle a debt.
 
-```sh
-make protocol-build   # 현재 프로토콜 WASM → artifacts/
-make protocol-test    # 빌드 + Rust·오라클 설정 테스트 + 증빙 JSON·HTML 생성
-make protocol-report  # 마지막 증빙으로 HTML만 재생성
+![The lender creates a market through MarketFactory and deposits cash into LendingVault. RepoMarket directs the vault to pay the borrower and collect repayment.](assets/diagrams/architecture-lender.svg)
+
+- **Fund before maturity.** The designated lender uses `deposit` to specify cash or `mint` to specify the desired `rlVault` shares. The vault checks the share recipient and the NAV floor.
+- **Recover cash.** Use `withdraw` for a cash amount or `redeem` for a share count. Idle cash can be withdrawn before maturity. Check `max_withdraw` or `max_redeem` first because outstanding loans can limit liquidity.
+
+### Borrower view
+
+The borrower holds collateral in a [`CollateralVault`](collateral_vault/src/lib.rs) and uses [`RepoRouter`](repo_router/src/lib.rs) to borrow against it. The vault tracks which `rcVAULT` shares are free and which are locked for each market.
+
+![The borrower uses RepoRouter to pledge collateral and draw cash. Full repayment releases this market’s lock. A separate router withdrawal returns the collateral to the borrower.](assets/diagrams/architecture-borrower.svg)
+
+- **Prepare and draw.** Reuse the vault for this owner and asset, or call `CollateralVaultFactory.deploy` once. `RepoRouter.open` can deposit assets, lock shares and draw cash in one transaction. Use `top_up` to add collateral without borrowing more.
+- **Release the pledge.** At or after maturity, any payer can call `RepoMarket.repay` for the full debt. The market unlocks only its own allocation. The assets stay in the vault.
+- **Recover collateral.** Use `RepoRouter.withdraw` for an asset amount or `RepoRouter.redeem` for a share count. Only free shares can be used. The router checks all affected markets before the exit commits.
+
+### One draw, in call order
+
+![RepoRouter.open locks collateral, opens the position, syncs the vault and checks affected markets. Each step returns before the next begins.](assets/diagrams/call-order.svg)
+
+For a draw with new collateral, `CollateralVault.lock` has already returned when `RepoMarket.open_position` reads `CollateralVault.allocation`. After the market returns, the router syncs the vault and calls [`check_account_status`](repo_router/src/lib.rs#L88-L97) for each affected market. If any check fails, the lock, debt and cash transfer all roll back together.
+
+## How a market works
+
+![Market lifecycle](assets/diagrams/market-lifecycle.svg)
+
+- **Create.** The lender authorizes `MarketFactory.create_market(request)`. The request can name a borrower. Otherwise, the first successful draw fixes the borrower for the life of the market.
+- **Fund.** Only the designated lender can deposit cash into `LendingVault`. Each deposit issues `rlVault` shares to that lender.
+- **Draw.** The borrower prepares a collateral vault and calls `RepoRouter.open`. The first draw must meet both the minimum principal and the minimum fraction of available cash. Later draws can reuse locked collateral or add more.
+- **Accrue interest.** Each draw earns simple interest from its own draw time to maturity, using the market's ACT/360 or ACT/365 basis. `debtOf(account)` reports debt accrued so far. `position(account).due` gives the full amount due at maturity.
+- **Repay.** At the exact maturity timestamp, deposits and draws close, interest stops and full repayment opens. Any payer can authorize `RepoMarket.repay(account, payer)`. Early and partial repayment are unsupported.
+- **Exit.** Repayment clears the position and unlocks that market's collateral. The borrower can then withdraw the released assets. The lender can redeem vault shares for available cash, including interest net of protocol fees.
+
+If the protocol fee transfer fails, the vault sets the fee aside and repayment still completes. Anyone can call `RepoMarket.collect_fees()` to retry payment to the original recipient.
+
+### Market terms
+
+The [creation request](repo_types/src/lib.rs) has nine fields. `MarketFactory.create_market` returns the market and lending vault addresses together.
+
+| Fields | How to set them |
+|---|---|
+| `lender`, `designated_borrower` | Supply the lender address. Leave the borrower unset for an open first draw. |
+| `asset`, `collateral`, `collateral_market` | Choose a listed cash SAC and collateral. For a base asset, leave the lower market unset. For lending shares, name their issuing market. |
+| `maturity`, `apr` | Use a future Unix timestamp in seconds and a positive annual rate in basis points. Both must fit the configured limits. |
+| `borrow_ltv`, `min_first_draw_bps` | Use 1–10,000 basis points. The LTV must also fit the limit for this asset and depth. |
+
+### Borrow limit and NAV
+
+A draw succeeds only if the **debt due at maturity** is strictly below the borrow limit. The market compares integer amounts in the lending asset's smallest unit, with LTV in basis points.
+
+```text
+debt_due × 10,000 < quoted_collateral_value × borrow_ltv_bps
 ```
 
-각 컨트랙트는 별도 Cargo 프로젝트이며 `rust-toolchain.toml`을 공유합니다.
-공통 빌드 스크립트가 `target/protocol`을 공유해 중복 컴파일을 줄입니다.
-`artifacts/`와 `out/`은 버전 관리에서 제외합니다. 소스·산출물 해시는 증빙 JSON에 기록합니다.
-통합 테스트의 `include_bytes!`에 WASM이 필요하므로 먼저 빌드하거나 `make protocol-test`를 사용하세요.
+For example, the local adapter values 1,000 mock WTGXX at 1,000 mock USDC. At 92% LTV, the limit is 920 USDC. A 900 USDC draw at 6% APR for 30 days on ACT/360 owes 904.50 USDC at maturity and passes this check. A debt of exactly 920 USDC fails.
 
-기본 가격 정책은 [FixedPriceAdapter](fixed_price_adapter/README.md)입니다. WTGXX와 현금은 소수점 보정 후 1:1, 재담보 지분은 직하위 LendingVault의 `convert_to_assets`로 평가합니다. 신규 현금 예치·mint와 매 차입(추가 차입 포함)에는 별도의 PriceFeedAdapter로 온체인 NAV·최신성·floor를 검사합니다. 실제 운영 피드 주소와 자산 매핑은 아직 확정하지 않았습니다. [구현 구조·호출 흐름](docs/protocol-implementation.ko.html)를 참고하세요. 기존 [외부 오라클 구현](price_adapter/README.md)은 회귀 테스트용으로 별도 보존합니다.
+- **Valuation.** The default adapter converts listed base assets at 1:1 after adjusting for decimals. For pledged lending shares it calls the immediately lower vault's `convert_to_assets`.
+- **NAV floor.** Cash deposits, share mints and every draw require a positive NAV at or above the configured floor. A missing or stale feed blocks entry. The local deployment uses `LocalNav`. The Testnet console expects a compatible on-chain USD feed.
+- **Source changes.** The owner can propose a source, wait for the configured delay, approve it and activate it. All markets using that `NavOracle` then read the new source while retaining their own floor.
 
-각 컨트랙트의 README 및 [승인 규칙](docs/vault-authorization.md)을 참고하세요.
+## Vaults and shares
 
-## 개발 환경
+![Two funded positions. Ben lends to Alice in market 1 and pledges his lending shares to borrow from Cara in market 2.](assets/diagrams/vaults-and-shares.svg)
 
-- Rust: `1.91.1`
-- `soroban-sdk`: `29.0.1`
-- Wasm target: `wasm32v1-none`
-- Stellar CLI: `30.0.1` (CI·개발 컨테이너 고정)
-- Node.js: `>=22.23.4`
+- **Collateral shares (`rcVAULT`).** The owner receives non-transferable shares for deposits. Locking shares allocates collateral to a market. Only free shares can be withdrawn or redeemed. A change in the underlying balance changes the value of each share.
+- **Lending shares (`rlVault`).** A share represents a proportional claim on accounted cash plus accrued debt, less fees. Redemptions depend on available cash. An unpaid loan can leave the vault short of cash even when its shares have value.
+- **Collateral chain.** The base market has depth 1. Ben can deposit his market 1 lending shares into his own collateral vault and pledge them in market 2. The next market must use the same lending asset, router and maturity, inherit the base NAV policy and set a strictly lower borrow LTV. The maximum depth is 3.
 
-위 버전은 저장소의 설정입니다. 네트워크 배포 전에는 대상 네트워크와의 호환성을 확인하세요.
+| Amount | Decimals | Example |
+|---|---|---|
+| Stellar asset | 7 | 1 USDC = `10000000` units |
+| Lending shares | 13 | 1 `rlVault` = `10000000000000` units |
+| Collateral shares | Underlying decimals + 6 | 13 for WTGXX, 19 for pledged `rlVault` |
 
-## 사용 설명서와 스크립트
+Use `withdraw` to specify the amount of underlying assets to receive. Use `redeem` to specify the number of shares to burn.
 
-[Notion 사용 설명서 — 전체 배포와 Vault 예치·대출·상환 흐름](https://app.notion.com/p/40f0727039a6812395fce0d9957973fb)
+## Eligibility and KYC
 
-[스크립트별 사용법](scripts/README.md)을 참고하세요. `make build`는 프로토콜 빌드,
-`make test`는 로컬 전체 검증을 실행합니다. `make fmt`는 현재 Rust 프로젝트의 형식을 정리합니다.
-Testnet 배포·거래 명령은 [스크립트 사용법](scripts/README.md)을 참고하세요.
-구형 P0 도구와 그 전용 테스트는 제거했으며, 과거 검증 JSON은 이력 자료로만 보존합니다.
+![Issuer authorization and Radius KYC checks](assets/diagrams/eligibility.svg)
 
-## 프론트엔드
+- **Issuer authorization.** The Stellar Asset Contract (SAC) exposes `authorized(participant)`. For a wallet holding an issuer-controlled asset, creating a trustline and obtaining the issuer's approval are separate steps.
+- **Radius approval.** The designated updater records KYC approval for a participant and base SAC in `PermissionAdapter`. Both `is_address_whitelisted` and the compatibility method `is_approved` return false for missing, revoked or expired records.
+- **Entry.** `ParticipantRegistry.is_eligible` requires both checks to pass. `can_enter` also checks the openings pause. The factory checks the lender against the lending asset and a designated borrower against the base collateral. The borrower is checked again on each draw.
+- **Existing debt.** A pause or expired KYC record does not prevent collateral top-ups or repayment. The issuer's transfer restrictions still apply to any asset movement.
 
-```sh
+A wallet marked Approved in WisdomTree Connect does not establish either on-chain result by itself. See [PermissionAdapter](permission_adapter/README.md) for the read-only query and [the Sandbox checklist](https://github.com/radiusxyz/radius-stellar/issues/65) for integration progress.
+
+## Liquidation
+
+**Liquidation is not implemented.** A collateral shortfall can block another draw. The borrower can still add collateral through `RepoRouter.top_up`. If maturity passes without repayment, the debt remains outstanding and the pledged shares stay locked.
+
+`liquidation_threshold`, `liquidate` and `settle_exhausted` return `LiquidationNotSupported`. The [liquidation roadmap](https://github.com/radiusxyz/radius-stellar/issues/67) tracks margin breaches, overdue loans and the planned Fission integration boundary.
+
+## Contracts
+
+| Folder | Contents |
+|---|---|
+| [`market_factory`](market_factory/), [`market_registry`](market_registry/) | Market and lending vault deployment, factory approval and share provenance |
+| [`repo_market`](repo_market/) | Borrower selection, debt, maturity, repayment and protocol fee collection |
+| [`repo_router`](repo_router/) | Atomic draws, top-ups, collateral exits and batches of up to 16 actions |
+| [`collateral_vault_factory`](collateral_vault_factory/), [`collateral_vault`](collateral_vault/) | Owner and asset lookup, custody, share accounting and market allocations |
+| [`lending_vault`](lending_vault/) | Cash, loan receivables, lending shares, withdrawals and deferred fees |
+| [`protocol_config`](protocol_config/) | Asset listings, day-count conventions, limits and fee policy |
+| [`participant_registry`](participant_registry/), [`permission_adapter`](permission_adapter/) | Entry checks, issuer authorization and expiring KYC records |
+| [`fixed_price_adapter`](fixed_price_adapter/) | Base asset and lending share valuation |
+| [`nav_oracle`](nav_oracle/), [`price_feed_adapter`](price_feed_adapter/) | NAV source selection and SEP-40 USD feed validation |
+| [`repo_types`](repo_types/), [`integration_tests`](integration_tests/) | Shared types, contract clients, arithmetic and cross-contract tests |
+
+The standard build produces 13 protocol WASMs and a separate [legacy price adapter](price_adapter/) for regression tests. The [local NAV contract](scripts/local_nav/) is built separately for standalone deployments.
+
+## Build and test
+
+Install Rust through rustup, Stellar CLI 30.0.1, Make, Python 3, Node.js 22.23.4 or newer and npm. The [toolchain file](rust-toolchain.toml) selects Rust 1.91.1 and the `wasm32v1-none` target.
+
+```bash
+git clone https://github.com/radiusxyz/radius-stellar.git
+cd radius-stellar
+npm ci
+```
+
+Each contract has its own Cargo manifest. Fetch the test dependencies on a fresh checkout because the test runner uses Cargo's offline mode.
+
+```bash
+cargo fetch --locked --manifest-path integration_tests/Cargo.toml
+make build
+```
+
+```bash
+make test
+npm run console:test
+```
+
+`make test` rebuilds the WASMs, runs the local suites and writes `out/protocol-verification/protocol-validation.json` and the [implementation report](docs/protocol-implementation.ko.html). Open the HTML file locally to explore the contract map and call sequences. Run `make protocol-report` to regenerate it from the last results.
+
+| Command | Checks |
+|---|---|
+| `make test-wasm` | End-to-end calls across compiled Soroban contracts |
+| `make test-auth` | Required signatures and rejected authorization paths |
+| `make test-accounting` | Principal, interest, cash, shares and collateral allocations |
+| `make test-rollback` | State restoration when a transaction fails |
+| `make test-properties` | Randomized vault operations and arithmetic invariants |
+
+## Deploy
+
+### Stellar Local
+
+Use the [Stellar sandbox CLI](https://github.com/radiusxyz/repo-market-sandbox/tree/feat/stellar-sandbox) alongside this checkout. The default native runtime needs compatible Stellar Core and Stellar RPC binaries, Bash, `curl`, `jq` and `shasum`. The sandbox CLI uses Rust 1.94.1 or newer. See the [runtime guide](https://github.com/radiusxyz/repo-market-sandbox/blob/feat/stellar-sandbox/docs/stellar-sandbox.md#local) for native, Docker Quickstart and external nodes.
+
+From the `radius-stellar` root, build the contracts and check the deployment tools. Skip the clone if the sibling checkout already contains the Stellar profiles.
+
+```bash
+make build
+bash scripts/DEPLOY_LOCAL.sh --check
+git clone --branch feat/stellar-sandbox https://github.com/radiusxyz/repo-market-sandbox.git ../repo-market-sandbox
+cd ../repo-market-sandbox
+cargo build --release
+```
+
+```bash
+sb=./target/release/repo-market-sandbox
+profile=profiles/stellar-local.yaml
+
+"$sb" --profile "$profile" doctor
+"$sb" --profile "$profile" start
+"$sb" --profile "$profile" ready && "$sb" --profile "$profile" test all
+"$sb" --profile "$profile" stop
+```
+
+The sandbox starts the node and calls [`DEPLOY_LOCAL.sh`](scripts/DEPLOY_LOCAL.sh). The script verifies the standalone network, funds development accounts, issues mock assets and applies lending, collateral and NAV policies. The local demo keys are publicly reproducible. Never fund them on a public network.
+
+The native runtime keeps the v2 address book in `.sandbox/stellar-local/native/deployment/state.json` and the deployment journal in the adjacent `steps.json`. Run `start` again to resume an interrupted deployment. `stop` preserves the ledger and deployment files.
+
+### Testnet console
+
+The console in [`apps/web`](apps/web/) signs and submits Stellar Testnet transactions using local test accounts. It deploys a separate RCASH/RCOLL environment. To inspect an existing deployment without signing, use the [read-only sandbox profile](#inspect-an-existing-testnet-deployment).
+
+From the `radius-stellar` root, prepare a **new** deployment directory and configuration file.
+
+```bash
 npm ci
 npm run setup
-make protocol-build
+make build
 export CONSOLE_DIRECTORY="$PWD/out/console-current-v2"
 export CONSOLE_BOOTSTRAP_CONFIG="$PWD/out/bootstrap.json"
-# 아래 설정 설명에 따라 out/bootstrap.json을 준비한 뒤 실행
+mkdir -p "$CONSOLE_DIRECTORY"
+cp -n scripts/console/bootstrap.example.json "$CONSOLE_BOOTSTRAP_CONFIG"
+```
+
+Edit `out/bootstrap.json` before running the next commands. Set `nav.feed` to a compatible Testnet feed contract and match `nav.feedAsset` and `nav.decimals` to that feed. Verify the USD base, freshness limit and floor. The example WTGXX symbol is a placeholder. Bootstrap rejects a missing feed address before submitting transactions.
+
+Bootstrap funds test accounts through Friendbot, creates the mock assets and trustlines, deploys the contracts, sets test approvals and creates the first market. It writes the address book to `$CONSOLE_DIRECTORY/state.json`.
+
+```bash
 npm run console:bootstrap
 npm run console
 ```
 
-`http://127.0.0.1:4321`에서 시장별 잔고, 담보 배정과 거래 해시를 확인합니다.
-Bootstrap은 테스트 계정·SAC와 13종 WASM을 준비하고, Registry/ProtocolConfig 등 의존 계약 배포 → 관리자 정책·참여자 승인 → Factory 승인 → 마켓 생성 순서로 실행합니다.
-[scripts/console/bootstrap.example.json](scripts/console/bootstrap.example.json)을 `out/bootstrap.json`으로 복사한 뒤 실제 Testnet 피드 주소·자산 식별자·소수점으로 수정하세요. 예시 WTGXX 식별자는 실제 피드 지원을 보장하지 않습니다. 피드는 PriceFeedAdapter의 인터페이스·Testnet network ID·USD 기준을 지원해야 합니다. 미설정이면 거래 제출 전에 중단하며 모의 NAV로 대체하지 않습니다. 실제 피드 연결·배포 검증은 Future TODO #47/#69입니다.
-기존 ABI 상태는 새 배포에 재사용하지 않습니다. 별도 `CONSOLE_DIRECTORY`를 사용하고, 중단된 같은 배포를 재개할 때는 설정·WASM·namespace를 유지하세요.
-`MarketParams` 9개 필드는 유지합니다. 생성 호출은 `create_market({request})`이며 일수 기준은 ProtocolConfig에서 읽고, 재담보 만기는 하위 마켓과 동일하게 설정합니다.
-현금·기초 SAC는 7자리, LV 지분은 13자리입니다. 초기 현금 1토큰(10⁷ 최소 단위) → 지분 1개(10¹³ 최소 단위)로 표시상 1:1입니다. 이자가 쌓이면 지분 가격은 달라집니다. 콘솔은 실제 `decimals()` 조회값으로 입력·표시하며 `withdraw`는 현금 수량, `redeem`은 지분 수량을 받습니다.
-콘솔은 로컬 서버가 테스트 계정으로 서명하여 실제 Testnet 거래를 제출합니다.
-키는 선택한 `CONSOLE_DIRECTORY/keys.json`에 보관하며 브라우저에 전달하지 않습니다.
-CLI와 웹 서버는 동일한 상태를 사용하므로 한 번에 하나만 실행하세요.
+Open [the local console](http://127.0.0.1:4321). Keep `keys.json` private. Run one CLI or web process at a time against the same directory. To resume, keep the same keys, configuration, WASMs and deployment namespace. Older layouts with a maturity controller require a fresh deployment and updated bindings.
 
-## 기능 개발
+### Inspect an existing Testnet deployment
 
-Rust 컨트랙트에서는 `soroban-sdk`를 사용하고, 프론트엔드·서버에서는
-`@stellar/stellar-sdk`와 생성된 바인딩으로 호출합니다.
-SDK는 실행 환경·인증·저장소·호출 도구를 제공하며 Radius의 업무 로직은 직접 구현합니다.
-`poc-tmmf-repo`의 동작과 테스트를 참고해 필요한 기능을 하나씩 추가합니다.
+From `repo-market-sandbox`, set `chain.state_path` in `profiles/stellar-testnet.yaml` to an existing v2 `state.json`. For the console example above, use `../radius-stellar/out/console-current-v2/state.json`.
 
-나머지 예제와 AMM·대출 실습 스크립트는 제거했습니다.
-`/ecosystem.html`은 정리 전 설명을 포함한 과거 참고 문서이며,
-현재 구현 목록이나 확정된 마이그레이션 설계로 사용하지 마세요.
+```bash
+sb=./target/release/repo-market-sandbox
+profile=profiles/stellar-testnet.yaml
 
-## 출처
+"$sb" --profile "$profile" status
+"$sb" --profile "$profile" ready && "$sb" --profile "$profile" test all
+```
 
-Hello World는 [stellar/soroban-examples](https://github.com/stellar/soroban-examples)의
-교육용 예제를 기반으로 합니다. 원본 저작권과 [LICENSE](LICENSE)를 유지합니다.
+`status` can inspect a partial deployment. `ready` blocks the scenarios when setup is incomplete. The checks use unsigned simulations to verify factory registration, collateral routing and lending policies. They do not submit loans or repayments.
 
-## 라이선스
+## Documentation
 
-이 프로젝트는 [Apache License 2.0](LICENSE)(`Apache-2.0`)으로 배포합니다.
-`vendor/` 아래 외부 코드는 각 디렉터리의 LICENSE를 따릅니다.
+- [Implementation report](docs/protocol-implementation.ko.html) · [Technical architecture](docs/repo-infra-on-stellar-technical-architecture.ko.html) · [Stellar asset concepts](docs/stellar-sac-concepts.ko.html) (Korean, open locally)
+- [Vault authorization](docs/vault-authorization.md) · [Deployment and maintenance scripts](scripts/README.md) · [Developer guide](FULL_HELP_DOCS.md)
+- [Original design and processing flows](https://carpal-coin-287.notion.site/Stellar-v0-0-1-4210727039a6806084a8e902dfc6b1a8) · [Deployment walkthrough](https://app.notion.com/p/40f0727039a6812395fce0d9957973fb) · [Maturity and liquidation roadmap](https://github.com/radiusxyz/radius-stellar/issues/63)
+
+## Dependencies
+
+Soroban SDK 29.0.1, Stellar JavaScript SDK 16.x, [OpenZeppelin Stellar Contracts 0.8.0](vendor/openzeppelin/README.md) and [Pyth Lazer Stellar SDK 0.4.0](vendor/pyth/README.md). The vendored libraries document their local SDK compatibility changes.
+
+## License
+
+[Apache-2.0](LICENSE). Vendored code retains the [OpenZeppelin MIT license](vendor/openzeppelin/LICENSE) and the [Pyth Apache-2.0 license](vendor/pyth/LICENSE). The original Hello World example was based on [stellar/soroban-examples](https://github.com/stellar/soroban-examples).
