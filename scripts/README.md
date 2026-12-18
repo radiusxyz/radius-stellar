@@ -5,6 +5,7 @@
 | 명령 | 실행 내용 | 네트워크 거래 제출 |
 | --- | --- | --- |
 | `make build` / `make protocol-build` | `build_protocol.sh`: 현재 프로토콜 WASM을 `artifacts/`에 빌드 | 없음 |
+| `bash scripts/DEPLOY_LOCAL.sh` | Sandbox가 시작한 로컬 원장에서 Stellar CLI로 계정·모의 자산·계약·정책을 설정하고 v2 `state.json`을 저장함 | 로컬 전용 |
 | `make test` / `make protocol-test` | `verify_protocol.py`: 빌드·테스트·증빙 JSON·HTML 생성 | 없음 |
 | `make protocol-report` | `render_protocol_html.py`: 마지막 증빙으로 HTML 재생성 | 없음 |
 | `python3 scripts/oracle_profiles.py validate --network testnet` | Testnet 오라클 카탈로그 설정 검사 | 없음 |
@@ -13,6 +14,14 @@
 | `KEY_WALLET=로컬별칭 bash scripts/testnet-redstone.sh BTC` | 별도 BTC 피드 읽기 전용 시뮬레이션 | 없음 |
 
 `testnet-redstone.sh`는 WTGXX 가격이나 Radius 배포를 검증하지 않습니다. ABI 함수 확인은 실제 가격 지원·최신성 검증과 다릅니다. `oracle_profiles.py prepare`는 자산별 실제 지원 증빙과 설정이 완성되어야 성공합니다.
+
+## Sandbox 로컬 배포
+
+- `make build` 후 `bash scripts/DEPLOY_LOCAL.sh --check`로 Stellar CLI, jq, curl, shasum과 프로토콜 WASM을 확인함
+- `repo-market-sandbox`에서 `--profile profiles/stellar-local.yaml start`를 실행하면 로컬 노드가 시작되고 Sandbox가 배포 스크립트를 호출함
+- Sandbox는 `STELLAR_SANDBOX_NETWORK=stellar-local`, `STELLAR_LOCAL_RUNTIME`과 배포 결과의 절대 경로 `STELLAR_LOCAL_STATE_PATH`를 전달함
+- 스크립트는 `http://127.0.0.1:8000/rpc`의 독립 원장을 확인하고 `scripts/local_nav`를 빌드함. 기존 계정과 호환되는 개발용 키로 USDC·USDM1·WTGXX를 발행하고 계약 초기화와 정책 등록을 수행함
+- `steps.json`에 각 거래 진행 상태를 기록함. 중단 후 같은 프로필에서 `start`를 다시 실행하면 이전 거래를 확인하고 이어서 진행함. 완료 시 Sandbox가 `state.json`의 주소를 읽어 배포를 검증함
 
 ## 현재 만기 정책과 배포 전환
 
