@@ -47,7 +47,7 @@ for key,(name,group,description,authority,api) in info.items():
  contracts.append({'id':key,'name':name,'group':group,'description':description,'authority':authority,'api':api,'source':f'../contracts/{key}/src/lib.rs','lines':len(source.read_text().splitlines()),'design':spec['contracts']['FixedPriceAdapter' if key=='fixed_price_adapter' else name]})
 # Rust의 #[test] 함수명을 찾아 화면에서 검색할 테스트 목록을 만든다.
 tests=[]
-dirs={**{key:f'contracts/{key}' for key in info},'repo_types':'crates/repo_types','price_adapter':'mocks/legacy_price_adapter','integration_tests':'tests/integration'}
+dirs={**{key:f'contracts/{key}' for key in info},'repo_types':'crates/repo_types','price_adapter':'contracts/price_adapter','integration_tests':'tests/integration'}
 for key in list(info) + ['repo_types','price_adapter','integration_tests']:
  for p in (ROOT/dirs[key]/'src').rglob('*.rs'):
   for name in re.findall(r'#\[test\](?:\s*#\[[^\]]*\])*\s*fn\s+(\w+)',p.read_text()):tests.append({'suite':key,'name':name})

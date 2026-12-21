@@ -3,7 +3,6 @@ resolver = "2"
 members = [
   "contracts/*",
   "crates/*",
-  "mocks/legacy_price_adapter",
   "tests/integration",
 ]
 # LocalNav keeps its own manifest, lock file and release profile for the standalone ledger.
@@ -28,7 +27,7 @@ radius-market-registry = { path = "contracts/market_registry" }
 radius-nav-oracle = { path = "contracts/nav_oracle" }
 radius-participant-registry = { path = "contracts/participant_registry" }
 radius-permission-adapter = { path = "contracts/permission_adapter" }
-radius-price-adapter = { path = "mocks/legacy_price_adapter" }
+radius-price-adapter = { path = "contracts/price_adapter" }
 radius-price-feed-adapter = { path = "contracts/price_feed_adapter" }
 radius-protocol-config = { path = "contracts/protocol_config" }
 radius-repo-market = { path = "contracts/repo_market" }

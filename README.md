@@ -154,7 +154,7 @@ A wallet marked Approved in WisdomTree Connect does not establish either on-chai
 | [`nav_oracle`](contracts/nav_oracle/), [`price_feed_adapter`](contracts/price_feed_adapter/) | NAV source selection and SEP-40 USD feed validation |
 | [`repo_types`](crates/repo_types/), [`integration_tests`](tests/integration/) | Shared types, contract clients, arithmetic and cross-contract tests |
 
-The standard build produces 13 protocol WASMs and a separate [legacy price adapter](mocks/legacy_price_adapter/) for regression tests. The [local NAV contract](mocks/local_nav/) is built separately for standalone deployments.
+The standard build produces 13 protocol WASMs and a separate [legacy price adapter](contracts/price_adapter/) for regression tests. The [local NAV contract](mocks/local_nav/) is built separately for standalone deployments.
 
 ## Build and test
 

@@ -12,4 +12,4 @@ for contract in nav_oracle price_feed_adapter market_registry protocol_config co
   stellar contract build --manifest-path "$repo_root/contracts/$contract/Cargo.toml" --out-dir "$repo_root/artifacts"
 done
 # 기존 외부 피드 회귀 테스트용. 기본 배포 13종에는 포함하지 않는다.
-stellar contract build --manifest-path "$repo_root/mocks/legacy_price_adapter/Cargo.toml" --out-dir "$repo_root/artifacts"
+stellar contract build --manifest-path "$repo_root/contracts/price_adapter/Cargo.toml" --out-dir "$repo_root/artifacts"
