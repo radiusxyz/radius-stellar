@@ -1,0 +1,50 @@
+[workspace]
+resolver = "2"
+members = [
+  "contracts/*",
+  "crates/*",
+  "tests/integration",
+]
+# LocalNav keeps its own manifest, lock file and release profile for the standalone ledger.
+exclude = ["mocks/local_nav", "vendor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+rust-version = "1.91.1"
+
+[workspace.dependencies]
+soroban-sdk = "=29.0.1"
+pyth-lazer-stellar-sdk = { path = "vendor/pyth/pyth-lazer-stellar-sdk", version = "=0.4.0" }
+radius-collateral-vault = { path = "contracts/collateral_vault" }
+radius-collateral-vault-factory = { path = "contracts/collateral_vault_factory" }
+radius-fixed-price-adapter = { path = "contracts/fixed_price_adapter" }
+radius-lending-vault = { path = "contracts/lending_vault" }
+radius-market-factory = { path = "contracts/market_factory" }
+radius-market-registry = { path = "contracts/market_registry" }
+radius-nav-oracle = { path = "contracts/nav_oracle" }
+radius-participant-registry = { path = "contracts/participant_registry" }
+radius-permission-adapter = { path = "contracts/permission_adapter" }
+radius-price-adapter = { path = "contracts/price_adapter" }
+radius-price-feed-adapter = { path = "contracts/price_feed_adapter" }
+radius-protocol-config = { path = "contracts/protocol_config" }
+radius-repo-market = { path = "contracts/repo_market" }
+radius-repo-router = { path = "contracts/repo_router" }
+radius-repo-types = { path = "crates/repo_types" }
+stellar-tokens = { path = "vendor/openzeppelin/stellar-tokens", version = "=0.8.0" }
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
+codegen-units = 1
+lto = true
+
+[profile.release-with-logs]
+inherits = "release"
+debug-assertions = true

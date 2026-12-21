@@ -43,12 +43,13 @@ spec['contracts']['NavOracle'] = {
  'implementation_notes': ['PriceFeedAdapter를 배포한 뒤 NavOracle을 배포하고 ProtocolConfig의 NavPolicy.adapter에 Oracle 주소를 지정합니다.', '초기 피드는 최신 가격 없이 승인·활성화합니다. 새 피드는 동일 담보와 정상 가격을 확인한 뒤 대기하며, 승인과 활성화는 별도입니다.', '승인된 피드는 즉시 전환할 수 있고 활성 피드는 삭제할 수 없습니다. 관리자는 2단계로 이전하며 소유권 포기는 금지합니다.', '동일 Oracle을 참조하는 기존 Market/LV는 전환을 따르지만 floor는 그대로입니다. 기존 Adapter 직접 주소 마켓은 새 배포가 필요합니다.', 'Source 키는 persistent에 저장하며 keep_alive로 유지합니다. 실제 피드 연결과 Keeper 운영은 Future TODO입니다.']}
 contracts=[]
 for key,(name,group,description,authority,api) in info.items():
- source=ROOT/key/'src/lib.rs'
- contracts.append({'id':key,'name':name,'group':group,'description':description,'authority':authority,'api':api,'source':f'../{key}/src/lib.rs','lines':len(source.read_text().splitlines()),'design':spec['contracts']['FixedPriceAdapter' if key=='fixed_price_adapter' else name]})
+ source=ROOT/'contracts'/key/'src/lib.rs'
+ contracts.append({'id':key,'name':name,'group':group,'description':description,'authority':authority,'api':api,'source':f'../contracts/{key}/src/lib.rs','lines':len(source.read_text().splitlines()),'design':spec['contracts']['FixedPriceAdapter' if key=='fixed_price_adapter' else name]})
 # Rust의 #[test] 함수명을 찾아 화면에서 검색할 테스트 목록을 만든다.
 tests=[]
+dirs={**{key:f'contracts/{key}' for key in info},'repo_types':'crates/repo_types','price_adapter':'contracts/price_adapter','integration_tests':'tests/integration'}
 for key in list(info) + ['repo_types','price_adapter','integration_tests']:
- for p in (ROOT/key/'src').rglob('*.rs'):
+ for p in (ROOT/dirs[key]/'src').rglob('*.rs'):
   for name in re.findall(r'#\[test\](?:\s*#\[[^\]]*\])*\s*fn\s+(\w+)',p.read_text()):tests.append({'suite':key,'name':name})
 # 네트워크별 공급자 설정과 저장된 RPC·실자산 검토 결과를 함께 표시한다.
 profiles={n:json.loads((ROOT/f'config/oracles/{n}.json').read_text()) for n in ['mainnet','testnet']}
