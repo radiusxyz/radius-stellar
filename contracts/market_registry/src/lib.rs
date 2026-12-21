@@ -225,7 +225,11 @@ impl MarketRegistry {
             Error::AlreadyRegistered,
         );
         let c = MarketClient::new(&e, &market).config();
-        check(&e, c.market_factory == factory, Error::InvalidConfig);
+        check(
+            &e,
+            c.market_factory == factory && c.params.valid_ltv(),
+            Error::InvalidConfig,
+        );
         let lv = LendingClient::new(&e, &c.lending_vault);
         // 지분 평가용 금리·일수·수수료도 Market의 불변 조건과 같아야 한다.
         let terms = lv.terms();

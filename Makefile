@@ -1,5 +1,7 @@
 .PHONY: default all build test fmt clean protocol-build protocol-test protocol-report
 .PHONY: test-unit test-mock test-wasm test-auth test-accounting test-rollback test-regression test-properties
+.PHONY: test-integration test-vault-connector test-vault-checklist test-repo-router test-market-pricing
+.PHONY: test-market-creation test-opening test-repayment test-permissions test-shared-vault test-pricing
 
 # All crates share the workspace build cache.
 export CARGO_TARGET_DIR := $(CURDIR)/target
@@ -31,6 +33,43 @@ test-unit: protocol-build
 # Mock 검사 호출 순서·조건부 생략·실패 전파. 실제 토큰 회계와 구분한다.
 test-mock:
 	cargo test --manifest-path contracts/repo_router/Cargo.toml --locked --offline
+
+# 모듈 경계까지 지정해 pricing 필터가 pricing_parity 등 다른 묶음에 일치하지 않도록 함
+INTEGRATION_TEST := cargo test -p radius-integration-tests --locked --offline
+
+test-integration: protocol-build
+	$(INTEGRATION_TEST)
+
+test-vault-connector: protocol-build
+	$(INTEGRATION_TEST) test::vault_connector::
+
+# 볼트 승인, 배포, 압류, 클로백 등 계약별로 검증하는 항목도 포함함
+test-vault-checklist: test-vault-connector
+	cargo test --locked --offline -p radius-collateral-vault -p radius-collateral-vault-factory
+
+test-repo-router: protocol-build
+	$(INTEGRATION_TEST) test::repo_router::
+
+test-market-pricing: protocol-build
+	$(INTEGRATION_TEST) test::market_pricing::
+
+test-market-creation: protocol-build
+	$(INTEGRATION_TEST) test::market_pricing::market_creation::
+
+test-opening: protocol-build
+	$(INTEGRATION_TEST) test::repo_router::opening::
+
+test-repayment: protocol-build
+	$(INTEGRATION_TEST) test::market_pricing::repayment::
+
+test-permissions: protocol-build
+	$(INTEGRATION_TEST) test::repo_router::permissions::
+
+test-shared-vault: protocol-build
+	$(INTEGRATION_TEST) test::vault_connector::shared_vault::
+
+test-pricing: protocol-build
+	$(INTEGRATION_TEST) test::market_pricing::pricing::
 
 # 실제 전체 WASM을 연결한 거래 흐름·권한·회계·롤백 묶음.
 test-wasm: protocol-build

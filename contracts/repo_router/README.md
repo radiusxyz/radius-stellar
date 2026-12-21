@@ -60,3 +60,14 @@ make protocol-test
 - 로컬 전체 WASM 통합 테스트로 검증했습니다. 기존 배포에는 자동 반영되지 않으며
   새로운 Router를 사용하는 배포 구성이 필요합니다. 16개 제한은 네트워크 자원 한도
   내 실행을 보장하지 않으므로 실제 서명 전 시뮬레이션이 필요합니다.
+
+## 클로백 후 공유 볼트 평가
+
+1. 발행자가 SAC 잔액을 회수한 뒤 누구나 `sync_and_assess(holder, collateral)`를 호출할 수 있음. SAC 자동 콜백은 없음
+2. Router가 Factory에서 정식 볼트를 조회하고 `recorded_free()`와 `sync_balance()`로 장부의 순부족액과 자유 담보 부담액을 계산함
+3. 할당 손실이 있을 때만 볼트 호출을 마친 뒤 등록된 마켓별 `liquidation_status(holder)`를 조회함. 볼트가 마켓을 역호출하지 않음
+4. 반환값 `VaultAssessment`의 `shortfall`은 전체 부족액, `free_loss`는 자유 담보 부담액, `allocation_loss`는 초과 손실임
+5. `markets`의 키는 마켓 주소임. 빈 맵은 이번 정산에서 할당 손실이 없어 평가를 생략했다는 의미임. 개별 값이 `None`이면 해당 마켓은 미평가 상태임
+6. 이미 잔액을 동기화했거나 가격이 복구된 경우 `assess_vault(holder, collateral)`로 현재 할당 전체를 다시 평가함
+
+[두 대여자의 LLTV 비교](../../tests/integration/src/vault_connector/clawback.rs#L57) · [10개 마켓 평가](../../tests/integration/src/vault_connector/limits.rs#L7)

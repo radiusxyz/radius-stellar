@@ -22,7 +22,7 @@ export function predictAddress(deployer,salt) {
   return S.StrKey.encodeContract(S.hash(preimage.toXDR()));
 }
 export class Engine {
-  constructor({directory=DIR,deploymentNamespace=process.env.CONSOLE_DEPLOYMENT_NAMESPACE || 'radius-console-current-v2',bootstrapConfig}={}) { this.directory=directory;this.deploymentNamespace=deploymentNamespace;this.bootstrapConfig=bootstrapConfig; }
+  constructor({directory=DIR,deploymentNamespace=process.env.CONSOLE_DEPLOYMENT_NAMESPACE || 'radius-console-current-v3',bootstrapConfig}={}) { this.directory=directory;this.deploymentNamespace=deploymentNamespace;this.bootstrapConfig=bootstrapConfig; }
   rpc = server;
   state = { version:DEPLOYMENT_VERSION, network:'testnet', rpcUrl:RPC, accounts:{}, contracts:{}, hashes:{}, markets:[], vaults:[], transactions:[], steps:{}, ready:false };
   keys = {};
@@ -203,6 +203,8 @@ export class Engine {
     if(cap===undefined||cap===null)throw Error('해당 단계의 LTV 상한이 없습니다.');
     const borrowLtv=Number(input.borrowLtv??Math.min(Number(cap),lowerConfig?Number(lowerConfig.params.borrow_ltv)-1:Number(cap)));
     if(!Number.isSafeInteger(borrowLtv)||borrowLtv<=0||borrowLtv>Number(cap)||(lowerConfig&&borrowLtv>=Number(lowerConfig.params.borrow_ltv)))throw Error('LTV 상한 또는 하위 마켓보다 낮은 LTV 조건을 확인하세요.');
+    const liquidationLtv=Number(input.liquidationLtv??9500);
+    if(!Number.isSafeInteger(liquidationLtv)||liquidationLtv<=borrowLtv||liquidationLtv>10000)throw Error('LLTV는 차입 LTV보다 크고 10,000bps 이하여야 합니다.');
     const duration=Number(input.duration??86400);
     if(!lower&&(!Number.isSafeInteger(duration)||duration<60||duration>Number(policy.max_term)))throw Error('만기는 60초부터 ProtocolConfig max_term 이내여야 합니다.');
     const maturity=lower?Number(lowerConfig.params.maturity):now+duration;
@@ -213,9 +215,9 @@ export class Engine {
     let designated;
     if(input.designatedBorrower){designated=this.state.accounts[input.designatedBorrower]||input.designatedBorrower;if(!S.StrKey.isValidEd25519PublicKey(designated)&&!S.StrKey.isValidContract(designated))throw Error('지정 차입자 주소를 확인하세요.');if(designated===this.state.accounts[lender])throw Error('대여자와 지정 차입자는 달라야 합니다.');}
     const collateral=lower?.lendingVault||c.collateral;
-    const request={lender:this.state.accounts[lender],collateral,asset:c.cash,maturity:BigInt(maturity),apr,borrow_ltv:borrowLtv,min_first_draw_bps:minFirstDrawBps,collateral_market:lower?.id,designated_borrower:designated};
+    const request={lender:this.state.accounts[lender],collateral,asset:c.cash,maturity:BigInt(maturity),apr,borrow_ltv:borrowLtv,liquidation_ltv:liquidationLtv,min_first_draw_bps:minFirstDrawBps,collateral_market:lower?.id,designated_borrower:designated};
     const [id,lendingVault]=await this.invoke(c.market_factory,'create_market',{request},lender,'시장 + LendingVault 생성');
-    const m={id,lendingVault,lender,holder,collateral,maturity,yearBasisDays:Number(lending.day_count_basis),apr,borrowLtv,minFirstDrawBps,label:String(input.label||`Repo ${this.state.markets.length+1}`).slice(0,60),lowerMarket:lower?.id||null};
+    const m={id,lendingVault,lender,holder,collateral,maturity,yearBasisDays:Number(lending.day_count_basis),apr,borrowLtv,liquidationLtv,minFirstDrawBps,label:String(input.label||`Repo ${this.state.markets.length+1}`).slice(0,60),lowerMarket:lower?.id||null};
     this.state.markets.push(m);await this.save();
     await this.finishMarketSetup(m);return m;
   }
@@ -225,13 +227,15 @@ export class Engine {
     const c=this.state.contracts;const holder=this.state.accounts[m.holder],lender=this.state.accounts[m.lender];
     // SAC.balance는 id, LendingVault.balance는 account라는 ABI 인자를 사용한다.
     const jobs={matured:()=>this.read(m.id,'isMatured'),cash:()=>this.read(m.lendingVault,'available_cash'),debt:()=>this.read(m.lendingVault,'outstanding'),totalAssets:()=>this.read(m.lendingVault,'total_assets'),lenderShares:()=>this.read(m.lendingVault,'balance',{account:lender}),collateral:()=>this.read(m.collateralVault,'total_assets'),recorded:()=>this.read(m.collateralVault,'recorded_total'),free:()=>this.read(m.collateralVault,'unencumbered'),allocations:()=>this.read(m.collateralVault,'allocations'),position:()=>this.read(m.id,'position',{holder}),due:()=>this.read(m.id,'debtOf',{account:holder}),holderCash:()=>this.read(c.cash,'balance',{id:holder}),holderCollateral:()=>this.read(m.collateral,'balance',m.lowerMarket?{account:holder}:{id:holder}),lenderCash:()=>this.read(c.cash,'balance',{id:lender}),paused:()=>this.read(c.participant_registry,'openings_paused')};
+    if(this.state.version===DEPLOYMENT_VERSION)jobs.risk=()=>this.read(m.id,'liquidation_status',{holder});
     if(m.collateral===c.collateral)jobs.authorized=()=>this.read(c.collateral,'authorized',{id:m.collateralVault});
     const values={},errors={};const entries=Object.entries(jobs);
     for(let i=0;i<entries.length;i+=concurrency)await Promise.all(entries.slice(i,i+concurrency).map(async([k,fn])=>{try{values[k]=await fn();}catch(e){errors[k]=e.message;}}));
     const ledger=await this.rpc.getLatestLedger();return {market:id,readAt:new Date().toISOString(),ledger:ledger.sequence,values,errors};
   }
   async action(input,{captureSnapshots=true}={}) {
-    if(this.state.version!==DEPLOYMENT_VERSION)throw Error('이전 배포 ABI입니다. 현재 버전으로 새로 배포하세요.');
+    // 기존 마켓의 상환과 인출은 v2에서도 유지함
+    if(![2,DEPLOYMENT_VERSION].includes(this.state.version))throw Error('지원하지 않는 배포 ABI입니다.');
     const m=this.state.markets.find(m=>m.id===input.market);if(!m)throw new Error('시장을 선택하세요.');
     const before=captureSnapshots?await this.snapshot(m.id):null;const h=this.state.accounts[m.holder],l=this.state.accounts[m.lender],c=this.state.contracts;
     const amount=()=>units(input.amount,['deposit_collateral','withdraw_collateral','open','top_up'].includes(input.action)?(m.collateralDecimals??(m.lowerMarket?13:7)):input.action==='redeem'?(m.shareDecimals??13):(m.assetDecimals??7));const idBefore=this.state.transactions[0]?.id;
@@ -253,7 +257,10 @@ export class Engine {
           const fn=input.action==='clawback'?'clawback':'set_authorized';
           await this.invoke(c.collateral,fn,input.action==='clawback'?{from:m.collateralVault,amount:amount()}:{id:m.collateralVault,authorize:input.action==='restore'},'issuer',input.action==='clawback'?'발행자 담보 회수':input.action==='freeze'?'발행자 동결':'발행자 승인 복구');break;
         }
-        case 'sync':await this.invoke(m.collateralVault,'sync_balance',{},m.holder,'담보 잔고 동기화');break;
+        case 'sync':
+          if(this.state.version===2)await this.invoke(m.collateralVault,'sync_balance',{},m.holder,'담보 잔고 동기화');
+          else await this.invoke(c.repo_router,'sync_and_assess',{holder:h,collateral:m.collateral},m.holder,'담보 동기화 및 마켓별 LLTV 판정');
+          break;
         case 'settle_exhausted':await this.invoke(m.id,'settle_exhausted',{holder:h},m.holder,'담보 소진 채권 정산');break;
         default:throw new Error('지원하지 않는 동작입니다.');
       }

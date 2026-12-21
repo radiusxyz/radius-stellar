@@ -83,14 +83,15 @@ If the protocol fee transfer fails, the vault sets the fee aside and repayment s
 
 ### Market terms
 
-The [creation request](crates/repo_types/src/lib.rs) has nine fields. `MarketFactory.create_market` returns the market and lending vault addresses together.
+The [creation request](crates/repo_types/src/lib.rs) has ten fields. `MarketFactory.create_market` returns the market and lending vault addresses together.
 
 | Fields | How to set them |
 |---|---|
 | `lender`, `designated_borrower` | Supply the lender address. Leave the borrower unset for an open first draw. |
 | `asset`, `collateral`, `collateral_market` | Choose a listed cash SAC and collateral. For a base asset, leave the lower market unset. For lending shares, name their issuing market. |
 | `maturity`, `apr` | Use a future Unix timestamp in seconds and a positive annual rate in basis points. Both must fit the configured limits. |
-| `borrow_ltv`, `min_first_draw_bps` | Use 1–10,000 basis points. The LTV must also fit the limit for this asset and depth. |
+| `borrow_ltv`, `min_first_draw_bps` | Use 1–10,000 basis points. The borrow LTV must fit the limit for this asset and depth and stay below the LLTV. |
+| `liquidation_ltv` | Set the market’s fixed liquidation threshold in basis points, above `borrow_ltv` and at most 10,000. |
 
 ### Borrow limit and NAV
 
@@ -110,7 +111,7 @@ For example, the local adapter values 1,000 mock WTGXX at 1,000 mock USDC. At 92
 
 ![Two funded positions. Ben lends to Alice in market 1 and pledges his lending shares to borrow from Cara in market 2.](assets/diagrams/vaults-and-shares.svg)
 
-- **Collateral shares (`rcVAULT`).** The owner receives non-transferable shares for deposits. Locking shares allocates collateral to a market. Only free shares can be withdrawn or redeemed. A change in the underlying balance changes the value of each share.
+- **Collateral shares (`rcVAULT`).** The owner receives non-transferable shares for deposits. Locking shares allocates collateral to a market. Only free shares can be withdrawn or redeemed. A net shortfall burns free shares first. Only the excess reduces the value of pledged shares in proportion to their allocations.
 - **Lending shares (`rlVault`).** A share represents a proportional claim on accounted cash plus accrued debt, less fees. Redemptions depend on available cash. An unpaid loan can leave the vault short of cash even when its shares have value.
 - **Collateral chain.** The base market has depth 1. Ben can deposit his market 1 lending shares into his own collateral vault and pledge them in market 2. The next market must use the same lending asset, router and maturity, inherit the base NAV policy and set a strictly lower borrow LTV. The maximum depth is 3.
 
@@ -135,9 +136,15 @@ A wallet marked Approved in WisdomTree Connect does not establish either on-chai
 
 ## Liquidation
 
-**Liquidation is not implemented.** A collateral shortfall can block another draw. The borrower can still add collateral through `RepoRouter.top_up`. If maturity passes without repayment, the debt remains outstanding and the pledged shares stay locked.
+**Liquidation eligibility is evaluated per market.** After an issuer clawback, anyone can call `RepoRouter.sync_and_assess(holder, collateral)`. It syncs the vault, absorbs the shortfall with free collateral and checks all allocations if a loss remains. The SAC does not call the router automatically.
 
-`liquidation_threshold`, `liquidate` and `settle_exhausted` return `LiquidationNotSupported`. The [liquidation roadmap](https://github.com/radiusxyz/radius-stellar/issues/67) tracks margin breaches, overdue loans and the planned Fission integration boundary.
+- `RepoMarket.liquidation_status(holder)` compares P2 with the current allocation value in cash units. The position crosses its LLTV when `P2 × 10,000 > collateral_value × liquidation_ltv`. Equality stays within the threshold. Outstanding debt with zero allocated collateral qualifies.
+- A failed market evaluation returns an unavailable entry in the router report. Retry with `assess_vault` after prices recover or if the vault was already synced. An empty report from `sync_and_assess` means no new allocation loss triggered a check.
+- The [two-market test](tests/integration/src/vault_connector/clawback.rs) covers separate thresholds, debt preservation and full collateral loss.
+
+**Liquidation execution remains unavailable.** A collateral shortfall can block another draw. The borrower can still add collateral through `RepoRouter.top_up`. If maturity passes without repayment, the debt remains outstanding and the pledged shares stay locked.
+
+`liquidation_threshold(holder)` returns the market’s LLTV. `liquidate` and `settle_exhausted` return `LiquidationNotSupported`. The [liquidation roadmap](https://github.com/radiusxyz/radius-stellar/issues/67) tracks margin breaches, overdue loans and the planned Fission integration boundary.
 
 ## Contracts
 

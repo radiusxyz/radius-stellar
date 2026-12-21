@@ -1,185 +1,18 @@
 //! [유형: 전체 WASM 통합] 공용 계약과 Factory가 배포하는 계약을 모두 실제 WASM으로 실행한다.
 //! SAC는 SDK의 내장 테스트 자산이며, 서명과 시간은 로컬 테스트 원장에서 구성한다.
 //! 따라서 공개 Testnet 거래·실제 지갑 서명·발행자 승인을 검증한 결과는 아니다.
-//! 실행: cargo test --manifest-path integration_tests/Cargo.toml --locked --offline wasm_scenarios
+//! 실행 명령은 make test-wasm
 
 use super::*;
+use crate::test::snapshot::snapshot;
 use radius_collateral_vault::CollateralVaultClient;
 use radius_lending_vault::LendingVaultClient;
-use radius_repo_types::Position;
-
-// 실패 전후 비교 대상은 업무 상태다. 호출별 인증 기록·실행 비용·TTL 자체의 동일성 검사는 아니다.
-#[derive(Debug, PartialEq, Eq)]
-// 실패 전후 비교할 현금·담보·지분 잔고, 회계 합계, 포지션이다. TTL·실행 비용은 이 스냅샷에 포함하지 않는다.
-struct Snapshot {
-    balances: [i128; 10],
-    vault: [i128; 7],
-    position: Option<Position>,
-}
-// 검증에 필요한 업무 상태를 실제 계약에서 읽는다. 실패 호출 전·후에 수집해 부분 반영 여부를 비교한다.
-fn snapshot(f: &F) -> Snapshot {
-    let cash = token::Client::new(&f.e, &f.cash);
-    let collateral = token::Client::new(&f.e, &f.coll);
-    let lv = LendingVaultClient::new(&f.e, &f.lv);
-    let cv = CollateralVaultClient::new(&f.e, &f.cv);
-    Snapshot {
-        balances: [
-            cash.balance(&f.a),
-            cash.balance(&f.b),
-            cash.balance(&f.third),
-            cash.balance(&f.lv),
-            collateral.balance(&f.a),
-            collateral.balance(&f.b),
-            collateral.balance(&f.third),
-            collateral.balance(&f.cv),
-            lv.balance(&f.b),
-            lv.total_supply(),
-        ],
-        vault: [
-            cv.recorded_total(),
-            cv.unencumbered(),
-            cv.allocation(&f.m),
-            lv.outstanding(),
-            cv.total_supply(),
-            cv.free_shares(),
-            cv.allocated_shares(&f.m),
-        ],
-        position: f.market().position(&f.a),
-    }
-}
-
-mod rollback {
-    use super::*;
-
-    // [유형: 전체 WASM·실패 지점별 롤백]
-    // 검증 대상: 자격·만기·예치·잠금·지급·최종 검사 실패를 각각 유도한다.
-    // 사전 조건: 모든 기본 계약을 WASM으로 연결하고 실패 지점마다 새 환경을 만든다.
-    // 실행: 자격·만기·예치·잠금·현금 지급·최종 LTV 중 하나를 실패시킨다.
-    // 기대 결과: 현금·담보·지분·총채권·포지션·할당이 호출 전과 같아야 한다. TTL·실행 비용의 동일성 검사는 아니다.
-    #[test]
-    fn each_open_stage_restores_balances_shares_debt_and_allocation() {
-        for stage in 0..6 {
-            let f = F::wasm();
-            let (deposit, collateral, principal, maturity) = match stage {
-                0 => {
-                    token::StellarAssetClient::new(&f.e, &f.coll).set_authorized(&f.a, &false);
-                    (10000, 10000, 9000, 1000 + 30 * DAY)
-                }
-                1 => (10000, 10000, 9000, 1001 + 30 * DAY),
-                2 => (1_000_001, 10000, 9000, 1000 + 30 * DAY),
-                3 => (10000, 20000, 9000, 1000 + 30 * DAY),
-                4 => (300000, 300000, 200000, 1000 + 30 * DAY),
-                _ => (10000, 10000, 9999, 1000 + 30 * DAY),
-            };
-            let before = snapshot(&f);
-            let result = RepoRouterClient::new(&f.e, &f.router).try_open(
-                &f.a,
-                &f.m,
-                &deposit,
-                &collateral,
-                &principal,
-                &maturity,
-            );
-            assert!(result.is_err(), "실패 지점 {}에서 개시가 성공함", stage);
-            // 자격·만기·최종 검사는 기대한 프로토콜 오류인지도 확인한다.
-            if stage == 0 {
-                assert_eq!(result, Err(Ok(radius_repo_types::Error::Ineligible.into())));
-            }
-            if stage == 1 {
-                assert_eq!(result, Err(Ok(radius_repo_types::Error::Maturity.into())));
-            }
-            if stage == 5 {
-                assert_eq!(
-                    result,
-                    Err(Ok(radius_repo_types::Error::Undercollateralized.into()))
-                );
-            }
-            assert_eq!(
-                snapshot(&f),
-                before,
-                "실패 지점 {}에서 업무 상태가 남음",
-                stage
-            );
-        }
-    }
-}
-
-mod authority {
-    use super::*;
-
-    // [유형: 전체 WASM·권한 거부]
-    // 검증 대상: 승인 대역을 비운 상태에서 개시·생성을 직접 시도한다.
-    // 사전 조건: 전체 WASM의 정상 조건에서 모든 참여자 승인 대역을 비운다.
-    // 실행: 개시·새 마켓 생성을 시도한다.
-    // 기대 결과: 무권한 요청이 모두 거부되고 업무 상태는 바뀌지 않는다.
-    #[test]
-    fn unsigned_open_and_factory_creation_are_rejected() {
-        let f = F::wasm();
-        let mut params = f.market().config().params;
-        params.maturity += 1;
-        f.e.mock_auths(&[]);
-        let before = snapshot(&f);
-        assert!(RepoRouterClient::new(&f.e, &f.router)
-            .try_open(&f.a, &f.m, &10000, &10000, &9000, &(1000 + 30 * DAY))
-            .is_err());
-        assert!(MarketFactoryClient::new(&f.e, &f.factory)
-            .try_create_market(&radius_repo_types::MarketRequest::from(&params))
-            .is_err());
-        assert_eq!(snapshot(&f), before);
-    }
-}
-
-mod accounting {
-    use super::*;
-
-    // [유형: 전체 WASM·회계 정상 흐름]
-    // 검증 대상: P1 지급 직후 미래 이자를 자산에 넣지 않고 만기까지 순발생 채무를 인식한다.
-    // 사전 조건: 현금 100,000이 공급된 전체 WASM 환경을 준비한다.
-    // 실행: P1=9,000 개시 후 P2=9,090을 상환하고 담보를 인출한다.
-    // 기대 결과: 개시 직후 100,000, 만기 상환 후 100,090의 총자산이 일치하며 지분 공급이 임의 증가하지 않고 채무·할당이 정산된다.
-    #[test]
-    fn open_and_repay_reconcile_cash_receivables_shares_and_collateral() {
-        let f = F::wasm();
-        let cash = token::Client::new(&f.e, &f.cash);
-        let lv = LendingVaultClient::new(&f.e, &f.lv);
-        let cv = CollateralVaultClient::new(&f.e, &f.cv);
-        let lender_shares = lv.balance(&f.b);
-        let borrower_cash = cash.balance(&f.a);
-        f.open();
-        assert_eq!(cv.total_supply(), 10_000_000_000);
-        assert_eq!(cv.balance(&f.a), cv.total_supply());
-        assert_eq!(cv.allocated_shares(&f.m), cv.total_supply());
-        assert_eq!(cash.balance(&f.a), borrower_cash + 9000);
-        assert_eq!(cash.balance(&f.lv), 91000);
-        assert_eq!(lv.outstanding(), 9090);
-        assert_eq!(lv.total_assets(), 100000);
-        assert_eq!(lv.balance(&f.b), lender_shares);
-        assert_eq!(cv.recorded_total(), cv.unencumbered() + cv.allocation(&f.m));
-        f.e.ledger().set_timestamp(
-            f.e.ledger()
-                .timestamp()
-                .max(f.market().config().params.maturity),
-        );
-        f.market().repay(&f.a, &f.a);
-        assert_eq!(cash.balance(&f.a), borrower_cash - 90);
-        assert_eq!(cash.balance(&f.lv), 100090);
-        assert_eq!(lv.outstanding(), 0);
-        assert_eq!(lv.total_assets(), 100090);
-        assert_eq!(lv.balance(&f.b), lender_shares);
-        assert_eq!(cv.allocation(&f.m), 0);
-        assert_eq!(cv.unencumbered(), 10000);
-        RepoRouterClient::new(&f.e, &f.router).withdraw(&f.a, &f.m, &10000);
-        assert_eq!(cv.recorded_total(), 0);
-        assert_eq!(cv.total_supply(), 0);
-        assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.a), 1_000_000);
-    }
-}
 
 mod scenarios {
     use super::*;
 
     // [유형: 전체 WASM·3단계 재담보]
-    // 검증 대상: 위 단계에는 하위 LV 지분만 존재하고 WTGXX는 최하단에 유지된다.
+    // 검증 대상: 위 단계는 하위 대여 볼트 지분만 보유하고 WTGXX 역할의 테스트 SAC는 최하단에 유지됨
     // 사전 조건: 기초 마켓과 두 단계의 지분 담보·대여 현금을 모두 WASM으로 준비한다.
     // 실행: 세 포지션을 개시한 뒤 4단계 마켓을 생성하려 한다.
     // 기대 결과: 원담보는 최하단에 유지되고 4단계는 거부되며, 만기 종료 후 모든 채무·할당·지분은 0이다.
@@ -311,7 +144,9 @@ mod scenarios {
     }
 }
 
-// 전체 WASM: 상환 후 CV 지분 전액 환매는 Router 최종 검사를 거치며 실제 담보와 지분 공급을 정리함
+// 준비. 11,000을 예치해 10,000을 잠근 뒤 발행자가 볼트에서 3,000을 회수함
+// 실행. 자유 담보 소진 후 10을 다시 예치해 환매를 시도하고 만기 전액 상환 후 남은 지분을 모두 환매함
+// 기대 결과. 최초 환매는 상태 변화 없이 거절되고 상환 후에는 환산액이 보유자에게 돌아가며 지분 공급량은 0이 됨
 #[test]
 fn cv_share_redemption_after_repayment_and_final_health_rollback() {
     let f = F::wasm();
@@ -326,10 +161,19 @@ fn cv_share_redemption_after_repayment_and_final_health_rollback() {
         &f.market().config().params.maturity,
     );
     assert_eq!(cv.free_shares(), 1_000_000_000);
-    // 독립 회수 거래 후 미건전 상태에서 자유 지분 환매를 시도하면 소각·자산 전송이 모두 취소됨
+    // 자유 지분이 부족해 조기에 실패하지 않도록 추가 예치한 뒤 최종 건전성 검사 실패를 검증함
     token::StellarAssetClient::new(&f.e, &f.coll).clawback(&f.cv, &3000);
+    assert_eq!(cv.free_shares(), 0);
+    assert_eq!(cv.allocation(&f.m), 8000);
+    cv.deposit(&10);
+    assert!(cv.free_shares() >= 2_000_000);
+    assert!(cv.convert_to_assets(&2_000_000) > 0);
+    assert!(!f.market().check_position(&f.a));
     let before = snapshot(&f);
-    assert!(r.try_redeem(&f.a, &f.m, &1_000_000).is_err());
+    assert_eq!(
+        r.try_redeem(&f.a, &f.m, &2_000_000),
+        Err(Ok(radius_repo_types::Error::Undercollateralized.into()))
+    );
     assert_eq!(snapshot(&f), before);
     f.e.ledger()
         .set_timestamp(f.market().config().params.maturity);

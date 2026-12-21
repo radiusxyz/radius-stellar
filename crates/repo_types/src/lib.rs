@@ -22,12 +22,14 @@ pub struct AssetConfig {
     // 재담보 깊이: 기초 자산은 0, 첫 시장·지분은 1
     pub depth: u32,
 }
-// 시장 생성 입력 9개. 어댑터·일수 기준은 ProtocolConfig에서 공급한다.
+// 시장 생성 입력 10개. 어댑터·일수 기준은 ProtocolConfig에서 공급한다.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MarketParams {
     // ProtocolConfig의 담보·단계별 상한 이하로 선택하는 차입 LTV(bps).
     pub borrow_ltv: u32,
+    // 고정 청산 임계값(bps). 차입 한도보다 크고 10,000 이하임
+    pub liquidation_ltv: u32,
     // 첫 차입 시 지급 직전 현금 잔고 대비 최소 원금 비율(1~10,000bps).
     pub min_first_draw_bps: u32,
     pub lender: Address,
@@ -40,7 +42,7 @@ pub struct MarketParams {
     // 지정 차입자. None이면 첫 성공 차입자로 고정. 자격 검사는 매번 적용.
     pub designated_borrower: Option<Address>,
 }
-// 기존 Rust 호출부의 타입 별칭. 생성 요청은 위 9개 필드만 사용한다.
+// 기존 Rust 호출부의 타입 별칭. 생성 요청은 위 10개 필드만 사용한다.
 pub type MarketRequest = MarketParams;
 
 // LendingVault가 Market 역호출 없이 현재 채권과 수수료를 계산하는 배포 고정 조건.
@@ -125,11 +127,32 @@ pub struct MarketTerms {
     pub year_basis_days: u32,
     // 개시·보충 검사에 사용하는 차입 LTV: 10,000분율
     pub borrow_ltv: u32,
+    // 고정 청산 임계값(bps). 차입 한도보다 크고 10,000 이하임
+    pub liquidation_ltv: u32,
+}
+impl MarketTerms {
+    pub fn valid_ltv(&self) -> bool {
+        self.borrow_ltv > 0
+            && self.borrow_ltv < self.liquidation_ltv
+            && self.liquidation_ltv <= 10_000
+    }
+}
+
+// 개별 마켓의 P2 기준 평가. 무담보 상태의 비율은 정의되지 않음
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LiquidationStatus {
+    pub due: i128,
+    pub collateral_value: i128,
+    pub ltv_bps: Option<U256>,
+    pub lltv_bps: u32,
+    pub liquidatable: bool,
 }
 impl From<&MarketTerms> for MarketRequest {
     fn from(p: &MarketTerms) -> Self {
         Self {
             borrow_ltv: p.borrow_ltv,
+            liquidation_ltv: p.liquidation_ltv,
             min_first_draw_bps: p.min_first_draw_bps,
             lender: p.lender.clone(),
             collateral: p.collateral.clone(),
@@ -228,6 +251,7 @@ pub enum Error {
     SeizureInProgress = 125,
     /// 기초 담보 NAV 조회 실패 또는 하한 미달로 신규 진입을 거부한다.
     NavUnavailable = 126,
+    PriceUnavailable = 127,
 }
 // 조건이 거짓이면 지정된 프로토콜 오류로 호출을 중단한다.
 pub fn require(e: &Env, ok: bool, err: Error) {
@@ -343,6 +367,7 @@ pub trait Collateral {
     fn unlock(e: Env, market: Address);
     fn seize(e: Env, market: Address, recipient: Address, amount: i128);
     fn allocation(e: Env, market: Address) -> i128;
+    fn recorded_free(e: Env) -> i128;
     fn sync_balance(e: Env) -> (i128, i128);
 }
 #[contractclient(name = "LendingClient")]
@@ -397,6 +422,7 @@ pub trait Market {
     fn check_account_status(e: Env, holder: Address) -> bool;
     // 실제 담보 잔고를 동기화한 뒤 부족 여부를 이벤트로 알린다.
     fn check_margin(e: Env, holder: Address);
+    fn liquidation_status(e: Env, holder: Address) -> LiquidationStatus;
     // 지분 직접 보유 또는 본인의 지분 볼트 보유를 통해 현재 청구권자인지 확인한다.
     fn is_claimant(e: Env, who: Address) -> bool;
 }

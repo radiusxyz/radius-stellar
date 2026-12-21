@@ -28,7 +28,7 @@
 - RepoMarket의 `isMatured()`가 `현재 원장 시각 >= maturity`를 판정합니다.
 - 정확한 만기부터 현금 예치·신규/추가 차입은 금지하고 전액 상환을 허용합니다. 이자는 만기에서 종료됩니다.
 - MaturityController 배포·부도 선언·유예 기간은 제거했습니다. 담보 청산과 조기 상환은 미지원입니다.
-- MarketParams는 9개입니다. `grace_period`, `MarketConfig.controller`, `Position.default_at` 제거로 ABI·저장 구조가 바뀌어 신규 배포·바인딩 갱신이 필요합니다.
+- MarketParams에 `liquidation_ltv`가 추가되어 10개임. 신규 콘솔은 ABI v3을 사용하며 기존 v2 마켓의 상환과 인출 경로는 유지함. LLTV는 기본 9,500bps이고 생성 시 차입 LTV 초과, 10,000bps 이하로 지정함. `grace_period`, `MarketConfig.controller`, `Position.default_at` 제거로 ABI·저장 구조가 바뀌어 신규 배포·바인딩 갱신이 필요합니다.
 - 콘솔의 만기 표시·기존 부도 실행 경로 정리와 전체 bootstrap ABI 전환은 구분합니다. 후자는 [Task #10](https://github.com/radiusxyz/radius-stellar/issues/10)의 잔여 작업입니다. 기존 상태 파일·배포 주소를 자동 마이그레이션하지 않습니다. LV의 LendingTerms·내부 현금/발생 채무 저장 구조와 13자리 지분 단위에 맞춰 바인딩·콘솔의 수량 변환도 갱신해야 합니다.
 
 ## Cargo 테스트 유형
@@ -38,6 +38,7 @@
 | 유형 | 실행 명령 | 확인하는 내용 |
 | --- | --- | --- |
 | 계약별 단위·연동 | `make test-unit` | 개별 계약·공통 계산·별도 가격 어댑터 회귀 |
+| 통합 테스트 전체 | `make test-integration` | `tests/integration`의 모든 테스트 |
 | Mock 호출 검사 | `make test-mock` | Router의 호출 순서·조건부 생략·실패 전파 |
 | 전체 WASM 통합 | `make test-wasm` | 공용 계약까지 WASM으로 연결한 거래·권한·회계·롤백 |
 | 권한 | `make test-auth` | 무권한 진입 거부·승인 트리 |
@@ -62,7 +63,45 @@ CARGO_TARGET_DIR=target cargo test \
 make protocol-test
 ```
 
-전체 WASM 사례는 `tests/integration/src/wasm_scenarios.rs`, 혼합 통합 사례는 `tests/integration/src/test.rs`, 외부 피드 대역은 `provider_tests.rs`, Router Mock 검사는 `contracts/repo_router/src/test.rs`에 있습니다. Mock 호출 검사는 실제 토큰 회계를 대신하지 않습니다.
+### 산출물별 통합 테스트
+
+각 디렉터리의 README에서 트랜치 1 완료 기준별 테스트 함수와 남은 검증 범위를 확인할 수 있음
+저장소 루트에서 아래 명령을 실행하면 WASM 빌드 후 해당 디렉터리의 통합 테스트만 실행함
+계약별 단위 테스트는 기존 위치에서 `make test-unit`으로 별도 실행함
+
+| 산출물 | 실행 명령 | 주요 검증 |
+| --- | --- | --- |
+| [Vault Connector](../tests/integration/src/vault_connector/) | `make test-vault-connector` | 담보 할당, 공유 볼트, 재담보, 인출 및 환매 |
+| [RepoRouter와 참여 자격](../tests/integration/src/repo_router/) | `make test-repo-router` | 포지션 개설, 서명, 참여 자격, 롤백 |
+| [마켓과 가격 책정](../tests/integration/src/market_pricing/) | `make test-market-pricing` | 마켓 생성, 상환, 지분, 이자, 가격 피드와 NAV |
+
+[담보 300 예치 검증](../tests/integration/src/vault_connector/README.md)은 단계별 잔액을 출력함. 8개 항목의 단위·통합 테스트를 함께 실행할 때는 `make test-vault-checklist`를 사용함
+
+### 거래 단계별 통합 테스트
+
+[`tests/integration/src/test.rs`](../tests/integration/src/test.rs)는 공통 테스트 환경을 구성하고 각 모듈을 연결함
+아래 명령은 저장소 루트에서 WASM을 빌드한 뒤 선택한 모듈만 실행함
+
+| 구분 | 실행 명령 | 테스트 파일 | 검증 범위 |
+| --- | --- | --- | --- |
+| 마켓 생성 | `make test-market-creation` | [market_creation.rs](../tests/integration/src/market_pricing/market_creation.rs) | 금리·만기·LTV 조건, 마켓 등록 및 정책 고정 |
+| 포지션 개설 | `make test-opening` | [opening.rs](../tests/integration/src/repo_router/opening.rs) | 최초·추가 차입, 배치 개설, 실패 시 복원 |
+| 상환 | `make test-repayment` | [repayment.rs](../tests/integration/src/market_pricing/repayment.rs) | 만기 채무, 전액 상환, 담보 해제, 수수료 정산 |
+| 권한 | `make test-permissions` | [permissions.rs](../tests/integration/src/repo_router/permissions.rs) | 서명, 대리인, 개설 중지, SAC·KYC 승인 철회 |
+| 공유 볼트 | `make test-shared-vault` | [shared_vault.rs](../tests/integration/src/vault_connector/shared_vault.rs) | 인출 조건, 마켓별 할당, 서로 다른 대여자 간 상환 독립성 |
+| 가격 계산 | `make test-pricing` | [pricing.rs](../tests/integration/src/market_pricing/pricing.rs) | 가격 환산, 외부 피드 오류, NAV 정책, 이자 반올림 |
+
+여러 그룹을 함께 실행하면 WASM 빌드를 한 번만 수행함
+
+```sh
+make test-opening test-repayment test-shared-vault
+
+# 이미 빌드된 WASM으로 서로 다른 대여자의 공유 볼트 사례만 실행
+cargo test -p radius-integration-tests --locked --offline -- --exact test::vault_connector::shared_vault::distinct_lenders_repay_only_a
+```
+
+기존 `make test-auth`는 서명과 권한 거절 사례를 선별해 실행함
+`make test-wasm`은 세 디렉터리의 `wasm_scenarios.rs`만 실행하며, 외부 피드와 가격 비교 등 별도 모듈까지 한 번에 실행하려면 `make test-integration`을 사용함
 
 테스트 수·WASM 해시·소스 해시는 [검증 JSON](../out/protocol-verification/protocol-validation.json)을 기준으로 확인합니다. HTML 재생성만으로 테스트가 재실행되지는 않습니다. 계약을 변경했다면 다시 빌드·검증해야 합니다. 롤백 검증은 업무 잔액·지분·채권·포지션·배정을 대상으로 하며 TTL·실행 비용 자체의 동일성을 뜻하지 않습니다.
 

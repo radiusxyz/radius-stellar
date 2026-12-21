@@ -95,6 +95,36 @@ fn check_markets(e: &Env, holder: &Address, markets: &Map<Address, bool>) {
         );
     }
 }
+// None은 해당 마켓 평가 실패임. 미평가를 청산 가능 또는 정상으로 처리하지 않음
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VaultAssessment {
+    pub surplus: i128,
+    pub shortfall: i128,
+    pub free_loss: i128,
+    pub allocation_loss: i128,
+    pub markets: Map<Address, Option<LiquidationStatus>>,
+}
+
+fn holder_vault(e: &Env, holder: &Address, collateral: &Address) -> Address {
+    VaultFactoryClient::new(e, &addr(e, Key::VaultFactory))
+        .vault_of(holder, collateral)
+        .unwrap_or_else(|| soroban_sdk::panic_with_error!(e, Error::NoCollateral))
+}
+
+fn assess(e: &Env, holder: &Address, vault: &Address) -> Map<Address, Option<LiquidationStatus>> {
+    let mut results = Map::new(e);
+    // 정식 볼트의 전체 할당 목록을 사용함. 전액 회수된 마켓도 검사 대상임
+    for a in CollateralClient::new(e, vault).allocations().iter() {
+        let status = match MarketClient::new(e, &a.market).try_liquidation_status(holder) {
+            Ok(Ok(status)) => Some(status),
+            _ => None,
+        };
+        results.set(a.market, status);
+    }
+    results
+}
+
 #[contract]
 pub struct RepoRouter;
 #[contractimpl]
@@ -107,6 +137,35 @@ impl RepoRouter {
             .instance()
             .set(&Key::VaultFactory, &vault_factory);
         bump(&e);
+    }
+    // 발행자 회수 후 누구나 호출 가능함. CV 호출이 끝난 뒤에만 각 마켓을 호출함
+    pub fn sync_and_assess(e: Env, holder: Address, collateral: Address) -> VaultAssessment {
+        let vault = holder_vault(&e, &holder, &collateral);
+        let cv = CollateralClient::new(&e, &vault);
+        let free = cv.recorded_free();
+        let (surplus, shortfall) = cv.sync_balance();
+        let free_loss = shortfall.min(free);
+        let allocation_loss = shortfall - free_loss;
+        let markets = if allocation_loss > 0 {
+            assess(&e, &holder, &vault)
+        } else {
+            Map::new(&e)
+        };
+        VaultAssessment {
+            surplus,
+            shortfall,
+            free_loss,
+            allocation_loss,
+            markets,
+        }
+    }
+    // 이미 잔고를 동기화한 경우나 가격 복구 후 다시 평가할 때 사용함
+    pub fn assess_vault(
+        e: Env,
+        holder: Address,
+        collateral: Address,
+    ) -> Map<Address, Option<LiquidationStatus>> {
+        assess(&e, &holder, &holder_vault(&e, &holder, &collateral))
     }
     /// Atomic, holder-authorized composition. No arbitrary external calls.
     pub fn batch(e: Env, holder: Address, actions: Vec<BatchAction>) {

@@ -1,6 +1,6 @@
 import * as S from '@stellar/stellar-sdk';
 import {units} from './amounts.mjs';
-export const DEPLOYMENT_VERSION=2;
+export const DEPLOYMENT_VERSION=3;
 export const modules=['collateral_vault','collateral_vault_factory','lending_vault','permission_adapter','participant_registry','fixed_price_adapter','repo_router','repo_market','market_factory','protocol_config','market_registry','price_feed_adapter','nav_oracle'];
 // 생성 시 실제 계약 존재가 필요한 의존성부터 배포한다. 순환 주소는 미리 예측한다.
 export const deploymentOrder=['market_registry','protocol_config','permission_adapter','participant_registry','repo_router','fixed_price_adapter','collateral_vault_factory','price_feed_adapter','nav_oracle','market_factory'];

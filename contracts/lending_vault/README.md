@@ -86,7 +86,7 @@ make protocol-test
 ```
 
 `redeem(amount, receiver, owner, operator)`의 amount는 현금이 아니라 소각할 지분 수량입니다.
-[직접 환매 WASM 테스트](../../tests/integration/src/redeem_acceptance.rs)는 실행자 승인·allowance 부족/만료,
+[직접 환매 WASM 테스트](../../tests/integration/src/market_pricing/redeem_acceptance.rs)는 실행자 승인·allowance 부족/만료,
 0·음수·초과 수량, 제3자 수령, SAC 동결 및 자기 수령 실패 시 전체 회계 복원,
 CV에 잠긴 지분의 직접 환매 우회 거부를 검증합니다. 준비 이후에는 명시한 승인 트리만 허용합니다.
 

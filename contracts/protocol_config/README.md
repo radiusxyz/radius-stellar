@@ -16,7 +16,7 @@
 4. MarketFactory 생성자에 ProtocolConfig 주소를 전달합니다. 기존 `adapter`, `max_depth` 인자는 제거했습니다.
 5. `create_market(MarketParams)`가 Config를 조회해 Market과 LendingVault를 배포합니다.
 
-MarketParams의 9개 필드는 `lender`, `collateral`, `asset`, `maturity`, `apr`, `collateral_market`, `designated_borrower`, `borrow_ltv`, `min_first_draw_bps`를 전달합니다. MarketRequest는 Rust 타입 별칭입니다. 선택한 borrow_ltv는 Config 상한 이하이어야 합니다. min_first_draw_bps는 1~10,000으로, 지급 직전 현금 대비 첫 차입 원금 하한을 올림 계산합니다. 어댑터·일수 기준은 Config에서 조회하여 내부 MarketTerms에 결합합니다. API가 변경되었으므로 기존 배포 주소를 그대로 업그레이드하는 방식은 지원하지 않습니다.
+MarketParams의 10개 필드는 `lender`, `collateral`, `asset`, `maturity`, `apr`, `collateral_market`, `designated_borrower`, `borrow_ltv`, `liquidation_ltv`, `min_first_draw_bps`를 전달합니다. MarketRequest는 Rust 타입 별칭입니다. 선택한 borrow_ltv는 Config 상한 이하이어야 합니다. min_first_draw_bps는 1~10,000으로, 지급 직전 현금 대비 첫 차입 원금 하한을 올림 계산합니다. 어댑터·일수 기준은 Config에서 조회하여 내부 MarketTerms에 결합합니다. API가 변경되었으므로 기존 배포 주소를 그대로 업그레이드하는 방식은 지원하지 않습니다.
 
 Factory의 기초 담보 등록 목록도 유지합니다. Profile의 Registry·VaultFactory는 현재 Factory에 연결된 주소와 같아야 합니다. FixedPriceAdapter의 지원 자산 목록은 별도로 설정하며, 가격 평가는 실제 대출 시 수행합니다. 생성 중 quote 호출은 Adapter가 Factory를 다시 조회하므로 사용하지 않습니다.
 

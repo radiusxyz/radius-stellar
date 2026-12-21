@@ -218,6 +218,7 @@ impl Fixture {
             apr: 100,
             year_basis_days: 360,
             borrow_ltv: 9000,
+            liquidation_ltv: 9500,
             min_first_draw_bps: 1,
         };
         MockServicesClient::new(&e, &services).setup(&MarketConfig {

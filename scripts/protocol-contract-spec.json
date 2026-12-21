@@ -106,7 +106,7 @@
       ],
       "implementation_notes": [
         "현재 CV는 비양도성 rcVAULT 지분을 발행함 · 기초 자산 decimals + 6 · 단일 owner의 자유/잠금 지분 관리",
-        "기부·회수는 지분 환산 가치에 반영하며 아래 과거 원문의 자유 잔액 우선 손실 배분은 더 이상 적용하지 않음",
+        "잉여는 지분 환산 가치에 반영함. 부족액은 자유 지분을 먼저 소각하고 남은 손실만 잠금 지분에 비례해 반영함",
         "withdraw(기초 자산) / redeem(CV 지분)는 고정 Router와 owner 승인 필요 · CV 반환 후 관련 마켓 최종 검사 및 실패 시 전체 취소",
         "전액 상환은 unlock으로 지분 배정만 해제 · 신규 저장 구조는 기존 CV와 비호환이므로 신규 배포 필요"
       ],
@@ -186,11 +186,11 @@
         }
       ],
       "implementation_notes": [
-        "MarketParams 9개: lender, collateral, asset, maturity, apr, collateral_market, designated_borrower, borrow_ltv, min_first_draw_bps. 내부 저장 조건은 MarketTerms입니다.",
+        "MarketParams 10개: lender, collateral, asset, maturity, apr, collateral_market, designated_borrower, borrow_ltv, liquidation_ltv, min_first_draw_bps. 내부 저장 조건은 MarketTerms입니다.",
         "승인 Factory 확인 → 조건 검사 → Market/LV 배포 → MarketRegistry.register를 하나의 거래로 실행합니다. 등록 실패 시 배포도 취소합니다.",
         "MarketConfig.controller, MarketParams.grace_period, Position.default_at 제거로 ABI·저장 구조가 달라 신규 배포가 필요합니다.",
         "현재 만기는 RepoMarket.isMatured()가 timestamp >= maturity로 판단합니다. 정확한 만기부터 예치·차입을 거절하고 전액 상환을 허용하며 이자는 만기에서 종료됩니다. Controller·유예·부도 기록은 없습니다. 아래 Notion 원문은 과거 설계입니다.",
-        "LendingVault에 LendingTerms { apr, year_basis_days, fee_bps }를 전달합니다. 현재 MarketParams는 lender, collateral, asset, maturity, apr, collateral_market, designated_borrower, borrow_ltv, min_first_draw_bps의 9개입니다. grace_period는 없습니다."
+        "LendingVault에 LendingTerms { apr, year_basis_days, fee_bps }를 전달합니다. 현재 MarketParams는 lender, collateral, asset, maturity, apr, collateral_market, designated_borrower, borrow_ltv, liquidation_ltv, min_first_draw_bps의 10개입니다. grace_period는 없습니다."
       ],
       "name": "MarketFactory"
     },
@@ -253,7 +253,7 @@
         "현재 만기는 RepoMarket.isMatured()가 timestamp >= maturity로 판단합니다. 정확한 만기부터 예치·차입을 거절하고 전액 상환을 허용하며 이자는 만기에서 종료됩니다. Controller·유예·부도 기록은 없습니다. 아래 Notion 원문은 과거 설계입니다.",
         "repay(account, payer)는 납부자 승인으로 만기 약정액 전액을 수납하고 이자 수수료를 즉시 전송합니다. 채무와 포지션을 삭제하고 담보를 unlock한 뒤 Repaid·PositionClosed·양수 FeePaid 이벤트를 발행합니다.",
         "debtOf(account)는 현재 발생 이자를 만기로 제한하며 상환 후 0입니다. 최종 건전성은 U256 교차 곱으로 P2 × 10000 < 담보 가치 × LTV를 요구합니다.",
-        "담보 청산·step-in·손실 정산은 미지원입니다. 현재 Ethereum main 07dd265의 liquidation precheck도 빈 stub입니다.",
+        "마켓별 LLTV 초과 여부를 판정함. 담보 청산 실행·step-in·손실 정산은 미지원임. 현재 Ethereum main 07dd265의 liquidation precheck도 빈 stub입니다.",
         "navAboveFloor()는 LV에 저장된 최하단 NAV 정책과 PriceFeedAdapter를 조회합니다. 첫·추가 차입마다 검사를 수행하고 가격 실패·floor 미달이면 NavUnavailable로 거부합니다. 건전성·상환·보충·출금에는 이 NAV 게이트를 적용하지 않습니다."
       ],
       "name": "RepoMarket"

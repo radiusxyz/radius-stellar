@@ -165,7 +165,9 @@ impl RepoMarket {
     pub fn __constructor(e: Env, config: MarketConfig) {
         require(
             &e,
-            matches!(config.params.year_basis_days, 360 | 365) && config.min_debt > 0,
+            matches!(config.params.year_basis_days, 360 | 365)
+                && config.min_debt > 0
+                && config.params.valid_ltv(),
             Error::InvalidConfig,
         );
         require(
@@ -434,11 +436,58 @@ impl RepoMarket {
     pub fn is_claimant(e: Env, who: Address) -> bool {
         claim(&e, &cfg(&e), &who)
     }
-    // Future TODO: 할인·ladder·우선 청산·손실 정산 정책 확정 전에는 자산을 이동하지 않는다.
+    // 기존 호출 형식을 유지함. 임계값은 마켓 생성 시 고정되고 보유자에 따라 달라지지 않음
     pub fn liquidation_threshold(e: Env, holder: Address) -> u32 {
         let _ = holder;
-        soroban_sdk::panic_with_error!(&e, Error::LiquidationNotSupported)
+        cfg(&e).params.liquidation_ltv
     }
+
+    // 차입 검사와 같은 P2·현금 단위를 사용함. 판정만 수행하고 청산이나 채무 변경은 하지 않음
+    pub fn liquidation_status(e: Env, holder: Address) -> LiquidationStatus {
+        let c = cfg(&e);
+        let due = read(&e, &holder).map_or(0, |p| p.due);
+        let limit = c.params.liquidation_ltv;
+        if due == 0 {
+            return LiquidationStatus {
+                due,
+                collateral_value: 0,
+                ltv_bps: None,
+                lltv_bps: limit,
+                liquidatable: false,
+            };
+        }
+        let amount = CollateralClient::new(&e, &vault(&e, &c, &holder))
+            .allocation(&e.current_contract_address());
+        if amount == 0 {
+            return LiquidationStatus {
+                due,
+                collateral_value: 0,
+                ltv_bps: None,
+                lltv_bps: limit,
+                liquidatable: true,
+            };
+        }
+        let value = AdapterClient::new(&e, &c.params.adapter).quote(
+            &c.params.collateral,
+            &c.params.asset,
+            &amount,
+        );
+        require(&e, value > 0, Error::PriceUnavailable);
+        let debt = U256::from_u128(&e, due as u128).mul(&U256::from_u128(&e, 10_000));
+        let collateral = U256::from_u128(&e, value as u128);
+        // 화면용 bps는 올림. 경계 판정에는 반올림 전 교차 곱을 사용함
+        let displayed = debt
+            .add(&U256::from_u128(&e, (value - 1) as u128))
+            .div(&collateral);
+        LiquidationStatus {
+            due,
+            collateral_value: value,
+            ltv_bps: Some(displayed),
+            lltv_bps: limit,
+            liquidatable: debt > collateral.mul(&U256::from_u128(&e, limit as u128)),
+        }
+    }
+    // 할인·우선 청산·손실 정산 정책 확정 전에는 자산을 이동하지 않음
     pub fn liquidate(
         e: Env,
         holder: Address,

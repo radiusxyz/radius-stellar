@@ -122,7 +122,12 @@ Factory의 compute_address는 원문의 vault_address와 같은 역할이다.
 [설정·API](../fixed_price_adapter/README.md)를 참고한다.
 기존 `price_adapter`의 Fixed/Oracle 모드는 기본 9종과 분리된 회귀 테스트용이다.
 
-## 2026-11-20 CV 지분 회계 변경
+## 2026-12-21 CV 회수 손실 배분 변경
+
+- 자유 담보를 먼저 차감하고 부족분만 마켓별 잠금 지분 비율로 반영함
+- 기부에 따른 지분 가치 상승은 유지함. [현재 회계 기준](../contracts/collateral_vault/README.md)
+
+## 2026-11-20 CV 지분 회계 변경 이력
 
 - CV 예치 시 비양도성 rcVAULT 지분 발행, 출금·환매 시 소각
 - 자유·잠금 회계는 지분 수량 기준, Market에는 현재 기초 자산 환산액 제공

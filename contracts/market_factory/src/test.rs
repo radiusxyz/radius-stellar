@@ -132,6 +132,7 @@ impl F {
             apr: 1200,
             year_basis_days: 360,
             borrow_ltv: 9200,
+            liquidation_ltv: 9500,
             min_first_draw_bps: 1,
         };
         Self {

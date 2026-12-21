@@ -121,6 +121,7 @@ impl Fixture {
         sac.issuer().set_flag(IssuerFlags::ClawbackEnabledFlag);
         let asset = sac.address();
         let admin = token::StellarAssetClient::new(&env, &asset);
+        // 01 준비. 발행자가 보유자 주소를 승인한 뒤 테스트 담보를 발행함
         admin.set_authorized(&owner, &true);
         admin.mint(&owner, &1_000_000);
         let router = env.register(Router, ());
@@ -147,6 +148,7 @@ impl Fixture {
                 registry.clone(),
             ),
         );
+        // 보유자와 볼트는 서로 다른 SAC 주소이므로 수신할 볼트도 따로 승인함
         admin.set_authorized(&vault, &true);
         Self {
             env,
@@ -165,9 +167,10 @@ impl Fixture {
     fn lock(&self, market: &Address, amount: i128) {
         RouterClient::new(&self.env, &self.router).lock(&self.vault, market, &self.owner, &amount);
     }
-    // 300 예치 후 M1에 100, M5에 150을 잠근다. 이후 총액 300·자유 잔고 50이 기본 상태다.
+    // 체크리스트의 A는 M1, B는 M5임. 300은 테스트 SAC의 최소 단위 기준임
     fn fund(&self) {
         self.client().deposit(&300);
+        // 두 잠금은 담보를 외부로 보내지 않음. 자유 잔액만 300 → 200 → 50으로 감소함
         self.lock(&self.m1, 100);
         self.lock(&self.m5, 150);
     }
@@ -197,7 +200,7 @@ impl Fixture {
     }
 }
 
-// [유형: 계약 단위 · Mock 의존성]
+// [Vault Connector 01 · 계약 단위] 만기 상환까지 연결하는 경우는 approved_deposit.rs에서 검증함
 // 검증 대상: 시장별 배정분이 분리되어 해제가 자기 시장에만 영향을 주는지 확인한다.
 // 사전 조건: 담보 300 중 M1에 100, M5에 150을 잠가 자유 잔고 50을 만든다.
 // 실행: M1이 자기 할당만 해제한다.
@@ -215,7 +218,7 @@ fn allocations_are_isolated_and_unlock_only_affects_own_market() {
     f.assert_invariants();
 }
 
-// [유형: 계약 단위 · Mock 의존성]
+// [Vault Connector 07 · 계약 단위] 마켓 대역으로 볼트의 seize 권한과 한도를 검증함
 // 검증 대상: 시장 권한으로 다른 시장의 담보나 자기 배정 한도 초과 수량을 압류할 수 없는지 확인한다.
 // 사전 조건: M1과 M5가 같은 볼트의 서로 다른 할당을 가진다.
 // 실행: M1의 타 마켓 압류·해제, 한도 초과 압류, 외부 직접 호출을 시도한 뒤 자기 할당에서 91을 압류한다.
@@ -236,23 +239,75 @@ fn controller_cannot_take_other_market_or_exceed_allocation() {
     assert_eq!(f.client().allocation(&f.m1), 100);
     m.seize(&f.vault, &f.m1, &f.owner, &91);
     assert_eq!(f.client().allocation(&f.m1), 9);
+    assert_eq!(f.client().allocation(&f.m5), 150);
     f.assert_invariants();
 }
 
-// 회수 시 자유·잠금 지분 수량은 유지되고 모든 지분의 환산 가치가 하락함
+// 07 경계값. 새 원장에서 A가 정확히 자기 할당 100을 압류하면 수령자에게 100이 이체됨
+// A의 할당만 삭제되고 같은 권한으로 1을 더 압류해도 B와 자유 담보는 줄어들지 않아야 함
 #[test]
-fn clawback_reprices_all_shares_and_sync_is_idempotent() {
+fn seize_exact_allocation_removes_only_its_market() {
     let f = Fixture::new();
     f.fund();
-    token::StellarAssetClient::new(&f.env, &f.asset).clawback(&f.vault, &80);
+    let sac = token::Client::new(&f.env, &f.asset);
+    let before = sac.balance(&f.owner);
     f.env.mock_auths(&[]);
-    assert_eq!(f.client().sync_balance(), (0, 80));
-    assert_eq!(f.client().unencumbered(), 36);
-    assert_eq!(f.client().allocation(&f.m1), 73);
-    assert_eq!(f.client().allocation(&f.m5), 110);
-    assert_eq!(f.client().total_supply(), 300_000_000);
-    assert_eq!(f.client().sync_balance(), (0, 0));
+    let a = MarketClient::new(&f.env, &f.m1);
+    a.seize(&f.vault, &f.m1, &f.owner, &100);
+    assert!(a.try_seize(&f.vault, &f.m1, &f.owner, &1).is_err());
+    assert_eq!(sac.balance(&f.owner), before + 100);
+    assert_eq!(sac.balance(&f.vault), 200);
+    assert_eq!(f.client().allocations().len(), 1);
+    assert_eq!(f.client().allocation(&f.m1), 0);
+    assert_eq!(f.client().allocation(&f.m5), 150);
+    assert_eq!(f.client().unencumbered(), 50);
     f.assert_invariants();
+}
+
+// 04·05. 각 사례는 자유 담보 50, A 100, B 150인 새 원장에서 시작함
+// 자유 담보가 소진된 뒤에만 초과 손실을 A와 B의 잠금 비율 2 대 3으로 반영함
+#[test]
+fn clawback_consumes_free_first_then_reprices_allocations_pro_rata() {
+    // 51 회수 시 1의 손실을 나누고 각 할당을 내림함. 나머지는 볼트에 남음
+    for (loss, expected) in [
+        (40, (10, 100, 150)),
+        (50, (0, 100, 150)),
+        (51, (0, 99, 149)),
+        (80, (0, 88, 132)),
+        (300, (0, 0, 0)),
+    ] {
+        let f = Fixture::new();
+        f.fund();
+        let cv = f.client();
+        token::StellarAssetClient::new(&f.env, &f.asset).clawback(&f.vault, &loss);
+        f.env.mock_auths(&[]);
+        // 04. SAC 잔액은 즉시 감소함. 장부는 첫 동기화에서만 손실을 반영함
+        assert_eq!(cv.total_assets(), 300 - loss);
+        assert_eq!(cv.recorded_total(), 300);
+        let check = || {
+            let actual = (
+                cv.unencumbered(),
+                cv.allocation(&f.m1),
+                cv.allocation(&f.m5),
+            );
+            assert_eq!(actual, expected, "회수량 {loss}");
+            assert_eq!(cv.free_shares(), expected.0 * SHARE_OFFSET);
+            assert_eq!(cv.total_supply(), (250 + expected.0) * SHARE_OFFSET);
+            assert_eq!(cv.balance(&f.owner), cv.total_supply());
+            assert_eq!(cv.allocated_shares(&f.m1), 100 * SHARE_OFFSET);
+            assert_eq!(cv.allocated_shares(&f.m5), 150 * SHARE_OFFSET);
+            assert_eq!(cv.allocations().len(), 2);
+            for a in cv.allocations() {
+                assert_eq!(a.amount, cv.allocation(&a.market));
+            }
+        };
+        check();
+        assert_eq!(cv.sync_balance(), (0, loss));
+        assert_eq!(cv.recorded_total(), 300 - loss);
+        assert_eq!(cv.sync_balance(), (0, 0));
+        check();
+        f.assert_invariants();
+    }
 }
 
 // 기부는 기존 지분 가치를 높이며 전액 회수 후에도 잠금 지분과 검사 대상은 유지됨
@@ -267,13 +322,14 @@ fn donations_and_full_clawback_preserve_exact_accounting() {
     f.client().sync_balance();
     assert_eq!(f.client().allocations().len(), 2);
     assert_eq!(f.client().allocation(&f.m1), 0);
-    assert_eq!(f.client().total_supply(), 300_000_000);
+    assert_eq!(f.client().free_shares(), 0);
+    assert_eq!(f.client().total_supply(), 250_000_000);
     f.assert_invariants();
     f.env.mock_auths(&[]);
     MarketClient::new(&f.env, &f.m1).unlock(&f.vault, &f.m1);
 }
 
-// 최소 단위 미만의 환산액은 내림하며 원본 지분 수량은 유실하지 않음
+// 최소 단위 미만의 환산액은 내림하며 잠금 지분 수량은 유실하지 않음
 #[test]
 fn share_conversion_rounds_down_without_destroying_shares() {
     let f = Fixture::new();
@@ -282,12 +338,15 @@ fn share_conversion_rounds_down_without_destroying_shares() {
     f.lock(&f.m1, 1);
     token::StellarAssetClient::new(&f.env, &f.asset).clawback(&f.vault, &2);
     f.client().sync_balance();
-    let first = if f.m1 < f.m5 { &f.m1 } else { &f.m5 };
-    assert_eq!(f.client().allocation(first), 0);
+    assert_eq!(f.client().free_shares(), 0);
+    for market in [&f.m1, &f.m5] {
+        assert_eq!(f.client().allocation(market), 0);
+        assert_eq!(f.client().allocated_shares(market), SHARE_OFFSET);
+    }
     f.assert_invariants();
 }
 
-// [유형: 계약 단위 · Mock 의존성]
+// [Vault Connector 06 · 계약 단위] 한 볼트의 활성 할당 수를 기준으로 검사함
 // 검증 대상: 11번째 활성 배정을 거부하고 해제된 슬롯은 새 시장에 재사용할 수 있는지 검사한다.
 // 사전 조건: 자유 담보와 등록 마켓 11개를 준비한다.
 // 실행: 10개에 잠금을 설정한 뒤 11번째 잠금을 시도하고 기존 슬롯 하나를 해제해 재시도한다.
@@ -305,11 +364,18 @@ fn eleven_active_allocations_fail_and_released_slot_is_reusable() {
     for m in &markets[..10] {
         f.lock(m, 10);
     }
+    assert_eq!(f.client().allocations().len(), 10);
     assert!(RouterClient::new(&f.env, &f.router)
         .try_lock(&f.vault, &markets[10], &f.owner, &10)
         .is_err());
+    assert_eq!(f.client().allocation(&markets[10]), 0);
+    assert_eq!(f.client().unencumbered(), 900);
     MarketClient::new(&f.env, &markets[0]).unlock(&f.vault, &markets[0]);
     f.lock(&markets[10], 10);
+    assert_eq!(f.client().allocations().len(), 10);
+    assert_eq!(f.client().allocation(&markets[0]), 0);
+    assert_eq!(f.client().allocation(&markets[10]), 10);
+    assert_eq!(f.client().total_assets(), 1000);
     f.assert_invariants();
 }
 
@@ -450,7 +516,7 @@ fn failed_collateral_transfer_reverts_cash_payment_and_accounting() {
     f.assert_invariants();
 }
 
-// [유형: 계약 단위 · Mock 의존성]
+// [Vault Connector 08 · 인출] 입금 방향은 approved_deposit.rs에서 별도로 검증함
 // 검증 대상: 동결 상태에서 장부 해제는 가능하고 승인 복구 후에만 실제 출금이 가능한지 확인한다.
 // 사전 조건: 담보를 잠근 뒤 발행자가 볼트의 보유 승인을 철회한다.
 // 실행: 마켓 할당을 해제하고 인출을 시도한 뒤 승인을 복원해 다시 인출한다.
@@ -460,13 +526,19 @@ fn frozen_collateral_can_be_released_but_only_withdrawn_after_restore() {
     let f = Fixture::new();
     f.fund();
     let a = token::StellarAssetClient::new(&f.env, &f.asset);
+    let sac = token::Client::new(&f.env, &f.asset);
+    let before = sac.balance(&f.owner);
     a.set_authorized(&f.vault, &false);
     MarketClient::new(&f.env, &f.m1).unlock(&f.vault, &f.m1);
     assert_eq!(f.client().unencumbered(), 150);
     assert!(f.client().try_withdraw(&150).is_err());
     assert_eq!(f.client().unencumbered(), 150);
+    assert_eq!(sac.balance(&f.owner), before);
+    assert_eq!(sac.balance(&f.vault), 300);
     a.set_authorized(&f.vault, &true);
     f.client().withdraw(&150);
+    assert_eq!(sac.balance(&f.owner), before + 150);
+    assert_eq!(sac.balance(&f.vault), 150);
     assert_eq!(f.client().allocation(&f.m5), 150);
     f.assert_invariants();
 }
@@ -484,10 +556,13 @@ fn withdraw_syncs_external_loss_and_rejects_invalid_or_locked_amounts() {
         assert!(f.client().try_withdraw(&amount).is_err());
     }
     token::StellarAssetClient::new(&f.env, &f.asset).clawback(&f.vault, &60);
-    assert!(f.client().try_withdraw(&41).is_err());
+    assert!(f.client().try_withdraw(&1).is_err());
     // 실패한 인출은 내부 동기화도 되돌린다. 별도 sync_balance를 호출해 회수 손실을 확정 반영한다.
-    f.client().sync_balance();
-    assert_eq!(f.client().unencumbered(), 40);
+    assert_eq!(f.client().recorded_total(), 300);
+    assert_eq!(f.client().sync_balance(), (0, 60));
+    assert_eq!(f.client().unencumbered(), 0);
+    assert_eq!(f.client().allocation(&f.m1), 96);
+    assert_eq!(f.client().allocation(&f.m5), 144);
     f.assert_invariants();
 }
 
@@ -757,7 +832,9 @@ fn failed_redeem_rolls_back_shares_and_total_loss_shares_can_be_burned() {
     assert!(f.client().try_redeem(&100_000_000).is_err());
     assert_eq!(f.client().total_supply(), 100_000_000);
     assert_eq!(f.client().total_assets(), 100);
+    f.lock(&f.m1, 100);
     admin.clawback(&f.vault, &100);
+    MarketClient::new(&f.env, &f.m1).unlock(&f.vault, &f.m1);
     f.client().redeem(&100_000_000);
     assert_eq!(f.client().total_supply(), 0);
 }
@@ -778,5 +855,76 @@ fn non_integral_share_conversion_rounding_protects_locked_balance() {
     c.withdraw(&1);
     assert_eq!(c.total_supply(), before - burned);
     assert_eq!(c.allocated_shares(&f.m1), locked);
+    f.assert_invariants();
+}
+
+// 기부로 지분 환율이 바뀐 뒤에는 회수 전 환율로 소각량을 올림하고, 손실을 한 번만 기록함
+#[test]
+fn clawback_burns_free_shares_at_pre_loss_rate_once() {
+    use soroban_sdk::{testutils::Events as _, Event};
+    let f = Fixture::new();
+    f.fund();
+    let cv = f.client();
+    token::Client::new(&f.env, &f.asset).transfer(&f.owner, &f.vault, &7);
+    assert_eq!(cv.sync_balance(), (7, 0));
+    let before = cv.allocations();
+    let burn = (40 * 301 * SHARE_OFFSET + 307) / 308;
+    let issuer = token::StellarAssetClient::new(&f.env, &f.asset);
+    issuer.clawback(&f.vault, &40);
+    assert_eq!(cv.free_shares(), 50 * SHARE_OFFSET - burn);
+    assert_eq!(cv.allocations(), before);
+    assert_eq!(cv.sync_balance(), (0, 40));
+    assert_eq!(
+        f.env.events().all(),
+        std::vec![
+            ShareBurned {
+                owner: f.owner.clone(),
+                assets: 40,
+                shares: burn
+            }
+            .to_xdr(&f.env, &f.vault),
+            Synced {
+                surplus: 0,
+                shortfall: 40
+            }
+            .to_xdr(&f.env, &f.vault)
+        ]
+    );
+    assert_eq!(cv.sync_balance(), (0, 0));
+    assert!(f.env.events().all().events().is_empty());
+    assert_eq!(cv.allocations(), before);
+    f.assert_invariants();
+}
+
+// 별도 sync 없이 인출하면 먼저 자유 지분에서 손실을 정산하고 남은 수량만 전송함
+#[test]
+fn withdraw_after_clawback_can_only_use_remaining_free_collateral() {
+    let f = Fixture::new();
+    f.fund();
+    let cv = f.client();
+    token::StellarAssetClient::new(&f.env, &f.asset).clawback(&f.vault, &40);
+    assert!(cv.try_withdraw(&11).is_err());
+    assert_eq!(cv.recorded_total(), 300);
+    cv.withdraw(&10);
+    assert_eq!(cv.unencumbered(), 0);
+    assert_eq!(cv.total_assets(), 250);
+    assert_eq!(cv.allocation(&f.m1), 100);
+    assert_eq!(cv.allocation(&f.m5), 150);
+    assert_eq!(cv.sync_balance(), (0, 0));
+    f.assert_invariants();
+}
+
+// 잠금이 없는 볼트가 전액 회수되면 자유 지분도 소진되고 새 예치는 초기 환율로 처리함
+#[test]
+fn full_clawback_without_allocations_resets_free_supply() {
+    let f = Fixture::new();
+    let cv = f.client();
+    cv.deposit(&300);
+    token::StellarAssetClient::new(&f.env, &f.asset).clawback(&f.vault, &300);
+    assert_eq!(cv.sync_balance(), (0, 300));
+    assert_eq!(cv.total_supply(), 0);
+    cv.deposit(&1);
+    assert_eq!(cv.free_shares(), SHARE_OFFSET);
+    assert_eq!(cv.unencumbered(), 1);
     f.assert_invariants();
 }

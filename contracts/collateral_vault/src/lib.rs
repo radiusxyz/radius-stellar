@@ -194,8 +194,8 @@ fn movement(
     .publish(env);
 }
 
-// 기부·회수는 지분 수량을 바꾸지 않고 지분당 기초 자산 가치에 반영함
-fn sync(env: &Env) -> (Accounting, i128, i128) {
+// 조회와 동기화에 같은 손실 배분을 적용함. 장부 저장과 이벤트 발행은 sync에서만 수행함
+fn reconciled(env: &Env) -> (Accounting, Synced, Option<ShareBurned>) {
     let mut state = read(env);
     let actual = CollateralVault::total_assets(env.clone());
     if actual < 0 {
@@ -203,12 +203,39 @@ fn sync(env: &Env) -> (Accounting, i128, i128) {
     }
     let surplus = (actual - state.total).max(0);
     let shortfall = (state.total - actual).max(0);
-    state.total = actual;
-    write(env, &state);
-    if surplus != 0 || shortfall != 0 {
-        Synced { surplus, shortfall }.publish(env);
+    let mut burn = None;
+    if shortfall > 0 && state.free > 0 {
+        // 회수 전 환율로 자유 담보를 먼저 차감함. 출금과 같은 올림으로 잠금 지분을 보호함
+        let available = assets(env, &state, state.free);
+        let burned = if shortfall > available {
+            // 최소 자산 단위 미만의 자유 지분까지 소진한 뒤에만 잠금 지분이 손실을 부담함
+            state.free
+        } else {
+            shares(env, &state, shortfall, true)
+        };
+        state.free -= burned;
+        state.supply -= burned;
+        burn = Some(ShareBurned {
+            owner: CollateralVault::owner(env.clone()),
+            assets: shortfall.min(available),
+            shares: burned,
+        });
     }
-    (state, surplus, shortfall)
+    // 초과 손실은 모든 잠금 지분에 동일한 환율로 반영함. 배정 비율과 검사 대상은 유지함
+    state.total = actual;
+    (state, Synced { surplus, shortfall }, burn)
+}
+
+fn sync(env: &Env) -> (Accounting, i128, i128) {
+    let (state, change, burn) = reconciled(env);
+    write(env, &state);
+    if let Some(event) = burn {
+        event.publish(env);
+    }
+    if change.surplus != 0 || change.shortfall != 0 {
+        change.publish(env);
+    }
+    (state, change.surplus, change.shortfall)
 }
 
 // ERC-4626의 가상 자산 1·가상 지분 10^6을 적용하고 U256으로 중간 곱셈을 보호함
@@ -247,12 +274,7 @@ fn assets(env: &Env, state: &Accounting, amount: i128) -> i128 {
     )
 }
 fn live(env: &Env) -> Accounting {
-    let mut state = read(env);
-    state.total = CollateralVault::total_assets(env.clone());
-    if state.total < 0 {
-        panic_with_error!(env, Error::TransferMismatch);
-    }
-    state
+    reconciled(env).0
 }
 #[contractevent]
 pub struct ShareMinted {
@@ -360,17 +382,17 @@ impl CollateralVault {
             .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow))
     }
     pub fn total_supply(env: Env) -> i128 {
-        read(&env).supply
+        live(&env).supply
     }
     pub fn balance(env: Env, id: Address) -> i128 {
         if id == Self::owner(env.clone()) {
-            read(&env).supply
+            Self::total_supply(env)
         } else {
             0
         }
     }
     pub fn free_shares(env: Env) -> i128 {
-        read(&env).free
+        live(&env).free
     }
     pub fn allocated_shares(env: Env, market: Address) -> i128 {
         let state = read(&env);
@@ -400,6 +422,11 @@ impl CollateralVault {
     // 마지막으로 동기화한 장부 총액을 조회한다.
     pub fn recorded_total(env: Env) -> i128 {
         read(&env).total
+    }
+    // 동기화 직전 장부의 자유 담보. Router가 이번 순손실 중 마켓 부담액을 구할 때 사용함
+    pub fn recorded_free(env: Env) -> i128 {
+        let state = read(&env);
+        assets(&env, &state, state.free)
     }
     // 자유 지분의 현재 기초 자산 환산액을 내림 조회함
     pub fn unencumbered(env: Env) -> i128 {

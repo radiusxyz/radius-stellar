@@ -226,6 +226,7 @@ impl MarketFactory {
             designated_borrower: request.designated_borrower,
             year_basis_days: lending.day_count_basis,
             borrow_ltv: request.borrow_ltv,
+            liquidation_ltv: request.liquidation_ltv,
             min_first_draw_bps: request.min_first_draw_bps,
         };
         // 가격 평가는 대출 시 수행한다. 여기서 quote를 호출하면 Adapter → Factory 재진입이 발생한다.
@@ -259,9 +260,8 @@ impl MarketFactory {
             params.maturity > e.ledger().timestamp()
                 && policy.max_term > 0
                 && params.maturity - e.ledger().timestamp() <= policy.max_term
-                && params.borrow_ltv > 0
+                && params.valid_ltv()
                 && params.borrow_ltv <= ltv
-                && params.borrow_ltv <= 10000
                 && params.min_first_draw_bps > 0
                 && params.min_first_draw_bps <= 10000
                 && params.apr > 0
