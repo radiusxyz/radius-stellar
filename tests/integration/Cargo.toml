@@ -1,0 +1,34 @@
+[package]
+name = "radius-integration-tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+radius-repo-types = { workspace = true }
+
+[dev-dependencies]
+radius-nav-oracle = { workspace = true }
+radius-price-feed-adapter = { workspace = true }
+radius-market-registry = { workspace = true }
+radius-permission-adapter = { workspace = true }
+radius-protocol-config = { workspace = true }
+radius-fixed-price-adapter = { workspace = true }
+radius-participant-registry = { workspace = true }
+radius-price-adapter = { workspace = true }
+radius-repo-router = { workspace = true }
+radius-repo-market = { workspace = true }
+radius-market-factory = { workspace = true }
+radius-collateral-vault = { workspace = true }
+radius-collateral-vault-factory = { workspace = true }
+radius-lending-vault = { workspace = true }
+
+soroban-sdk = { workspace = true, features = ["testutils"] }

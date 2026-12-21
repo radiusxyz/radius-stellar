@@ -19,7 +19,7 @@ fail() {
 
 wasm_path() {
     if [[ $1 == local_nav ]]; then
-        echo "scripts/local_nav/target/wasm32v1-none/release/local_nav.wasm"
+        echo "mocks/local_nav/target/wasm32v1-none/release/local_nav.wasm"
     else
         echo "artifacts/radius_$1.wasm"
     fi
@@ -111,7 +111,7 @@ if [[ $account_status == 200 && -f $state ]]; then
     exit 0
 fi
 
-CARGO_TARGET_DIR="$root/scripts/local_nav/target" stellar contract build --manifest-path scripts/local_nav/Cargo.toml
+CARGO_TARGET_DIR="$root/mocks/local_nav/target" stellar contract build --manifest-path mocks/local_nav/Cargo.toml
 hashes='{}'
 for name in "${modules[@]}"; do
     hash=$(sha256 < "$(wasm_path "$name")")

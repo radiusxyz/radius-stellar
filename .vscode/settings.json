@@ -1,6 +1,6 @@
 {
   "rust-analyzer.linkedProjects": [
-    "integration_tests/Cargo.toml"
+    "Cargo.toml"
   ],
   "rust-analyzer.cargo.allTargets": true
 }

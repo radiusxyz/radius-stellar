@@ -51,18 +51,18 @@
 make protocol-build
 
 # 전체 WASM 사례
-CARGO_TARGET_DIR=collateral_vault/target cargo test \
-  --manifest-path integration_tests/Cargo.toml --locked --offline wasm_scenarios
+CARGO_TARGET_DIR=target cargo test \
+  --manifest-path tests/integration/Cargo.toml --locked --offline wasm_scenarios
 
 # 계약별 단위 테스트: 경로를 바꿔 선택
-CARGO_TARGET_DIR=collateral_vault/target cargo test \
-  --manifest-path repo_market/Cargo.toml --locked --offline
+CARGO_TARGET_DIR=target cargo test \
+  --manifest-path contracts/repo_market/Cargo.toml --locked --offline
 
 # 전체 검증 및 보고서 재생성
 make protocol-test
 ```
 
-전체 WASM 사례는 `integration_tests/src/wasm_scenarios.rs`, 혼합 통합 사례는 `integration_tests/src/test.rs`, 외부 피드 대역은 `provider_tests.rs`, Router Mock 검사는 `repo_router/src/test.rs`에 있습니다. Mock 호출 검사는 실제 토큰 회계를 대신하지 않습니다.
+전체 WASM 사례는 `tests/integration/src/wasm_scenarios.rs`, 혼합 통합 사례는 `tests/integration/src/test.rs`, 외부 피드 대역은 `provider_tests.rs`, Router Mock 검사는 `contracts/repo_router/src/test.rs`에 있습니다. Mock 호출 검사는 실제 토큰 회계를 대신하지 않습니다.
 
 테스트 수·WASM 해시·소스 해시는 [검증 JSON](../out/protocol-verification/protocol-validation.json)을 기준으로 확인합니다. HTML 재생성만으로 테스트가 재실행되지는 않습니다. 계약을 변경했다면 다시 빌드·검증해야 합니다. 롤백 검증은 업무 잔액·지분·채권·포지션·배정을 대상으로 하며 TTL·실행 비용 자체의 동일성을 뜻하지 않습니다.
 

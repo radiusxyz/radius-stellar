@@ -22,6 +22,9 @@ TEST_SUITES = ['nav_oracle', 'price_feed_adapter', 'market_registry', 'protocol_
                'lending_vault', 'permission_adapter', 'participant_registry', 'fixed_price_adapter',
                'price_adapter', 'repo_router', 'repo_market', 'market_factory',
                'integration_tests']
+# Where each suite's crate lives in the workspace.
+SUITE_DIRS = {name: f'contracts/{name}' for name in CONTRACTS} | {
+    'repo_types': 'crates/repo_types', 'price_adapter': 'mocks/legacy_price_adapter', 'integration_tests': 'tests/integration'}
 
 def run(args, log, env):
     """명령을 실행하고 전체 로그를 저장한다. 실패하면 검증을 즉시 중단한다."""
@@ -47,7 +50,7 @@ def main():
     env = dict(os.environ)
     # Rust 테스트들이 같은 빌드 캐시를 사용하도록 출력 경로를 통일한다.
     # WASM 빌드 스크립트는 내부에서 별도의 target/protocol 경로를 설정한다.
-    env['CARGO_TARGET_DIR'] = str(ROOT / 'collateral_vault/target')
+    env['CARGO_TARGET_DIR'] = str(ROOT / 'target')
     if not options.skip_build:
         # 2. 13종 컨트랙트를 WASM으로 빌드하여 artifacts/에 저장한다.
         # --skip-build는 기존 WASM을 재사용하므로 소스 변경 후에는 생략하지 않는다.
@@ -59,7 +62,7 @@ def main():
     for name in TEST_SUITES:
         # --locked: Cargo.lock 변경 금지 / --offline: 네트워크 없이 캐시 사용
         # --nocapture: 테스트의 출력도 로그에 포함하여 자원 측정값을 수집
-        text = run(['cargo', 'test', '--manifest-path', f'{name}/Cargo.toml',
+        text = run(['cargo', 'test', '--manifest-path', f'{SUITE_DIRS[name]}/Cargo.toml',
                     '--locked', '--offline', '--', '--nocapture'], out / f'{name}.log', env)
         # 단위 테스트·문서 테스트 등의 결과 줄에서 통과 개수를 합산한다.
         # 실패한 명령은 run()에서 중단되므로 여기까지 온 묶음의 failed는 0이다.
@@ -90,7 +93,7 @@ def main():
     # 해시는 파일 내용의 식별값으로, 나중에 파일 변경 여부를 비교할 수 있다.
     # 기존 기준 해시와 비교해 합격 여부를 판정하는 과정은 아니다.
     hashes = {}
-    for directory in CONTRACTS + ['price_adapter', 'repo_types', 'integration_tests', 'vendor/openzeppelin', 'vendor/pyth']:
+    for directory in list(SUITE_DIRS.values()) + ['vendor/openzeppelin', 'vendor/pyth']:
         for path in sorted((ROOT / directory).rglob('*')):
             # 빌드 캐시는 제외하고 Rust 소스와 Cargo 설정·잠금 파일만 수집한다.
             if path.is_file() and 'target' not in path.parts and (path.suffix == '.rs' or path.name in ['Cargo.toml','Cargo.lock']):

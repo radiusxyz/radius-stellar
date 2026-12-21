@@ -43,8 +43,8 @@
     "codespaces": {
       "openFiles": [
         "README.md",
-        "repo_market/src/lib.rs",
-        "integration_tests/src/test.rs"
+        "contracts/repo_market/src/lib.rs",
+        "tests/integration/src/test.rs"
       ]
     },
     "vscode": {

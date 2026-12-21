@@ -8,7 +8,7 @@ The local sandbox uses mock USDC, USDM1 and WTGXX. The [Stellar Testnet asset de
 
 ## Background
 
-The EVM version of [repo-market](https://github.com/radiusxyz/repo-market) uses the Ethereum Vault Connector (EVC) to coordinate a draw. On Stellar, [`RepoRouter`](repo_router/src/lib.rs) coordinates the draw and schedules the final collateral checks. Two rules explain the call order.
+The EVM version of [repo-market](https://github.com/radiusxyz/repo-market) uses the Ethereum Vault Connector (EVC) to coordinate a draw. On Stellar, [`RepoRouter`](contracts/repo_router/src/lib.rs) coordinates the draw and schedules the final collateral checks. Two rules explain the call order.
 
 - **No cross-contract reentry.** The [Soroban host](https://docs.rs/soroban-env-host/latest/src/soroban_env_host/host/frame.rs.html#1150-1181) rejects `A → B → A` while the first invocation of A is active, even if the second call only reads state. Once A returns, the same transaction can call it again.
 - **One operation per smart contract transaction.** A [Stellar contract invocation](https://developers.stellar.org/docs/learn/fundamentals/transactions/operations-and-transactions) uses a single `InvokeHostFunction` operation. That operation can make many nested calls.
@@ -17,7 +17,7 @@ The EVM version of [repo-market](https://github.com/radiusxyz/repo-market) uses 
 |---|---|---|
 | Schedule a check | [`borrow`](https://github.com/radiusxyz/repo-market/blob/6acd39b2970518b07f6bade1cbc3ade40a59b0b7/src/market/modules/MarketBorrowing.sol#L51-L72) calls back into the active EVC to request a check. The market guards `borrow` itself with `nonReentrant`. | The router collects affected markets before and after the draw. Each vault call returns before the router asks a market to read that vault. |
 | Combine actions | The EVC runs [`checkAccountStatus`](https://github.com/radiusxyz/repo-market/blob/6acd39b2970518b07f6bade1cbc3ade40a59b0b7/src/market/Market.sol#L186-L201) at the end of a call or batch. | `RepoRouter.open` bundles a draw into one invocation. For custom sequences, `RepoRouter.batch` accepts 1–16 supported actions. The router sets this limit. |
-| Authorize a draw | The market borrows on behalf of the account identified by the EVC. | Both [`lock`](collateral_vault/src/lib.rs#L518-L529) and [`open_position`](repo_market/src/lib.rs#L225-L231) use `require_auth` to verify the configured router and the holder. |
+| Authorize a draw | The market borrows on behalf of the account identified by the EVC. | Both [`lock`](contracts/collateral_vault/src/lib.rs#L518-L529) and [`open_position`](contracts/repo_market/src/lib.rs#L225-L231) use `require_auth` to verify the configured router and the holder. |
 
 ## Architecture
 
@@ -45,7 +45,7 @@ Each map spans several transactions. A green arrow from `LendingVault` to the bo
 
 ### Lender view
 
-The lender interacts directly with [`LendingVault`](lending_vault/src/lib.rs) to fund the market and redeem shares. Only the market can instruct the vault to pay out a loan or settle a debt.
+The lender interacts directly with [`LendingVault`](contracts/lending_vault/src/lib.rs) to fund the market and redeem shares. Only the market can instruct the vault to pay out a loan or settle a debt.
 
 ![The lender creates a market through MarketFactory and deposits cash into LendingVault. RepoMarket directs the vault to pay the borrower and collect repayment.](assets/diagrams/architecture-lender.svg)
 
@@ -54,7 +54,7 @@ The lender interacts directly with [`LendingVault`](lending_vault/src/lib.rs) to
 
 ### Borrower view
 
-The borrower holds collateral in a [`CollateralVault`](collateral_vault/src/lib.rs) and uses [`RepoRouter`](repo_router/src/lib.rs) to borrow against it. The vault tracks which `rcVAULT` shares are free and which are locked for each market.
+The borrower holds collateral in a [`CollateralVault`](contracts/collateral_vault/src/lib.rs) and uses [`RepoRouter`](contracts/repo_router/src/lib.rs) to borrow against it. The vault tracks which `rcVAULT` shares are free and which are locked for each market.
 
 ![The borrower uses RepoRouter to pledge collateral and draw cash. Full repayment releases this market’s lock. A separate router withdrawal returns the collateral to the borrower.](assets/diagrams/architecture-borrower.svg)
 
@@ -66,7 +66,7 @@ The borrower holds collateral in a [`CollateralVault`](collateral_vault/src/lib.
 
 ![RepoRouter.open locks collateral, opens the position, syncs the vault and checks affected markets. Each step returns before the next begins.](assets/diagrams/call-order.svg)
 
-For a draw with new collateral, `CollateralVault.lock` has already returned when `RepoMarket.open_position` reads `CollateralVault.allocation`. After the market returns, the router syncs the vault and calls [`check_account_status`](repo_router/src/lib.rs#L88-L97) for each affected market. If any check fails, the lock, debt and cash transfer all roll back together.
+For a draw with new collateral, `CollateralVault.lock` has already returned when `RepoMarket.open_position` reads `CollateralVault.allocation`. After the market returns, the router syncs the vault and calls [`check_account_status`](contracts/repo_router/src/lib.rs#L88-L97) for each affected market. If any check fails, the lock, debt and cash transfer all roll back together.
 
 ## How a market works
 
@@ -83,7 +83,7 @@ If the protocol fee transfer fails, the vault sets the fee aside and repayment s
 
 ### Market terms
 
-The [creation request](repo_types/src/lib.rs) has nine fields. `MarketFactory.create_market` returns the market and lending vault addresses together.
+The [creation request](crates/repo_types/src/lib.rs) has nine fields. `MarketFactory.create_market` returns the market and lending vault addresses together.
 
 | Fields | How to set them |
 |---|---|
@@ -131,7 +131,7 @@ Use `withdraw` to specify the amount of underlying assets to receive. Use `redee
 - **Entry.** `ParticipantRegistry.is_eligible` requires both checks to pass. `can_enter` also checks the openings pause. The factory checks the lender against the lending asset and a designated borrower against the base collateral. The borrower is checked again on each draw.
 - **Existing debt.** A pause or expired KYC record does not prevent collateral top-ups or repayment. The issuer's transfer restrictions still apply to any asset movement.
 
-A wallet marked Approved in WisdomTree Connect does not establish either on-chain result by itself. See [PermissionAdapter](permission_adapter/README.md) for the read-only query and [the Sandbox checklist](https://github.com/radiusxyz/radius-stellar/issues/65) for integration progress.
+A wallet marked Approved in WisdomTree Connect does not establish either on-chain result by itself. See [PermissionAdapter](contracts/permission_adapter/README.md) for the read-only query and [the Sandbox checklist](https://github.com/radiusxyz/radius-stellar/issues/65) for integration progress.
 
 ## Liquidation
 
@@ -143,18 +143,18 @@ A wallet marked Approved in WisdomTree Connect does not establish either on-chai
 
 | Folder | Contents |
 |---|---|
-| [`market_factory`](market_factory/), [`market_registry`](market_registry/) | Market and lending vault deployment, factory approval and share provenance |
-| [`repo_market`](repo_market/) | Borrower selection, debt, maturity, repayment and protocol fee collection |
-| [`repo_router`](repo_router/) | Atomic draws, top-ups, collateral exits and batches of up to 16 actions |
-| [`collateral_vault_factory`](collateral_vault_factory/), [`collateral_vault`](collateral_vault/) | Owner and asset lookup, custody, share accounting and market allocations |
-| [`lending_vault`](lending_vault/) | Cash, loan receivables, lending shares, withdrawals and deferred fees |
-| [`protocol_config`](protocol_config/) | Asset listings, day-count conventions, limits and fee policy |
-| [`participant_registry`](participant_registry/), [`permission_adapter`](permission_adapter/) | Entry checks, issuer authorization and expiring KYC records |
-| [`fixed_price_adapter`](fixed_price_adapter/) | Base asset and lending share valuation |
-| [`nav_oracle`](nav_oracle/), [`price_feed_adapter`](price_feed_adapter/) | NAV source selection and SEP-40 USD feed validation |
-| [`repo_types`](repo_types/), [`integration_tests`](integration_tests/) | Shared types, contract clients, arithmetic and cross-contract tests |
+| [`market_factory`](contracts/market_factory/), [`market_registry`](contracts/market_registry/) | Market and lending vault deployment, factory approval and share provenance |
+| [`repo_market`](contracts/repo_market/) | Borrower selection, debt, maturity, repayment and protocol fee collection |
+| [`repo_router`](contracts/repo_router/) | Atomic draws, top-ups, collateral exits and batches of up to 16 actions |
+| [`collateral_vault_factory`](contracts/collateral_vault_factory/), [`collateral_vault`](contracts/collateral_vault/) | Owner and asset lookup, custody, share accounting and market allocations |
+| [`lending_vault`](contracts/lending_vault/) | Cash, loan receivables, lending shares, withdrawals and deferred fees |
+| [`protocol_config`](contracts/protocol_config/) | Asset listings, day-count conventions, limits and fee policy |
+| [`participant_registry`](contracts/participant_registry/), [`permission_adapter`](contracts/permission_adapter/) | Entry checks, issuer authorization and expiring KYC records |
+| [`fixed_price_adapter`](contracts/fixed_price_adapter/) | Base asset and lending share valuation |
+| [`nav_oracle`](contracts/nav_oracle/), [`price_feed_adapter`](contracts/price_feed_adapter/) | NAV source selection and SEP-40 USD feed validation |
+| [`repo_types`](crates/repo_types/), [`integration_tests`](tests/integration/) | Shared types, contract clients, arithmetic and cross-contract tests |
 
-The standard build produces 13 protocol WASMs and a separate [legacy price adapter](price_adapter/) for regression tests. The [local NAV contract](scripts/local_nav/) is built separately for standalone deployments.
+The standard build produces 13 protocol WASMs and a separate [legacy price adapter](mocks/legacy_price_adapter/) for regression tests. The [local NAV contract](mocks/local_nav/) is built separately for standalone deployments.
 
 ## Build and test
 
@@ -169,7 +169,7 @@ npm ci
 Each contract has its own Cargo manifest. Fetch the test dependencies on a fresh checkout because the test runner uses Cargo's offline mode.
 
 ```bash
-cargo fetch --locked --manifest-path integration_tests/Cargo.toml
+cargo fetch --locked --manifest-path tests/integration/Cargo.toml
 make build
 ```
 

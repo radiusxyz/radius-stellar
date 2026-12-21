@@ -1,0 +1,21 @@
+[package]
+name = "radius-lending-vault"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+radius-repo-types = { workspace = true }
+soroban-sdk = { workspace = true }
+
+stellar-tokens = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+radius-collateral-vault = { workspace = true }
