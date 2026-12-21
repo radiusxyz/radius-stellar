@@ -276,7 +276,7 @@ profile=profiles/stellar-testnet.yaml
 ## Documentation
 
 - [Implementation report](docs/protocol-implementation.ko.html) · [Technical architecture](docs/repo-infra-on-stellar-technical-architecture.ko.html) · [Stellar asset concepts](docs/stellar-sac-concepts.ko.html) (Korean, open locally)
-- [Vault authorization](docs/vault-authorization.md) · [Deployment and maintenance scripts](scripts/README.md) · [Developer guide](FULL_HELP_DOCS.md)
+- [Vault authorization](docs/vault-authorization.md) · [Deployment and maintenance scripts](scripts/README.md)
 - [Original design and processing flows](https://carpal-coin-287.notion.site/Stellar-v0-0-1-4210727039a6806084a8e902dfc6b1a8) · [Deployment walkthrough](https://app.notion.com/p/40f0727039a6812395fce0d9957973fb) · [Maturity and liquidation roadmap](https://github.com/radiusxyz/radius-stellar/issues/63)
 
 ## Dependencies

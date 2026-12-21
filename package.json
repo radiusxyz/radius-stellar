@@ -3,8 +3,7 @@
   "license": "Apache-2.0",
   "private": true,
   "scripts": {
-    "setup": "npm --prefix packages/hello_world ci && npm --prefix apps/web ci",
-    "build:client": "npm --prefix packages/hello_world run build",
+    "setup": "npm --prefix apps/web ci",
     "dev": "npm --prefix apps/web run dev",
     "build:web": "npm --prefix apps/web run build",
     "console:bootstrap": "node scripts/console/bootstrap.mjs",
