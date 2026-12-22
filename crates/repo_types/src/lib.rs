@@ -321,11 +321,46 @@ pub trait PermissionProvider {
     fn is_address_whitelisted(e: Env, participant: Address, asset: Address) -> bool;
     fn is_approved(e: Env, participant: Address, asset: Address) -> bool;
 }
+// 각 조회 함수는 자신의 저장소만 읽음. 호출 중인 Factory를 다시 호출하지 않음
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MarketLinks {
+    pub router: Address,
+    pub participants: Address,
+    pub vault_factory: Address,
+    pub market_registry: Address,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RouterLinks {
+    pub market_factory: Address,
+    pub participants: Address,
+    pub vault_factory: Address,
+}
+
+#[contractclient(name = "RouterLinksClient")]
+pub trait RouterConfiguration {
+    fn router_links(e: Env) -> RouterLinks;
+}
+
+impl MarketLinks {
+    pub fn matches_router_and_registry(&self, e: &Env, factory: &Address) -> bool {
+        let router = RouterLinksClient::new(e, &self.router).router_links();
+        router.market_factory == *factory
+            && router.participants == self.participants
+            && router.vault_factory == self.vault_factory
+            && RegistryClient::new(e, &self.participants).market_factory() == *factory
+    }
+}
+
 #[contractclient(name = "RegistryClient")]
 pub trait Registry {
+    fn market_factory(e: Env) -> Address;
     // 대여자는 현금 SAC, 차입자는 기초 담보 SAC와 별도 승인을 검사함
     fn can_lend(e: Env, lender: Address, cash: Address) -> Result<(), Error>;
     fn is_lender_eligible(e: Env, lender: Address, cash: Address) -> bool;
+    fn is_vault_authorized(e: Env, vault: Address, collateral: Address) -> bool;
     fn can_borrow(e: Env, participant: Address, asset: Address) -> Result<(), Error>;
     // 이전 호출자의 진입 검사는 차입 정책을 유지함
     fn can_enter(e: Env, participant: Address, asset: Address) -> Result<(), Error>;
@@ -336,8 +371,21 @@ pub trait Registry {
     // 참여자가 해당 주소를 대리인으로 등록했는지 조회한다.
     fn is_delegate(e: Env, participant: Address, agent: Address) -> bool;
 }
+
+// 기초 SAC 담보에만 사용함. Registry 조회 실패나 잘못된 응답도 지급을 거절함
+pub fn require_vault_authorized(e: &Env, registry: &Address, vault: &Address, asset: &Address) {
+    require(
+        e,
+        matches!(
+            RegistryClient::new(e, registry).try_is_vault_authorized(vault, asset),
+            Ok(Ok(true))
+        ),
+        Error::Ineligible,
+    );
+}
 #[contractclient(name = "FactoryClient")]
 pub trait Factory {
+    fn market_links(e: Env) -> MarketLinks;
     // 자산 종류, 기초 SAC, 재담보 깊이 등의 등록 정보를 조회한다.
     fn asset_config(e: Env, asset: Address) -> Option<AssetConfig>;
     // 팩토리에 등록된 시장의 담보·현금·만기·깊이 정보를 조회한다.
@@ -349,6 +397,8 @@ pub trait Factory {
 }
 #[contractclient(name = "VaultFactoryClient")]
 pub trait VaultFactory {
+    fn router(e: Env) -> Address;
+    fn market_factory(e: Env) -> Address;
     // 이 팩토리가 만든 볼트의 소유자와 보관 자산을 조회한다.
     fn vault_identity(e: Env, vault: Address) -> Option<(Address, Address)>;
     // 소유자·자산 조합으로 이미 배포된 볼트를 조회한다. 없으면 None이다.

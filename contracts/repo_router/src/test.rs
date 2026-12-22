@@ -121,6 +121,10 @@ impl MockServices {
         assert_eq!(asset, cfg(&e).params.collateral);
         e.storage().instance().get(&MockKey::Eligible).unwrap()
     }
+    pub fn is_vault_authorized(e: Env, vault: Address, collateral: Address) -> bool {
+        record(&e, "vault_sac");
+        vault == e.current_contract_address() && collateral == cfg(&e).params.collateral
+    }
     pub fn vault_of(e: Env, _owner: Address, asset: Address) -> Option<Address> {
         record(&e, "vault_of");
         assert_eq!(asset, cfg(&e).params.collateral);
@@ -286,6 +290,9 @@ fn mock_open_records_required_checks_and_call_order() {
         "lock",
         "open",
         "check",
+        "pause",
+        "eligible",
+        "vault_sac",
     ]);
     assert_eq!(f.mock().balances(), (100, 80, 50));
 }
@@ -308,6 +315,9 @@ fn mock_zero_deposit_skips_only_the_deposit_call() {
         "lock",
         "open",
         "check",
+        "pause",
+        "eligible",
+        "vault_sac",
     ]);
 }
 

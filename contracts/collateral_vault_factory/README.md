@@ -11,7 +11,16 @@
 - `vault_of(owner, asset)`
 - `vault_identity(vault)`
 
-승인: 보유자 서명.
+빈 볼트 배포에는 소유자 서명과 지원 자산이 필요함. 소유자의 SAC 보유 승인, 차입자 KYC/KYB와 신규 개설 중지 여부는 빈 볼트 배포를 막지 않음. 담보 이체에는 발행자 제한이 적용되며 신규 차입 시 ParticipantRegistry가 참여 자격을 검사함
+
+## 계약 연결 검증
+
+1. MarketFactory 주소를 미리 계산하고 ParticipantRegistry, RepoRouter, CollateralVaultFactory를 먼저 배포함
+2. MarketFactory 생성자는 위 세 계약의 고정 주소를 대조함. 마켓 생성 시에는 담보 프로필과 MarketRegistry의 Factory 승인을 확인함
+3. 볼트 배포 전에 MarketFactory의 `market_links()`, RepoRouter의 `router_links()`, ParticipantRegistry의 `market_factory()`, MarketRegistry의 `is_factory()`를 순차 조회함. 각 조회는 자기 저장소만 읽고 반환하므로 호출 중인 계약에 재진입하지 않음
+4. 주소 불일치나 Factory 승인 철회 시 `InvalidConfig`로 배포를 거절함. 조회 실패 시에도 배포를 진행하지 않음. 정상 배포 시에만 정방향과 역방향 기록이 함께 남음
+
+기존 계약에는 새 조회 함수가 없을 수 있으므로 새 버전을 사용하려면 네 계약의 WASM을 함께 배포해야 함. 기존 볼트와 등록 기록은 자동 이전되지 않음
 
 ## 검증
 

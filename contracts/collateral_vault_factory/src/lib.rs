@@ -3,6 +3,7 @@
 // 소유자·자산 조합별로 담보 볼트 하나를 결정적 주소에 배포한다.
 // 예상 주소를 미리 구할 수 있으므로 실제 발행자에게 배포 전 SAC 보유 승인을 요청할 수 있다.
 
+use radius_repo_types::{FactoryClient, MarketRegistryClient};
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, xdr::ToXdr, Address,
     BytesN, ContractExecutable, Env,
@@ -24,6 +25,7 @@ enum Key {
 #[repr(u32)]
 pub enum Error {
     AlreadyDeployed = 1,
+    InvalidConfig = 2,
 }
 #[contractevent]
 pub struct VaultDeployed {
@@ -108,18 +110,24 @@ impl CollateralVaultFactory {
         if Self::vault_of(env.clone(), owner.clone(), asset.clone()).is_some() {
             return Err(Error::AlreadyDeployed);
         }
+        // 배포 전 설정만 순차 조회함. 사용자 자격과 신규 개설 중지는 차입 시 검사함
+        let router = Self::router(env.clone());
+        let factory = Self::market_factory(env.clone());
+        let links = FactoryClient::new(&env, &factory).market_links();
+        if links.vault_factory != env.current_contract_address()
+            || links.router != router
+            || !links.matches_router_and_registry(&env, &factory)
+            || !MarketRegistryClient::new(&env, &links.market_registry).is_factory(&factory)
+        {
+            return Err(Error::InvalidConfig);
+        }
         let salt = Self::salt_for(env.clone(), owner.clone(), asset.clone());
         let vault = env
             .deployer()
             .with_current_contract(salt.clone())
             .deploy_contract(
                 ContractExecutable::Wasm(Self::wasm_hash(env.clone())),
-                (
-                    owner.clone(),
-                    asset.clone(),
-                    Self::router(env.clone()),
-                    Self::market_factory(env.clone()),
-                ),
+                (owner.clone(), asset.clone(), router, factory),
             );
         let identity = Key::Identity(vault.clone());
         env.storage()

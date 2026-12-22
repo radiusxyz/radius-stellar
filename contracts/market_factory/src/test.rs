@@ -15,6 +15,23 @@ const VAULT: &[u8] = include_bytes!("../../../artifacts/radius_lending_vault.was
 struct RegistryMock;
 #[contractimpl]
 impl RegistryMock {
+    // 이 단위 테스트에서는 Router·ParticipantRegistry·VaultFactory가 한 대역을 공유함
+    pub fn set_factory(e: Env, factory: Address) {
+        e.storage().instance().set(&"factory", &factory);
+    }
+    pub fn market_factory(e: Env) -> Address {
+        e.storage().instance().get(&"factory").unwrap()
+    }
+    pub fn router(e: Env) -> Address {
+        e.current_contract_address()
+    }
+    pub fn router_links(e: Env) -> RouterLinks {
+        RouterLinks {
+            market_factory: Self::market_factory(e.clone()),
+            participants: e.current_contract_address(),
+            vault_factory: e.current_contract_address(),
+        }
+    }
     pub fn collateral(e: Env) -> Address {
         e.storage().instance().get(&"nav_asset").unwrap()
     }
@@ -113,7 +130,10 @@ impl F {
         );
         let mh = e.deployer().upload_contract_wasm(MARKET);
         let vh = e.deployer().upload_contract_wasm(VAULT);
-        let factory = e.register(
+        let factory = Address::generate(&e);
+        RegistryMockClient::new(&e, &registry).set_factory(&factory);
+        e.register_at(
+            &factory,
             MarketFactory,
             (
                 registry.clone(),

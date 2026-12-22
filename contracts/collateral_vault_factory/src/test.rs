@@ -14,6 +14,25 @@ mod vault {
 struct Registry;
 #[contractimpl]
 impl Registry {
+    pub fn set_links(env: Env, router: Address, factory: Address) {
+        let here = env.current_contract_address();
+        let links = radius_repo_types::MarketLinks {
+            router,
+            vault_factory: factory,
+            participants: here.clone(),
+            market_registry: here,
+        };
+        env.storage().instance().set(&1u32, &links);
+    }
+    pub fn market_links(env: Env) -> radius_repo_types::MarketLinks {
+        env.storage().instance().get(&1u32).unwrap()
+    }
+    pub fn market_factory(env: Env) -> Address {
+        env.current_contract_address()
+    }
+    pub fn is_factory(env: Env, factory: Address) -> bool {
+        factory == env.current_contract_address()
+    }
     pub fn __constructor(env: Env, asset: Address) {
         env.storage().instance().set(&0u32, &asset);
     }
@@ -40,6 +59,17 @@ impl Registry {
 struct Router;
 #[contractimpl]
 impl Router {
+    pub fn set_links(env: Env, registry: Address, factory: Address) {
+        let links = radius_repo_types::RouterLinks {
+            market_factory: registry.clone(),
+            participants: registry,
+            vault_factory: factory,
+        };
+        env.storage().instance().set(&0u32, &links);
+    }
+    pub fn router_links(env: Env) -> radius_repo_types::RouterLinks {
+        env.storage().instance().get(&0u32).unwrap()
+    }
     pub fn lock(env: Env, vault: Address, market: Address, owner: Address, amount: i128) {
         owner.require_auth();
         vault::Client::new(&env, &vault).lock(&market, &amount);
@@ -62,6 +92,8 @@ fn setup() -> (Env, Address, Address, Address, Address, Address) {
         CollateralVaultFactory,
         (hash, router.clone(), registry.clone()),
     );
+    RegistryClient::new(&env, &registry).set_links(&router, &factory);
+    RouterClient::new(&env, &router).set_links(&registry, &factory);
     (env, owner, asset, router, registry, factory)
 }
 // [유형: Factory 단위·담보 볼트 WASM 배포 · 권한]
@@ -146,6 +178,7 @@ fn unsupported_asset_rolls_back_deployment_and_factory_mapping() {
     let f = CollateralVaultFactoryClient::new(&env, &factory);
     assert!(f.try_deploy(&owner, &asset).is_err());
     assert_eq!(f.vault_of(&owner, &asset), None);
+    assert_eq!(f.vault_identity(&f.compute_address(&owner, &asset)), None);
     assert!(!f.compute_address(&owner, &asset).exists());
 }
 // [유형: Factory 단위·담보 볼트 WASM 배포]

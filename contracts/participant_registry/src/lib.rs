@@ -62,6 +62,11 @@ impl ParticipantRegistry {
         bump(&e);
         sac_authorized(&e, &lender, &cash)
     }
+    // 정식 볼트 주소는 호출자가 Factory에서 조회함. 볼트에는 차입자 KYC를 적용하지 않음
+    pub fn is_vault_authorized(e: Env, vault: Address, collateral: Address) -> bool {
+        bump(&e);
+        sac_authorized(&e, &vault, &collateral)
+    }
     // 신규 마켓 생성 시 대여자의 현금 SAC만 확인하며 PermissionAdapter를 호출하지 않음
     pub fn can_lend(e: Env, lender: Address, cash: Address) -> Result<(), Error> {
         if Self::openings_paused(e.clone()) {
@@ -107,6 +112,10 @@ impl ParticipantRegistry {
             PermissionAdapterClient::new(&e, &adapter).try_is_address_whitelisted(&who, &base),
             Ok(Ok(true))
         )
+    }
+    pub fn market_factory(e: Env) -> Address {
+        bump(&e);
+        e.storage().instance().get(&Key::Factory).unwrap()
     }
     // 배포 시 고정된 자격 공급자 주소를 조회한다.
     pub fn permission_adapter(e: Env) -> Address {

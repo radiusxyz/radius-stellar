@@ -8,6 +8,10 @@
 | 고정 대여자 | 자신의 LendingVault 지분 수령 시 `is_lender_eligible(lender, cash)` | 현금 SAC 승인만 검사함. 담보 승인이나 KYC로 대신할 수 없음 |
 | 지정 차입자 | 마켓 생성 시 `can_borrow(participant, asset)` | 신규 개설 허용 및 기초 담보 SAC 승인과 유효한 KYC/KYB 기록 |
 | 실제 차입자 | 최초 개설 및 추가 차입 시 `can_borrow(participant, asset)` | 지정 여부와 관계없이 같은 차입 조건을 다시 검사함 |
+| 기초 담보 볼트 | 지급 전과 Router 최종 검사 시 `is_vault_authorized(vault, collateral)` | 해당 담보 SAC의 `authorized(vault) == true` |
+
+볼트 주소는 Factory에서 조회함. 볼트 승인 조회는 주소의 보유 자격만 확인하며 볼트에 별도 KYC/KYB 기록을 요구하지 않음
+차입자와 볼트의 승인 상태는 서로 대체할 수 없음. 조회가 실패하면 새 지급을 거절함
 
 ### 대여자 승인과 실제 전송
 

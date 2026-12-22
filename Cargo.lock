@@ -1289,6 +1289,7 @@ name = "radius-collateral-vault-factory"
 version = "0.0.0"
 dependencies = [
  "radius-collateral-vault",
+ "radius-repo-types",
  "soroban-sdk",
 ]
 

@@ -70,6 +70,17 @@ impl MarketFactory {
             .set(&Key::MarketRegistry, &market_registry);
         e.storage().instance().set(&Key::MarketHash, &market_hash);
         e.storage().instance().set(&Key::VaultHash, &vault_hash);
+        // 사전 계산한 Factory 주소로 배포된 고정 연결은 생성 시 한 번만 검사함
+        let links = Self::market_links(e.clone());
+        let vf = VaultFactoryClient::new(&e, &links.vault_factory);
+        let factory = e.current_contract_address();
+        require(
+            &e,
+            vf.market_factory() == factory
+                && vf.router() == links.router
+                && links.matches_router_and_registry(&e, &factory),
+            Error::InvalidConfig,
+        );
         for asset in base_assets.iter() {
             require(
                 &e,
@@ -86,6 +97,14 @@ impl MarketFactory {
             );
         }
         bump(&e);
+    }
+    pub fn market_links(e: Env) -> MarketLinks {
+        MarketLinks {
+            router: addr(&e, Key::Router),
+            participants: addr(&e, Key::Registry),
+            vault_factory: addr(&e, Key::VaultFactory),
+            market_registry: addr(&e, Key::MarketRegistry),
+        }
     }
     // 자산 종류, 기초 SAC, 재담보 깊이 등의 등록 정보를 조회한다.
     pub fn asset_config(e: Env, asset: Address) -> Option<AssetConfig> {

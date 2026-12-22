@@ -30,6 +30,7 @@ test('대여에는 현금 KYC를 등록하지 않고 차입에는 기초 담보 
   assert.doesNotThrow(()=>registry.funcArgsToScVals(method,{lender:accounts.lender,cash:contracts.cash}));
  }
  assert.doesNotThrow(()=>registry.funcArgsToScVals('can_borrow',{participant:accounts.borrower,asset:contracts.collateral}));
+ assert.doesNotThrow(()=>registry.funcArgsToScVals('is_vault_authorized',{vault:address(77),collateral:contracts.collateral}));
 });
 test('실제 피드 설정 누락과 최신성·LTV·일수 범위 오류를 배포 전에 거부한다',()=>{
  assert.throws(()=>bootstrapSettings(),/NAV feed/);
@@ -94,4 +95,22 @@ test('v3 동기화는 Router에 보유자와 담보를 전달하고 v2는 기존
    await e.action({market:'M',action:'sync'},{captureSnapshots:false});
  }
  assert.deepEqual(calls,[[contracts.repo_router,'sync_and_assess',{holder:accounts.borrower,collateral:m.collateral}],[m.collateralVault,'sync_balance',{}]]);
+});
+
+test('고정 주소를 조회하는 계약을 MarketFactory보다 먼저 배포하고 연결을 일치시킴',()=>{
+ const c=constructorConfigs(accounts,contracts,Object.fromEntries(modules.map(n=>[n,'01'.repeat(32)])),bootstrapSettings(input));
+ const mf=c.market_factory, vf=c.collateral_vault_factory, router=c.repo_router;
+ for(const [name,fn] of [['participant_registry','market_factory'],['repo_router','router_links'],['collateral_vault_factory','router'],['collateral_vault_factory','market_factory']]){
+  assert.ok(deploymentOrder.includes(name) && deploymentOrder.indexOf(name)<deploymentOrder.indexOf('market_factory'));
+  assert.deepEqual(specs[name].funcArgsToScVals(fn,{}),[]);
+ }
+ assert.deepEqual(specs.market_factory.funcArgsToScVals('market_links',{}),[]);
+ assert.equal(mf.market_registry,contracts.market_registry);
+ assert.equal(mf.router,contracts.repo_router);
+ assert.equal(mf.registry,contracts.participant_registry);
+ assert.equal(mf.vault_factory,contracts.collateral_vault_factory);
+ assert.equal(vf.router,mf.router);
+ assert.equal(router.registry,mf.registry);
+ assert.equal(router.vault_factory,mf.vault_factory);
+ for(const id of [vf.market_factory,router.factory,c.participant_registry.factory])assert.equal(id,contracts.market_factory);
 });

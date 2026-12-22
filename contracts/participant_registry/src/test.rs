@@ -342,3 +342,20 @@ fn lender_requires_a_real_sac_and_never_depends_on_the_kyc_provider() {
     FactoryMockClient::new(&f.e, &f.factory).register(&share, &f.asset);
     assert_eq!(r.try_can_lend(&f.who, &share), Err(Ok(Error::Ineligible)));
 }
+
+// 기초 담보의 SAC만 조회함. 볼트에 KYC 기록이 없어도 되며 잘못된 자산은 거부함
+#[test]
+fn vault_authorization_uses_only_the_exact_sac() {
+    let f = F::new();
+    let vault = f.e.register(FactoryMock, ());
+    let registry = f.client();
+    let issuer = token::StellarAssetClient::new(&f.e, &f.asset);
+    assert!(!registry.is_vault_authorized(&vault, &f.asset));
+    issuer.set_authorized(&vault, &true);
+    assert!(registry.is_vault_authorized(&vault, &f.asset));
+    assert!(!registry.is_eligible(&vault, &f.asset));
+    assert!(!registry.is_vault_authorized(&vault, &f.factory));
+    assert!(!registry.is_vault_authorized(&vault, &Address::generate(&f.e)));
+    issuer.set_authorized(&vault, &false);
+    assert!(!registry.is_vault_authorized(&vault, &f.asset));
+}

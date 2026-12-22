@@ -652,3 +652,88 @@ fn later_batch_failure_restores_fee_and_repayment() {
         before
     );
 }
+
+// #69 · Testnet 원장 6375140의 차입 조건을 현재 WASM과 로컬 테스트 SAC로 재현함
+// 마켓을 만들고 70초 뒤에 차입했으므로 실제 이자 기간은 86,330초임
+#[test]
+fn testnet_terms_replayed_locally_at_exact_maturity() {
+    use radius_collateral_vault::CollateralVaultClient;
+    use radius_lending_vault::LendingVaultClient;
+    use radius_repo_types::{Error, LendingPolicy};
+
+    const UNIT: i128 = 10_000_000;
+    const DEPOSIT: i128 = 100 * UNIT;
+    const PRINCIPAL: i128 = 80 * UNIT;
+    const OPENED: u64 = 1_797_899_357;
+    const MATURITY: u64 = 1_797_985_687;
+    // Testnet 개설 시 기록한 P2. ACT/360 단리 이자를 최소 단위로 올림한 값임
+    const DUE: i128 = 800_266_451;
+
+    let f = F::wasm();
+    let mut terms = f.market().config().params;
+    terms.maturity = MATURITY;
+    terms.apr = 1_200;
+    f.e.ledger().set_timestamp(MATURITY - DAY);
+    radius_protocol_config::ProtocolConfigClient::new(&f.e, &f.protocol_config).set_lending_asset(
+        &f.cash,
+        &LendingPolicy {
+            min_debt: UNIT / 10,
+            day_count_basis: 360,
+        },
+    );
+    let (market, lv) = f.create(&terms);
+    let m = radius_repo_market::RepoMarketClient::new(&f.e, &market);
+    let lender = LendingVaultClient::new(&f.e, &lv);
+    let vault = CollateralVaultClient::new(&f.e, &f.cv);
+    let router = RepoRouterClient::new(&f.e, &f.router);
+    let cash = token::Client::new(&f.e, &f.cash);
+    let collateral = token::Client::new(&f.e, &f.coll);
+    token::StellarAssetClient::new(&f.e, &f.coll).mint(&f.a, &DEPOSIT);
+    let issuer = token::StellarAssetClient::new(&f.e, &f.cash);
+    issuer.mint(&f.b, &DEPOSIT);
+    issuer.mint(&f.a, &UNIT); // 이자를 낼 수 있도록 차입자 현금을 미리 준비함
+    let initial_collateral = collateral.balance(&f.a);
+    let initial_cash = cash.balance(&f.a);
+    let shares = lender.deposit(&DEPOSIT, &f.b, &f.b, &f.b);
+
+    f.e.ledger().set_timestamp(OPENED);
+    router.open(&f.a, &market, &DEPOSIT, &DEPOSIT, &PRINCIPAL, &MATURITY);
+    let position = m.position(&f.a).unwrap();
+    assert_eq!(position.opened, OPENED);
+    assert_eq!(position.due, DUE);
+    assert_eq!(cash.balance(&f.a), initial_cash + PRINCIPAL);
+    assert_eq!(collateral.balance(&f.a), initial_collateral - DEPOSIT);
+
+    // 만기 1초 전 상환 거절 시 현금, 채무, 담보 할당이 유지됨
+    f.e.ledger().set_timestamp(MATURITY - 1);
+    assert!(!m.isMatured());
+    assert_eq!(m.try_repay(&f.a, &f.a), Err(Ok(Error::NotMatured.into())));
+    assert_eq!(m.position(&f.a), Some(position));
+    assert_eq!(cash.balance(&f.a), initial_cash + PRINCIPAL);
+    assert_eq!(cash.balance(&lv), DEPOSIT - PRINCIPAL);
+    assert_eq!(vault.allocation(&market), DEPOSIT);
+
+    // 만기 도달만으로 상환되지 않음. 전액 수납 후 잠금이 풀리고 별도 인출이 가능함
+    f.e.ledger().set_timestamp(MATURITY);
+    assert!(m.isMatured());
+    assert_eq!(m.debtOf(&f.a), DUE);
+    assert_eq!(m.repay(&f.a, &f.a), DUE);
+    assert!(m.position(&f.a).is_none());
+    assert_eq!(m.debtOf(&f.a), 0);
+    assert_eq!(lender.outstanding(), 0);
+    assert_eq!(cash.balance(&f.a), initial_cash + PRINCIPAL - DUE);
+    assert_eq!(vault.allocation(&market), 0);
+    assert_eq!(vault.unencumbered(), DEPOSIT);
+    router.withdraw(&f.a, &market, &DEPOSIT);
+    assert_eq!(collateral.balance(&f.a), initial_collateral);
+    assert_eq!(collateral.balance(&f.cv), 0);
+
+    // 가상 자산을 포함한 지분 환산으로 전액 환매 후 최소 단위 1이 남음
+    let before = cash.balance(&f.b);
+    let redeemed = lender.redeem(&shares, &f.b, &f.b, &f.b);
+    assert_eq!(redeemed, DEPOSIT + DUE - PRINCIPAL - 1);
+    assert_eq!(cash.balance(&f.b), before + redeemed);
+    assert_eq!(lender.total_supply(), 0);
+    assert_eq!(cash.balance(&lv), 1);
+    assert_eq!(m.try_repay(&f.a, &f.a), Err(Ok(Error::NoDebt.into())));
+}

@@ -55,6 +55,9 @@ impl Dependencies {
     pub fn is_eligible(_e: Env, _who: Address, _asset: Address) -> bool {
         true
     }
+    pub fn is_vault_authorized(e: Env, vault: Address, _collateral: Address) -> bool {
+        vault == e.current_contract_address()
+    }
     pub fn vault_of(e: Env, _owner: Address, _asset: Address) -> Option<Address> {
         Some(e.current_contract_address())
     }

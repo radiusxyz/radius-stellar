@@ -39,6 +39,12 @@ fn config(e: &Env, market: &Address, holder: &Address) -> (MarketConfig, Address
 fn can_borrow(e: &Env, holder: &Address, collateral: &Address) {
     RegistryClient::new(e, &addr(e, Key::Registry)).can_borrow(holder, collateral);
 }
+// 최종 검사에서 이번 거래로 현금을 받은 기초 담보 볼트와 차입자의 자격만 다시 확인함
+fn check_draw(e: &Env, holder: &Address, vault: &Address, collateral: &Address) {
+    let registry = addr(e, Key::Registry);
+    RegistryClient::new(e, &registry).can_borrow(holder, collateral);
+    require_vault_authorized(e, &registry, vault, collateral);
+}
 /// 수량은 기초 토큰 최소 단위이며 Redeem만 CV 지분 최소 단위임
 /// Deposit/Withdraw use a registered market to resolve the holder's vault.
 #[contracttype]
@@ -138,6 +144,13 @@ impl RepoRouter {
             .set(&Key::VaultFactory, &vault_factory);
         bump(&e);
     }
+    pub fn router_links(e: Env) -> RouterLinks {
+        RouterLinks {
+            market_factory: addr(&e, Key::Factory),
+            participants: addr(&e, Key::Registry),
+            vault_factory: addr(&e, Key::VaultFactory),
+        }
+    }
     // 발행자 회수 후 누구나 호출 가능함. CV 호출이 끝난 뒤에만 각 마켓을 호출함
     pub fn sync_and_assess(e: Env, holder: Address, collateral: Address) -> VaultAssessment {
         let vault = holder_vault(&e, &holder, &collateral);
@@ -176,6 +189,8 @@ impl RepoRouter {
             Error::InvalidAmount,
         );
         let mut touched: Map<Address, bool> = Map::new(&e);
+        // 공유 볼트는 한 번만 검사함. 상환·인출만 한 볼트를 진입 검사에 포함하지 않음
+        let mut draws: Map<Address, Address> = Map::new(&e);
         let mut vaults: Vec<Address> = Vec::new(&e);
         let mut locked: Vec<Address> = Vec::new(&e);
         let mut strict = false;
@@ -224,6 +239,9 @@ impl RepoRouter {
                     can_borrow(&e, &holder, &c.params.collateral);
                     require(&e, maturity == c.params.maturity, Error::Maturity);
                     mc.open_position(&holder, &vc.allocation(&market), &principal);
+                    if c.params.collateral_market.is_none() {
+                        draws.set(v, c.params.collateral);
+                    }
                     touched.set(market.clone(), true);
                 }
                 BatchAction::Repay(_) => {
@@ -254,6 +272,9 @@ impl RepoRouter {
         // 상환·보충만 하는 거래는 가격 장애나 남은 담보 부족으로 막지 않는다.
         if strict {
             check_markets(&e, &holder, &touched);
+            for (vault, collateral) in draws.iter() {
+                check_draw(&e, &holder, &vault, &collateral);
+            }
         }
     }
     // 출금을 배치와 같은 최종 검사 경로로 보낸다.
@@ -307,6 +328,9 @@ impl RepoRouter {
         vc.sync_balance();
         collect_markets(&e, &v, &mut touched);
         check_markets(&e, &holder, &touched);
+        if c.params.collateral_market.is_none() {
+            check_draw(&e, &holder, &v, &c.params.collateral);
+        }
     }
     // 보유자 승인으로 담보를 보충한다. 만기 후에도 가격 검사 없이 일부 부족을 허용한다.
     // 신규 개시 pause는 이 경로를 막지 않지만 실제 토큰 전송에는 SAC 제한이 적용된다.

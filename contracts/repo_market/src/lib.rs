@@ -243,6 +243,10 @@ impl RepoMarket {
         require(&e, nav_above_floor(&e, &c), Error::NavUnavailable);
         let previous = read(&e, &holder).filter(|p| p.due > 0);
         let v = vault(&e, &c, &holder);
+        // 기존 담보만으로 차입하면 전송 검사가 없으므로 지급마다 볼트의 SAC 승인을 확인함
+        if c.params.collateral_market.is_none() {
+            require_vault_authorized(&e, &c.registry, &v, &c.params.collateral);
+        }
         require(
             &e,
             CollateralClient::new(&e, &v).allocation(&e.current_contract_address()) == collateral,

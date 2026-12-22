@@ -15,6 +15,23 @@
 | 07 | 이자·수수료·지분 반올림 | [`maturity_fee_is_floored_paid_immediately_and_snapshotted`](repayment.rs#L482)<br>단위 · [`interest_rounding_directions_and_full_redemption_reconcile_dust`](../../../../contracts/lending_vault/src/test.rs#L920) | 현재 이자는 올림, 프로토콜 수수료는 내림이며 지분 환산 방향은 연산별로 다름. 수수료 내림 허용 기준은 추가 검토 필요 |
 | 08 | 발생액 조기 상환과 공동 서명 | [`maturity_boundaries_allow_full_third_party_repayment_and_keep_liquidation_disabled`](repayment.rs#L160) | 만기 전 거절과 만기부터 제3자 전액 상환을 검증함. 대여자 공동 서명으로 조기 상환하는 경로는 미구현임 |
 
+## Testnet 개설 조건으로 만기 상환 재현
+
+[원장 6375140의 개설 거래](https://stellar.expert/explorer/testnet/tx/da9271b26595c1db07261566c661a0197bb41dbed48fcdc5fb4bc90e34b7afbc)에서 차입 조건과 P2를 가져와 [로컬 WASM 테스트](repayment.rs)에서 대조함
+테스트 SAC와 SDK의 `set_timestamp()`를 사용함. 실제 Testnet의 시각과 포지션은 변경하지 않음
+
+```sh
+make protocol-build
+cargo test --locked --offline -p radius-integration-tests --lib testnet_terms_replayed_locally_at_exact_maturity
+```
+
+| 검사 시점 | 기대 결과 |
+|---|---|
+| 개설 | 담보 100, 원금 80, 연 12%, ACT/360, 잔여 86,330초 기준 P2가 80.0266451임 |
+| 만기 1초 전 | `NotMatured`로 상환을 거절하고 현금, 포지션, 담보 할당을 유지함 |
+| 만기 정각 | `repay` 호출로 전액 상환 후 채무와 할당이 0이 됨. 차입자가 담보 100을 인출함 |
+| 환매 후 | 대여자가 100.0266450을 수령하고 잔여 지분은 0임. 지분 환산으로 현금 최소 단위 1이 볼트에 남음. 중복 상환은 `NoDebt`로 거절됨 |
+
 ## 추가 검증 파일
 
 - [pricing_parity.rs](pricing_parity.rs)에서 NAV 유효 기간, 이자 인식, 지분 정밀도를 검증함

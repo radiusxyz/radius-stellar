@@ -4,6 +4,44 @@
 로컬 Soroban SDK 원장과 테스트 SAC를 사용하며 실제 WisdomTree 승인이나 공개 Testnet 거래는 검증하지 않음
 수량은 모두 테스트 자산의 최소 단위임
 
+## #76 기초 담보 볼트의 지급 전 승인과 최종 재검사
+
+[차입 테스트](draw_authorization.rs)와 [만기 종료 테스트](../repo_router/exits.rs)에서 다음을 확인함
+
+| 조건 | 기대 결과 |
+|---|---|
+| 사전 예치한 10,000을 잠그고 최초 9,000 차입 | 볼트 또는 보유자 한쪽만 미승인이어도 차입을 거절하고 최초 차입자 지정을 남기지 않음 |
+| 기존 포지션에 예치와 잠금 없이 원금 50 추가 | 단독 호출과 배치에서 모두 거절함. 승인 복원 후 같은 요청으로 50만 지급함 |
+| 지급 전 조회 오류 또는 지급 후 최종 조회 거절 및 오류 | 현금, 할당, 지분, 채무, 포지션과 차입자 지정이 호출 전과 일치함 |
+| 볼트 동결 상태에서 만기 상환 | 현금 상환과 잠금 해제는 가능함. 담보는 승인 복원 후 인출함 |
+
+승인 철회와 복원은 테스트 SAC로 실행함. 조회 오류와 지급 후 거절은 Registry 대역이 차입자의 현금 잔액 변화를 기준으로 재현함
+
+```sh
+make protocol-build
+cargo test --locked --offline -p radius-integration-tests --lib vault_connector::draw_authorization
+cargo test --locked --offline -p radius-integration-tests --lib repo_router::exits
+```
+
+## #75 계약 연결과 배포 실패
+
+[wiring.rs](wiring.rs)에서 로컬 WASM과 테스트용 SAC로 다음 다섯 가지를 검증함
+
+| 시나리오 | 완료 기준 |
+|---|---|
+| 같은 원장의 두 배포 구성 | 계약을 순차 조회하고 사전 승인된 각 예측 주소에 볼트를 배포함. 양방향 조회가 서로 일치함 |
+| 서로 다른 주소 연결 또는 Factory 승인 철회 | 일곱 가지 잘못된 설정에서 배포를 거절함. 예측 주소에 계약이 없고 두 조회 결과가 모두 비어 있음 |
+| 지원하지 않는 자산 | 생성자가 실패해 볼트와 두 등록 기록이 남지 않음 |
+| 양방향 등록 직후 상위 호출 실패 | 두 기록과 볼트가 함께 취소됨. 이전 거래의 SAC 사전 승인은 유지되고 같은 주소로 다시 배포할 수 있음 |
+| 차입자 승인 철회 또는 개설 중지 | 소유자 SAC 철회, 내부 승인 철회, 신규 개설 중지를 개별 적용함. 기초 담보와 지분의 빈 볼트 생성은 성공하고 차입은 거절됨 |
+
+```sh
+make protocol-build
+cargo test --locked --offline -p radius-integration-tests --lib vault_connector::wiring
+```
+
+설정 오류는 테스트 환경에서만 `register_at`으로 구성함. WisdomTree의 실제 KYC/KYB 연동은 [#106](https://github.com/radiusxyz/repo-market-stellar/issues/106)에서 별도로 추적함
+
 ## 담보 300 예치부터 A 상환까지 직접 확인하기
 
 저장소 루트에서 실행함. 최신 계약의 WASM을 이미 빌드했다면 첫 명령을 생략할 수 있음

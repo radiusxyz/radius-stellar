@@ -8,7 +8,8 @@
 | --- | --- |
 | 시장 생성 | lender 승인·Factory 승인·정책 상한·현금 SAC 자격. 지정 차입자는 담보 자격 사전 검사 |
 | LendingVault 예치·mint | from과 receiver가 고정 lender. from 승인, 대리 operator면 operator 승인·allowance. 만기 전·최하단 NAV 유효성/최신성/floor 검사 |
-| 신규·추가 차입 | holder 승인·고정 Router 경로·자격·만기 전·최하단 NAV 최신성/floor·최종 건전성 |
+| 빈 CollateralVault 생성 | owner 승인·Router와 두 Factory 및 Registry의 연결 확인. 이 단계에서는 차입 자격을 검사하지 않음 |
+| 신규·추가 차입 | holder 승인·고정 Router 경로·차입 자격·만기 전·최하단 NAV 최신성/floor·최종 건전성. 기초 담보를 보관하는 볼트의 SAC 승인도 별도 확인 |
 | 담보 lock | 고정 Router와 owner 승인 |
 | 만기 전액 상환 | payer 승인·만기 도달·채무 존재·압류 중 아님. account 승인은 불필요 |
 | LendingVault settle | 고정 Market과 payer 승인·실제 현금 전송 |
@@ -18,6 +19,14 @@
 | 지분 transfer/transfer_from | from 또는 spender 승인·수령 정책 |
 
 `require_auth()`는 지정 주소가 현재 함수·인자·필요한 하위 호출을 승인했는지 확인합니다. 트랜잭션 제출자가 다른 주소를 인자로 넣어도 그 주소의 유효한 승인이 없으면 통과하지 못합니다. 직접 호출 계약의 권한과 사용자의 승인은 구분합니다.
+
+### 기초 담보 차입 시 승인 검사
+
+- 대여자의 자격은 현금 SAC 승인으로 확인함. 차입자는 기초 담보 SAC 승인과 유효한 PermissionAdapter 승인 기록이 필요함
+- RepoMarket은 지급 전에 Factory에 등록된 볼트의 SAC 승인을 확인함. 볼트에는 별도 KYC/KYB 기록을 요구하지 않음
+- RepoRouter는 `open`과 `batch`에서 차입이 발생한 기초 담보 볼트와 차입자의 자격을 마지막에 다시 확인함. 새 예치가 없는 추가 차입에도 적용함
+- 볼트 미승인 또는 조회 실패 시 거래 전체가 취소됨. 상환과 잠금 해제는 가능하며 동결된 담보는 승인 복원 후 인출할 수 있음
+- [배포 연결 테스트](../tests/integration/src/vault_connector/wiring.rs)와 [지급 및 롤백 테스트](../tests/integration/src/vault_connector/draw_authorization.rs)는 로컬 WASM에서 실행함. 실제 WisdomTree 승인 연동은 별도 검증이 필요함
 
 ## 만기·상환·출금
 
