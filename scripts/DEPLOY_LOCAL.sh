@@ -250,6 +250,9 @@ invoke() {
 }
 invoke policy-max-term protocol_config set_max_term --max_term 31536000
 invoke policy-max-apr protocol_config set_max_apr --max_apr 10000
+# 기초 마켓의 유예 기간 범위 10분~30일, 대여자 우선 기간 1일
+invoke policy-grace protocol_config set_grace_period_bounds --min 600 --max 2592000
+invoke policy-lender-priority protocol_config set_lender_priority_period --period 86400
 for asset in "$cash" "$usdm1"; do
     suffix=""
     if [[ $asset == "$usdm1" ]]; then suffix="-usdm1"; fi
@@ -257,7 +260,7 @@ for asset in "$cash" "$usdm1"; do
         --policy '{"min_debt":"1000000","day_count_basis":360}'
 done
 profile=$(jq -cn --arg collateral_vault_factory "$vault" --arg price_adapter "$(contract_id fixed_price_adapter)" \
-    --arg participants "$participants" '{$collateral_vault_factory,$price_adapter,$participants}')
+    --arg participants "$participants" '{$collateral_vault_factory,$price_adapter,$participants,liquidation_discount_bps:200}')
 invoke policy-collateral protocol_config set_collateral --asset "$collateral" --profile "$profile"
 nav=$(jq -cn --arg adapter "$(contract_id nav_oracle)" '{$adapter,floor:"9500000"}')
 invoke policy-nav protocol_config set_nav_policy --asset "$collateral" --policy "$nav"

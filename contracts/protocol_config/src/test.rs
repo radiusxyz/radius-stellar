@@ -47,6 +47,7 @@ impl F {
             collateral_vault_factory: self.dependency.clone(),
             price_adapter: self.dependency.clone(),
             participants: self.dependency.clone(),
+            liquidation_discount_bps: 200,
         }
     }
     fn lending(&self) -> LendingPolicy {
@@ -335,4 +336,92 @@ fn nav_policy_authority_asset_binding_and_removal() {
     c.keep_alive(&f.asset);
     c.remove_collateral(&f.asset);
     assert_eq!(c.nav_policy(&f.asset), None);
+}
+
+// [유형: 청산 기한 설정] 유예 기간 범위는 10분~30일 안에서 min ≤ max여야 하고, 우선 기간은 30일 이하임
+// 미설정 기본값은 모두 0이며, max 0이면 Factory가 신규 기초 마켓을 거부함
+#[test]
+fn grace_bounds_and_lender_priority_stay_within_floor_and_cap() {
+    let f = F::new();
+    let c = f.client();
+    let p = c.policy();
+    assert_eq!(
+        (
+            p.min_grace_period,
+            p.max_grace_period,
+            p.lender_priority_period
+        ),
+        (0, 0, 0)
+    );
+    for (min, max) in [
+        (GRACE_PERIOD_FLOOR - 1, 86_400),
+        (86_400, 86_400 - 1),
+        (GRACE_PERIOD_FLOOR, MAX_PERIOD + 1),
+    ] {
+        assert_eq!(
+            c.try_set_grace_period_bounds(&min, &max),
+            Err(Ok(Error::InvalidConfig.into()))
+        );
+    }
+    c.set_grace_period_bounds(&GRACE_PERIOD_FLOOR, &MAX_PERIOD);
+    assert_eq!(
+        (c.policy().min_grace_period, c.policy().max_grace_period),
+        (GRACE_PERIOD_FLOOR, MAX_PERIOD)
+    );
+    c.set_grace_period_bounds(&86_400, &86_400);
+    assert_eq!(
+        (c.policy().min_grace_period, c.policy().max_grace_period),
+        (86_400, 86_400)
+    );
+    assert_eq!(
+        c.try_set_lender_priority_period(&(MAX_PERIOD + 1)),
+        Err(Ok(Error::InvalidConfig.into()))
+    );
+    for period in [0, MAX_PERIOD] {
+        c.set_lender_priority_period(&period);
+        assert_eq!(c.policy().lender_priority_period, period);
+    }
+    assert_eq!(c.policy().revision, 4);
+}
+
+// [유형: 청산 기한 권한] 두 기한 설정은 관리자 서명만 허용함
+#[test]
+fn liquidation_deadlines_require_admin() {
+    let f = F::new();
+    let c = f.client();
+    f.e.mock_auths(&[]);
+    assert!(c.try_set_grace_period_bounds(&600, &86_400).is_err());
+    assert!(c.try_set_lender_priority_period(&86_400).is_err());
+    f.e.mock_auths(&[MockAuth {
+        address: &f.admin,
+        invoke: &MockAuthInvoke {
+            contract: &f.id,
+            fn_name: "set_lender_priority_period",
+            args: (86_400u64,).into_val(&f.e),
+            sub_invokes: &[],
+        },
+    }]);
+    c.set_lender_priority_period(&86_400);
+    assert_eq!(c.policy().lender_priority_period, 86_400);
+}
+
+// [유형: 청산 할인 설정] 담보 프로필의 할인은 1~1,500bps만 허용함
+#[test]
+fn collateral_discount_is_between_one_and_fifteen_hundred_bps() {
+    let f = F::new();
+    let c = f.client();
+    let mut profile = f.profile();
+    for bps in [0, MAX_LIQUIDATION_DISCOUNT_BPS + 1] {
+        profile.liquidation_discount_bps = bps;
+        assert_eq!(
+            c.try_set_collateral(&f.asset, &profile),
+            Err(Ok(Error::InvalidConfig.into()))
+        );
+    }
+    assert_eq!(c.collateral_profile(&f.asset), None);
+    for bps in [1, MAX_LIQUIDATION_DISCOUNT_BPS] {
+        profile.liquidation_discount_bps = bps;
+        c.set_collateral(&f.asset, &profile);
+        assert_eq!(c.collateral_profile(&f.asset), Some(profile.clone()));
+    }
 }

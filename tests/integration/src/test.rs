@@ -176,6 +176,8 @@ impl F {
         // 로컬 검증용 기간. 실제 운영 상한은 별도로 설정한다.
         policies.set_max_term(&(365 * DAY));
         policies.set_max_apr(&10000);
+        policies.set_grace_period_bounds(&600, &(30 * DAY));
+        policies.set_lender_priority_period(&DAY);
         policies.set_lending_asset(
             &cash,
             &radius_repo_types::LendingPolicy {
@@ -189,6 +191,7 @@ impl F {
                 collateral_vault_factory: vf.clone(),
                 price_adapter: adapter.clone(),
                 participants: registry.clone(),
+                liquidation_discount_bps: 200,
             },
         );
         let nav_feed = e.register(NavFeedMock, ());
@@ -294,6 +297,9 @@ impl F {
             borrow_ltv: 9200,
             liquidation_ltv: 9500,
             min_first_draw_bps: 1,
+            grace_period: DAY,
+            lender_priority_period: DAY,
+            liquidation_discount_bps: 200,
         };
         let (m, lv) = MarketFactoryClient::new(&e, &factory)
             .create_market(&radius_repo_types::MarketRequest::from(&p));

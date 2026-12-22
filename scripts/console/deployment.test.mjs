@@ -52,16 +52,17 @@ test('현금 7자리와 지분 13자리 입력·표시 및 i128 경계를 보존
 function marketEngine(){
  const e=new Engine();e.state.accounts=accounts;e.state.contracts=contracts;e.save=async()=>{};
  e.rpc={getLatestLedger:async()=>({closeTime:1000})};
- e.read=async(id,fn)=>({policy:{max_rehypothecation_depth:3,max_term:10000,max_apr:2000},lending_policy:{day_count_basis:365},borrow_ltv:9200,depth_of:1,config:{params:{maturity:5000n,borrow_ltv:9000}}})[fn];
+ e.read=async(id,fn)=>({policy:{max_rehypothecation_depth:3,max_term:10000,max_apr:2000,min_grace_period:600,max_grace_period:2592000},lending_policy:{day_count_basis:365},borrow_ltv:9200,depth_of:1,config:{params:{maturity:5000n,borrow_ltv:9000}}})[fn];
  e.finishMarketSetup=async()=>{};return e;
 }
-test('마켓 생성은 10필드 request와 선택 주소를 전달하고 기준 일수는 정책에서 가져온다',async()=>{
+test('마켓 생성은 11필드 request와 선택 주소를 전달하고 기준 일수는 정책에서 가져온다',async()=>{
  const e=marketEngine();let call;e.invoke=async(id,fn,args,actor)=>{specs.market_factory.funcArgsToScVals(fn,args);call={args,actor};return[address(80),address(81)];};
  const m=await e.createMarket({duration:3600});const r=call.args.request;
- assert.equal(Object.keys(r).length,10);assert.equal(r.liquidation_ltv,9500);assert.equal(r.asset,contracts.cash);assert.equal(r.collateral_market,undefined);assert.equal(r.designated_borrower,undefined);assert.equal(r.maturity,4600n);assert.equal(m.yearBasisDays,365);
+ assert.equal(Object.keys(r).length,11);assert.equal(r.grace_period,86400n);assert.equal(r.liquidation_ltv,9500);assert.equal(r.asset,contracts.cash);assert.equal(r.collateral_market,undefined);assert.equal(r.designated_borrower,undefined);assert.equal(r.maturity,4600n);assert.equal(m.yearBasisDays,365);
  await assert.rejects(e.createMarket({yearBasisDays:360}),/ProtocolConfig/);
  const upper=await e.createMarket({lowerMarket:m.id,liquidationLtv:9230,lender:'liquidator',holder:'lender',duration:60,designatedBorrower:'lender'});
- assert.equal(call.args.request.collateral_market,m.id);assert.equal(call.args.request.collateral,m.lendingVault);assert.equal(call.args.request.designated_borrower,accounts.lender);assert.equal(upper.maturity,5000);assert.equal(upper.borrowLtv,8999);assert.equal(call.args.request.liquidation_ltv,9230);
+ assert.equal(call.args.request.collateral_market,m.id);assert.equal(call.args.request.collateral,m.lendingVault);assert.equal(call.args.request.designated_borrower,accounts.lender);assert.equal(upper.maturity,5000);assert.equal(upper.borrowLtv,8999);assert.equal(call.args.request.liquidation_ltv,9230);assert.equal(call.args.request.grace_period,0n);
+ await assert.rejects(e.createMarket({duration:3600,gracePeriod:599}),/유예/);
 });
 test('상한 초과 입력은 생성 거래를 제출하지 않는다',async()=>{
  const e=marketEngine();e.invoke=()=>assert.fail('invalid input submitted');

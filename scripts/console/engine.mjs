@@ -224,15 +224,19 @@ export class Engine {
     if(!lower&&(!Number.isSafeInteger(duration)||duration<60||duration>Number(policy.max_term)))throw Error('만기는 60초부터 ProtocolConfig max_term 이내여야 합니다.');
     const maturity=lower?Number(lowerConfig.params.maturity):now+duration;
     if(maturity<=now||maturity-now>Number(policy.max_term))throw Error('하위 마켓 만기가 지났거나 최대 기간을 초과했습니다.');
+    // 재담보 마켓은 유예 기간 0을 넘겨 하위 마켓의 청산 기한을 물려받음
+    const graceMin=Number(policy.min_grace_period??0), graceMax=Number(policy.max_grace_period??0);
+    const gracePeriod=lower?0:Number(input.gracePeriod??Math.min(Math.max(86400,graceMin),graceMax));
+    if(!lower&&(!graceMax||!Number.isSafeInteger(gracePeriod)||gracePeriod<graceMin||gracePeriod>graceMax))throw Error('유예 기간은 ProtocolConfig의 유예 범위 이내여야 합니다.');
     const apr=Number(input.apr??1200), minFirstDrawBps=Number(input.minFirstDrawBps??1);
     if(!Number.isSafeInteger(apr)||apr<=0||apr>Number(policy.max_apr))throw Error('APR 상한을 확인하세요.');
     if(!Number.isSafeInteger(minFirstDrawBps)||minFirstDrawBps<1||minFirstDrawBps>10000)throw Error('첫 차입 비율은 1~10000 bps여야 합니다.');
     let designated;
     if(input.designatedBorrower){designated=this.state.accounts[input.designatedBorrower]||input.designatedBorrower;if(!S.StrKey.isValidEd25519PublicKey(designated)&&!S.StrKey.isValidContract(designated))throw Error('지정 차입자 주소를 확인하세요.');if(designated===this.state.accounts[lender])throw Error('대여자와 지정 차입자는 달라야 합니다.');}
     const collateral=lower?.lendingVault||c.collateral;
-    const request={lender:this.state.accounts[lender],collateral,asset:c.cash,maturity:BigInt(maturity),apr,borrow_ltv:borrowLtv,liquidation_ltv:liquidationLtv,min_first_draw_bps:minFirstDrawBps,collateral_market:lower?.id,designated_borrower:designated};
+    const request={lender:this.state.accounts[lender],collateral,asset:c.cash,maturity:BigInt(maturity),apr,borrow_ltv:borrowLtv,liquidation_ltv:liquidationLtv,min_first_draw_bps:minFirstDrawBps,collateral_market:lower?.id,designated_borrower:designated,grace_period:BigInt(gracePeriod)};
     const [id,lendingVault]=await this.invoke(c.market_factory,'create_market',{request},lender,'시장 + LendingVault 생성');
-    const m={id,lendingVault,lender,holder,collateral,maturity,yearBasisDays:Number(lending.day_count_basis),apr,borrowLtv,liquidationLtv,minFirstDrawBps,label:String(input.label||`Repo ${this.state.markets.length+1}`).slice(0,60),lowerMarket:lower?.id||null};
+    const m={id,lendingVault,lender,holder,collateral,maturity,yearBasisDays:Number(lending.day_count_basis),apr,borrowLtv,liquidationLtv,minFirstDrawBps,gracePeriod,label:String(input.label||`Repo ${this.state.markets.length+1}`).slice(0,60),lowerMarket:lower?.id||null};
     this.state.markets.push(m);await this.save();
     await this.finishMarketSetup(m);return m;
   }

@@ -43,6 +43,7 @@ impl Deployment {
                 collateral_vault_factory: vaults.clone(),
                 participants: participants.clone(),
                 price_adapter: f.adapter.clone(),
+                liquidation_discount_bps: 200,
             },
         );
         e.register_at(

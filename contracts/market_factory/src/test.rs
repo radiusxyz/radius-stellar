@@ -73,10 +73,15 @@ struct F {
     e: Env,
     factory: Address,
     registry: Address,
+    config: Address,
     params: MarketTerms,
 }
 impl F {
     fn new() -> Self {
+        Self::build(true)
+    }
+    // deadlines가 false이면 유예·우선 기간을 설정하지 않은 ProtocolConfig로 준비한다.
+    fn build(deadlines: bool) -> Self {
         let mut e = Env::default();
         e.set_config(soroban_sdk::testutils::EnvTestConfig {
             capture_snapshot_at_drop: false,
@@ -98,6 +103,10 @@ impl F {
         let config = radius_protocol_config::ProtocolConfigClient::new(&e, &pc);
         config.set_max_term(&(365 * 86400));
         config.set_max_apr(&10000);
+        if deadlines {
+            config.set_grace_period_bounds(&600, &(30 * 86400));
+            config.set_lender_priority_period(&86400);
+        }
         config.set_lending_asset(
             &cash,
             &LendingPolicy {
@@ -111,6 +120,7 @@ impl F {
                 collateral_vault_factory: registry.clone(),
                 participants: registry.clone(),
                 price_adapter: adapter.clone(),
+                liquidation_discount_bps: 200,
             },
         );
         RegistryMockClient::new(&e, &registry).set_collateral(&collateral);
@@ -160,16 +170,33 @@ impl F {
             borrow_ltv: 9200,
             liquidation_ltv: 9500,
             min_first_draw_bps: 1,
+            grace_period: 86_400,
+            lender_priority_period: 86_400,
+            liquidation_discount_bps: 200,
         };
         Self {
             e,
             factory,
             registry,
+            config: pc,
             params,
         }
     }
     fn client(&self) -> MarketFactoryClient<'_> {
         MarketFactoryClient::new(&self.e, &self.factory)
+    }
+    fn config(&self) -> radius_protocol_config::ProtocolConfigClient<'_> {
+        radius_protocol_config::ProtocolConfigClient::new(&self.e, &self.config)
+    }
+    // 기초 마켓을 만들고 그 지분을 담보로 하는 다음 단계 요청을 돌려준다.
+    fn repledge(&self, lower: &MarketTerms) -> MarketTerms {
+        let (_, lv) = self.client().create_market(&MarketRequest::from(lower));
+        let mut p = lower.clone();
+        p.collateral = lv.clone();
+        p.collateral_market = self.client().share_market(&lv);
+        p.borrow_ltv -= 100;
+        p.grace_period = 0;
+        p
     }
 }
 
@@ -305,6 +332,7 @@ fn lower_maturity_and_three_level_depth_limits_are_enforced() {
     let mut p = f.params.clone();
     p.collateral = lv1;
     p.collateral_market = f.client().share_market(&p.collateral);
+    p.grace_period = 0;
     p.maturity += 1;
     assert_eq!(
         f.client()
@@ -323,6 +351,7 @@ fn lower_maturity_and_three_level_depth_limits_are_enforced() {
         .create_market(&radius_repo_types::MarketRequest::from(&p));
     p.collateral = lv2;
     p.collateral_market = f.client().share_market(&p.collateral);
+    p.grace_period = 0;
     p.borrow_ltv -= 100;
     let (m3, lv3) = f
         .client()
@@ -330,6 +359,7 @@ fn lower_maturity_and_three_level_depth_limits_are_enforced() {
     assert_eq!(f.client().depth_of(&m3), 3);
     p.collateral = lv3;
     p.collateral_market = f.client().share_market(&p.collateral);
+    p.grace_period = 0;
     p.borrow_ltv -= 100;
     assert_eq!(
         f.client()
@@ -349,6 +379,7 @@ fn unsupported_collateral_and_non_sac_cash_are_rejected() {
     let mut p = f.params.clone();
     p.collateral = Address::generate(&f.e);
     p.collateral_market = f.client().share_market(&p.collateral);
+    p.grace_period = 0;
     assert_eq!(
         f.client()
             .try_create_market(&radius_repo_types::MarketRequest::from(&p)),
@@ -406,6 +437,7 @@ fn lower_router_and_base_asset_must_match() {
     let mut req = MarketRequest::from(&f.params);
     req.collateral = lv.clone();
     req.collateral_market = f.client().share_market(&lv);
+    req.grace_period = 0;
     req.borrow_ltv = 9100;
     let router = f.e.as_contract(&f.factory, || addr(&f.e, Key::Router));
     f.e.as_contract(&f.factory, || {
@@ -446,4 +478,167 @@ fn lower_router_and_base_asset_must_match() {
             .set(&Key::Asset(lv.clone()), &original)
     });
     f.client().create_market(&req);
+}
+
+// [유형: 청산 조건 고정]
+// 검증 대상: 기초 마켓이 요청한 유예 기간, Config의 우선 기간, 담보 프로필의 할인을 생성 시 고정한다.
+// 사전 조건: 유예 10분~30일, 우선 기간 1일, 할인 200bps로 설정한다.
+// 실행: 마켓을 만든 뒤 Config의 우선 기간·유예 범위·담보 할인을 모두 바꾼다.
+// 기대 결과: 기존 마켓의 조건과 두 청산 시각은 바뀌지 않고, 새 마켓만 바뀐 값을 쓴다.
+#[test]
+fn base_market_fixes_liquidation_terms_at_creation() {
+    let f = F::new();
+    let (market, _) = f.client().create_market(&MarketRequest::from(&f.params));
+    let m = MarketClient::new(&f.e, &market);
+    let fixed = m.config().params;
+    assert_eq!(
+        (
+            fixed.grace_period,
+            fixed.lender_priority_period,
+            fixed.liquidation_discount_bps
+        ),
+        (86_400, 86_400, 200)
+    );
+    assert_eq!(m.liquidation_opens_at(), f.params.maturity + 86_400);
+    assert_eq!(
+        m.public_liquidation_opens_at(),
+        f.params.maturity + 2 * 86_400
+    );
+
+    f.config().set_lender_priority_period(&0);
+    f.config()
+        .set_grace_period_bounds(&(2 * 86_400), &(3 * 86_400));
+    let mut profile = f.config().collateral_profile(&f.params.collateral).unwrap();
+    profile.liquidation_discount_bps = 300;
+    f.config().set_collateral(&f.params.collateral, &profile);
+    assert_eq!(m.config().params, fixed);
+    assert_eq!(
+        m.public_liquidation_opens_at(),
+        f.params.maturity + 2 * 86_400
+    );
+
+    let mut p = f.params.clone();
+    p.apr += 1;
+    p.grace_period = 2 * 86_400;
+    let (newer, _) = f.client().create_market(&MarketRequest::from(&p));
+    let n = MarketClient::new(&f.e, &newer).config().params;
+    assert_eq!(
+        (
+            n.grace_period,
+            n.lender_priority_period,
+            n.liquidation_discount_bps
+        ),
+        (2 * 86_400, 0, 300)
+    );
+}
+
+// [유형: 유예 기간 경계]
+// 검증 대상: 기초 마켓의 유예 기간은 Config 범위 안이어야 하고, 범위가 설정되지 않으면 생성할 수 없다.
+// 사전 조건: 유예 범위 10분~30일을 설정한 Config와 설정하지 않은 Config를 준비한다.
+// 실행: 범위 밖·양 끝 값과, 미설정 Config에서의 생성을 시도한다.
+// 기대 결과: 범위 밖과 미설정은 InvalidConfig로 거부되고 양 끝 값은 허용된다.
+#[test]
+fn base_market_grace_period_must_be_within_configured_bounds() {
+    let f = F::new();
+    let mut p = f.params.clone();
+    for grace in [599, 30 * 86_400 + 1] {
+        p.grace_period = grace;
+        assert_eq!(
+            f.client().try_create_market(&MarketRequest::from(&p)),
+            Err(Ok(Error::InvalidConfig.into()))
+        );
+    }
+    for (i, grace) in [600, 30 * 86_400].into_iter().enumerate() {
+        p.grace_period = grace;
+        p.apr = 1200 + i as u32;
+        let (market, _) = f.client().create_market(&MarketRequest::from(&p));
+        assert_eq!(
+            MarketClient::new(&f.e, &market).liquidation_opens_at(),
+            p.maturity + grace
+        );
+    }
+
+    // 범위가 0~0인 미설정 Config에서는 유예 기간 0도 범위 안으로 보이므로 별도로 거부해야 함
+    let unset = F::build(false);
+    let mut p = unset.params.clone();
+    for grace in [0, 86_400] {
+        p.grace_period = grace;
+        assert_eq!(
+            unset.client().try_create_market(&MarketRequest::from(&p)),
+            Err(Ok(Error::InvalidConfig.into()))
+        );
+    }
+}
+
+// [유형: 할인과 청산 LTV]
+// 검증 대상: 청산 LTV와 할인의 합이 10,000bps를 넘으면 생성할 수 없다.
+// 사전 조건: 청산 LTV 9,500bps 마켓 조건을 준비한다.
+// 실행: 담보 할인을 501bps와 500bps로 바꿔 생성한다.
+// 기대 결과: 501bps는 거부되고 500bps는 허용된다.
+#[test]
+fn discount_plus_liquidation_ltv_must_not_exceed_full_value() {
+    let f = F::new();
+    let mut profile = f.config().collateral_profile(&f.params.collateral).unwrap();
+    profile.liquidation_discount_bps = 501;
+    f.config().set_collateral(&f.params.collateral, &profile);
+    assert_eq!(
+        f.client()
+            .try_create_market(&MarketRequest::from(&f.params)),
+        Err(Ok(Error::InvalidConfig.into()))
+    );
+    profile.liquidation_discount_bps = 500;
+    f.config().set_collateral(&f.params.collateral, &profile);
+    let (market, _) = f.client().create_market(&MarketRequest::from(&f.params));
+    assert_eq!(
+        MarketClient::new(&f.e, &market)
+            .config()
+            .params
+            .liquidation_discount_bps,
+        500
+    );
+}
+
+// [유형: 재담보 상속]
+// 검증 대상: 재담보 마켓은 유예 기간을 0으로 받아 하위 마켓의 기한과 할인을 3단계까지 물려받는다.
+// 사전 조건: 기초 마켓 생성 뒤 Config의 우선 기간·담보 할인을 바꾼다.
+// 실행: 0이 아닌 유예 기간으로 2단계를 시도한 뒤 2·3단계를 만든다.
+// 기대 결과: 0이 아니면 거부되고, 2·3단계는 바뀐 Config가 아니라 기초 마켓 값을 쓴다.
+#[test]
+fn repledge_markets_inherit_lower_liquidation_terms() {
+    let f = F::new();
+    let mut base = f.params.clone();
+    base.grace_period = 2 * 86_400;
+    let mut p2 = f.repledge(&base);
+    f.config().set_lender_priority_period(&3_600);
+    let mut profile = f.config().collateral_profile(&base.collateral).unwrap();
+    profile.liquidation_discount_bps = 400;
+    f.config().set_collateral(&base.collateral, &profile);
+
+    p2.grace_period = 2 * 86_400;
+    assert_eq!(
+        f.client().try_create_market(&MarketRequest::from(&p2)),
+        Err(Ok(Error::InvalidConfig.into()))
+    );
+    p2.grace_period = 0;
+    let p3 = f.repledge(&p2);
+    let (m3, _) = f.client().create_market(&MarketRequest::from(&p3));
+    let m2 = f
+        .client()
+        .share_market(&p3.collateral)
+        .expect("level 2 market");
+    for market in [m2, m3.clone()] {
+        let m = MarketClient::new(&f.e, &market);
+        let t = m.config().params;
+        assert_eq!(
+            (
+                t.grace_period,
+                t.lender_priority_period,
+                t.liquidation_discount_bps
+            ),
+            (2 * 86_400, 86_400, 200)
+        );
+        assert_eq!(m.liquidation_opens_at(), base.maturity + 2 * 86_400);
+        assert_eq!(m.public_liquidation_opens_at(), base.maturity + 3 * 86_400);
+    }
+    assert_eq!(f.client().depth_of(&m3), 3);
 }

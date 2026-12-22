@@ -22,7 +22,7 @@ pub struct AssetConfig {
     // 재담보 깊이: 기초 자산은 0, 첫 시장·지분은 1
     pub depth: u32,
 }
-// 시장 생성 입력 10개. 어댑터·일수 기준은 ProtocolConfig에서 공급한다.
+// 시장 생성 입력 11개. 어댑터·일수 기준·우선 기간·청산 할인율은 ProtocolConfig에서 공급한다.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MarketParams {
@@ -41,8 +41,11 @@ pub struct MarketParams {
     pub collateral_market: Option<Address>,
     // 지정 차입자. None이면 첫 성공 차입자로 고정. 자격 검사는 매번 적용.
     pub designated_borrower: Option<Address>,
+    // 만기 후 청산이 열리기까지의 초. 기초 마켓은 ProtocolConfig 범위 안에서 고르고,
+    // 재담보 마켓은 0을 넘겨 하위 마켓의 값을 물려받는다.
+    pub grace_period: u64,
 }
-// 기존 Rust 호출부의 타입 별칭. 생성 요청은 위 10개 필드만 사용한다.
+// 기존 Rust 호출부의 타입 별칭. 생성 요청은 위 11개 필드만 사용한다.
 pub type MarketRequest = MarketParams;
 
 // LendingVault가 Market 역호출 없이 현재 채권과 수수료를 계산하는 배포 고정 조건.
@@ -60,6 +63,8 @@ pub struct CollateralProfile {
     pub collateral_vault_factory: Address,
     pub price_adapter: Address,
     pub participants: Address,
+    // 청산인이 만기 채무를 넘어 받을 수 있는 담보 할인(bps). 1~MAX_LIQUIDATION_DISCOUNT_BPS
+    pub liquidation_discount_bps: u32,
     // NAV 진입 정책은 동일 기초 담보의 nav_policy에서 별도 관리한다.
 }
 #[contracttype]
@@ -92,7 +97,18 @@ pub struct ProtocolPolicy {
     pub fee_recipient: Option<Address>,
     pub max_rehypothecation_depth: u32,
     pub revision: u64,
+    // 기초 마켓이 고를 수 있는 유예 기간의 범위(초). max 0은 설정 전이므로 신규 생성 불가.
+    pub min_grace_period: u64,
+    pub max_grace_period: u64,
+    // 유예 기간 뒤 대여자만 만기 청산할 수 있는 기간(초). 0이면 우선 기간 없음
+    pub lender_priority_period: u64,
 }
+// 청산 할인율 상한: 15%
+pub const MAX_LIQUIDATION_DISCOUNT_BPS: u32 = 1_500;
+// 유예 기간 하한: 10분. 상환은 만기에 열리므로 차입자가 청산 전 상환할 수 있는 최소 시간임
+pub const GRACE_PERIOD_FLOOR: u64 = 600;
+// 유예 기간과 대여자 우선 기간의 상한: 30일
+pub const MAX_PERIOD: u64 = 30 * 86_400;
 #[contractclient(name = "ProtocolConfigClient")]
 pub trait ProtocolConfiguration {
     fn nav_policy(e: Env, collateral: Address) -> Option<NavPolicy>;
@@ -129,12 +145,37 @@ pub struct MarketTerms {
     pub borrow_ltv: u32,
     // 고정 청산 임계값(bps). 차입 한도보다 크고 10,000 이하임
     pub liquidation_ltv: u32,
+    // 만기 후 청산이 열리기까지의 초. 재담보 마켓은 하위 마켓 값과 같음
+    pub grace_period: u64,
+    // 유예 기간 뒤 대여자만 만기 청산할 수 있는 초. 재담보 마켓은 하위 마켓 값과 같음
+    pub lender_priority_period: u64,
+    // 청산 할인(bps). 기초 마켓은 담보 프로필에서, 재담보 마켓은 하위 마켓에서 복사함
+    pub liquidation_discount_bps: u32,
 }
 impl MarketTerms {
     pub fn valid_ltv(&self) -> bool {
         self.borrow_ltv > 0
             && self.borrow_ltv < self.liquidation_ltv
             && self.liquidation_ltv <= 10_000
+    }
+    // 생성 시 고정하는 청산 조건의 범위. 할인 뒤에도 담보 가치가 부채 이상이어야 하고,
+    // 두 기한의 합이 u64를 넘지 않아야 함
+    pub fn valid_liquidation_terms(&self) -> bool {
+        self.liquidation_discount_bps > 0
+            && self.liquidation_discount_bps <= MAX_LIQUIDATION_DISCOUNT_BPS
+            && self.liquidation_ltv as u64 + self.liquidation_discount_bps as u64 <= 10_000
+            && self.grace_period <= MAX_PERIOD
+            && self.lender_priority_period <= MAX_PERIOD
+            && self.public_liquidation_opens_at().is_some()
+    }
+    // 대여자가 미상환 채무를 만기 청산할 수 있는 시각: 만기 + 유예 기간
+    pub fn liquidation_opens_at(&self) -> Option<u64> {
+        self.maturity.checked_add(self.grace_period)
+    }
+    // 누구나 미상환 채무를 만기 청산할 수 있는 시각: 유예 종료 + 대여자 우선 기간
+    pub fn public_liquidation_opens_at(&self) -> Option<u64> {
+        self.liquidation_opens_at()?
+            .checked_add(self.lender_priority_period)
     }
 }
 
@@ -161,6 +202,7 @@ impl From<&MarketTerms> for MarketRequest {
             apr: p.apr,
             collateral_market: p.collateral_market.clone(),
             designated_borrower: p.designated_borrower.clone(),
+            grace_period: p.grace_period,
         }
     }
 }
@@ -477,6 +519,10 @@ pub trait Market {
     // 실제 담보 잔고를 동기화한 뒤 부족 여부를 이벤트로 알린다.
     fn check_margin(e: Env, holder: Address);
     fn liquidation_status(e: Env, holder: Address) -> LiquidationStatus;
+    // 대여자가 미상환 채무를 만기 청산할 수 있는 시각
+    fn liquidation_opens_at(e: Env) -> u64;
+    // 누구나 미상환 채무를 만기 청산할 수 있는 시각
+    fn public_liquidation_opens_at(e: Env) -> u64;
     // 지분 직접 보유 또는 본인의 지분 볼트 보유를 통해 현재 청구권자인지 확인한다.
     fn is_claimant(e: Env, who: Address) -> bool;
 }

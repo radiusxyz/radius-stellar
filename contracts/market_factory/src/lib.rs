@@ -237,6 +237,34 @@ impl MarketFactory {
                 && lending.min_debt > 0,
             Error::InvalidConfig,
         );
+        // 청산 기한과 할인율. 기초 마켓은 요청한 유예 기간과 Config의 우선 기간·담보 할인을 쓰고,
+        // 재담보 마켓은 하위 마켓 값을 그대로 물려받아 한 담보 체인이 같은 청산 조건을 유지한다.
+        let (grace_period, lender_priority_period, liquidation_discount_bps) =
+            match &request.collateral_market {
+                None => {
+                    require(
+                        &e,
+                        policy.max_grace_period > 0
+                            && request.grace_period >= policy.min_grace_period
+                            && request.grace_period <= policy.max_grace_period,
+                        Error::InvalidConfig,
+                    );
+                    (
+                        request.grace_period,
+                        policy.lender_priority_period,
+                        profile.liquidation_discount_bps,
+                    )
+                }
+                Some(lower) => {
+                    require(&e, request.grace_period == 0, Error::InvalidConfig);
+                    let l = MarketClient::new(&e, lower).config().params;
+                    (
+                        l.grace_period,
+                        l.lender_priority_period,
+                        l.liquidation_discount_bps,
+                    )
+                }
+            };
         let params = MarketTerms {
             lender: request.lender,
             collateral: request.collateral,
@@ -250,6 +278,9 @@ impl MarketFactory {
             borrow_ltv: request.borrow_ltv,
             liquidation_ltv: request.liquidation_ltv,
             min_first_draw_bps: request.min_first_draw_bps,
+            grace_period,
+            lender_priority_period,
+            liquidation_discount_bps,
         };
         // 가격 평가는 대출 시 수행한다. 여기서 quote를 호출하면 Adapter → Factory 재진입이 발생한다.
         let registry = addr(&e, Key::Registry);
@@ -283,6 +314,7 @@ impl MarketFactory {
                 && policy.max_term > 0
                 && params.maturity - e.ledger().timestamp() <= policy.max_term
                 && params.valid_ltv()
+                && params.valid_liquidation_terms()
                 && params.borrow_ltv <= ltv
                 && params.min_first_draw_bps > 0
                 && params.min_first_draw_bps <= 10000
