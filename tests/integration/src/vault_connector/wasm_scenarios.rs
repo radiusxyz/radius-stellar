@@ -39,14 +39,9 @@ mod scenarios {
             &params.maturity,
         );
         let d = Address::generate(&f.e);
-        token::StellarAssetClient::new(&f.e, &f.coll).set_authorized(&d, &true);
+        // 최상위 대여자는 현금 SAC 승인만 받고 담보 승인과 KYC/KYB 기록 없이 대여함
         let cash = token::StellarAssetClient::new(&f.e, &f.cash);
         cash.set_authorized(&d, &true);
-        // 새 대여자도 현금 자산의 KYC 기록을 별도로 준비한다.
-        let permission = ParticipantRegistryClient::new(&f.e, &f.registry).permission_adapter();
-        let kyc = radius_permission_adapter::PermissionAdapterClient::new(&f.e, &permission);
-        kyc.set_approval(&d, &f.cash, &u64::MAX);
-        kyc.set_approval(&d, &f.coll, &u64::MAX);
         cash.mint(&d, &100000);
         params.collateral = lv2.clone();
         params.collateral_market =

@@ -40,7 +40,7 @@ impl Dependencies {
         e.storage().instance().get(&"nav_price").unwrap()
     }
     // 실제 Registry와 같은 진입 오류를 반환하는 검사 대역이다.
-    pub fn can_enter(e: Env, participant: Address, asset: Address) -> Result<(), Error> {
+    pub fn can_borrow(e: Env, participant: Address, asset: Address) -> Result<(), Error> {
         if Self::openings_paused(e.clone()) {
             return Err(Error::Paused);
         }

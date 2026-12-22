@@ -268,12 +268,9 @@ for limit in 9200 8500 7800; do
 done
 for role in lender borrower; do
     user=$(jq -r --arg role "$role" '.accounts[$role]' <<<"$book")
-    for name in cash collateral usdm1; do
-        label=$name
-        if [[ $name == usdm1 ]]; then label="cash-usdm1"; fi
-        invoke "permission-$role-$label" permission_adapter set_approval \
-            --participant "$user" --asset "$(contract_id "$name")" --valid_until 18446744073709551615
-    done
+    # 두 계정 모두 차입자로 전환할 수 있도록 담보 승인만 준비함
+    invoke "permission-$role-collateral" permission_adapter set_approval \
+        --participant "$user" --asset "$collateral" --valid_until 18446744073709551615
 done
 invoke approve-factory market_registry bootstrap_factory --factory "$factory"
 jq . <<<"$book" > "$state.tmp"

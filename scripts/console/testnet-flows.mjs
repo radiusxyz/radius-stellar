@@ -80,8 +80,9 @@ async function act(name,m,action,extra={}){if(action==='repay')await waitUntil(n
 async function market(name,opts={}){return step(`market:${name}`,()=>e.createMarket({label:`실거래 검증 · ${name}`,duration:'3600',...opts}));}
 async function funded(name,m,principal='80',collateral='100'){
   await act(`${name}:cash`,m,'deposit_cash',{amount:'100'});
-  await act(`${name}:collateral`,m,'deposit_collateral',{amount:collateral});
-  await act(`${name}:open`,m,'open',{amount:collateral,principal});
+  // 이전 실행에서 사전 예치를 완료한 경우에만 그 자유 담보를 재사용함
+  const deposit_amount=Object.hasOwn(r.done,`${name}:collateral`)?'0':collateral;
+  await act(`${name}:open`,m,'open',{deposit_amount,amount:collateral,principal});
 }
 async function waitUntil(name,target){
   await step(`wait:${name}`,async()=>{while(true){const ledger=await e.rpc.getLatestLedger();const now=Number(ledger.closeTime);if(now>=Number(target))return {ledger:ledger.sequence,time:now};log(`${name}: 원장 시간 대기 ${Number(target)-now}초`);await delay(Math.min(15000,(Number(target)-now)*1000));}});

@@ -1,6 +1,6 @@
 #![no_std]
 
-// 참여 자격은 SAC 승인과 별도 KYC 온체인 기록을 모두 만족해야 한다.
+// 대여는 현금 SAC 승인, 차입은 기초 담보 SAC 승인과 별도 KYC/KYB 기록을 요구함
 // 관리자의 신규 개시 중지와 참여자의 대리인 등록을 별도로 관리한다.
 
 use radius_repo_types::{
@@ -28,6 +28,14 @@ pub struct DelegateSet {
     pub agent: Address,
     pub allowed: bool,
 }
+fn sac_authorized(e: &Env, who: &Address, asset: &Address) -> bool {
+    asset.executable() == Some(Executable::StellarAsset)
+        && matches!(
+            token::StellarAssetClient::new(e, asset).try_authorized(who),
+            Ok(Ok(true))
+        )
+}
+
 #[contract]
 pub struct ParticipantRegistry;
 #[contractimpl]
@@ -49,8 +57,27 @@ impl ParticipantRegistry {
         e.storage().instance().set(&Key::Paused, &false);
         bump(&e);
     }
-    // 신규 진입 전용 검사. 중지와 자격 부족을 구분하고 상환·인출에는 적용하지 않는다.
+    // 마켓의 현금 자산 등록 여부는 Factory에서 검사함. 지분 수령은 개설 중지와 별개임
+    pub fn is_lender_eligible(e: Env, lender: Address, cash: Address) -> bool {
+        bump(&e);
+        sac_authorized(&e, &lender, &cash)
+    }
+    // 신규 마켓 생성 시 대여자의 현금 SAC만 확인하며 PermissionAdapter를 호출하지 않음
+    pub fn can_lend(e: Env, lender: Address, cash: Address) -> Result<(), Error> {
+        if Self::openings_paused(e.clone()) {
+            return Err(Error::Paused);
+        }
+        if !Self::is_lender_eligible(e, lender, cash) {
+            return Err(Error::Ineligible);
+        }
+        Ok(())
+    }
+    // 기존 호출자의 자격 요건은 차입과 동일하게 유지함
     pub fn can_enter(e: Env, participant: Address, asset: Address) -> Result<(), Error> {
+        Self::can_borrow(e, participant, asset)
+    }
+    // 지정 차입자와 최초·추가 차입은 항상 기초 담보 SAC와 KYC/KYB를 함께 검사함
+    pub fn can_borrow(e: Env, participant: Address, asset: Address) -> Result<(), Error> {
         if Self::openings_paused(e.clone()) {
             return Err(Error::Paused);
         }
@@ -71,14 +98,7 @@ impl ParticipantRegistry {
                 None => return false,
             }
         };
-        if base.executable() != Some(Executable::StellarAsset) {
-            return false;
-        }
-        // 발행자의 자산 보유 승인과 외부 KYC 기록은 별도 조건이다.
-        if !matches!(
-            token::StellarAssetClient::new(&e, &base).try_authorized(&who),
-            Ok(Ok(true))
-        ) {
+        if !sac_authorized(&e, &who, &base) {
             return false;
         }
         let adapter = Self::permission_adapter(e.clone());

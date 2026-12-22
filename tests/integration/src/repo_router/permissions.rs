@@ -1,37 +1,49 @@
 //! 개설 중지, 서명 권한 및 발행사·KYC 승인 변경의 영향을 검증함
 
 use super::*;
+use crate::test::snapshot::snapshot;
 
-// [유형: 실제 계약 혼합 통합]
-// 검증 대상: 신규 개시 중지 중에도 기존 채무 상환과 자유 담보 인출이 가능한지 확인한다.
-// 사전 조건: 기존 포지션을 개시한 뒤 Registry의 신규 개시를 중지한다.
-// 실행: 새 개시를 시도하고 기존 포지션의 상환·자유 담보 인출을 실행한다.
-// 기대 결과: 새 대출만 거부되고 기존 거래의 종료 경로는 유지된다.
+// 만기 전에 개설 중지 효과만 분리해 검증함. 같은 입력이 중지 해제 후 성공해야 함
 #[test]
 fn pause_blocks_opening_but_not_repayment_withdrawal() {
-    let f = F::new();
-    f.open();
-    ParticipantRegistryClient::new(&f.e, &f.registry).pause_openings(&true);
-    f.e.ledger().set_timestamp(
-        f.e.ledger()
-            .timestamp()
-            .max(f.market().config().params.maturity),
-    );
-    f.market().repay(&f.a, &f.a);
-    RepoRouterClient::new(&f.e, &f.router).withdraw(&f.a, &f.m, &10000);
-    assert!(RepoRouterClient::new(&f.e, &f.router)
-        .try_open(&f.a, &f.m, &10000, &10000, &9000, &(1000 + 30 * DAY))
+    let f = F::wasm();
+    let registry = ParticipantRegistryClient::new(&f.e, &f.registry);
+    let router = RepoRouterClient::new(&f.e, &f.router);
+    let maturity = f.market().config().params.maturity;
+    let initial = token::Client::new(&f.e, &f.coll).balance(&f.a);
+    registry.pause_openings(&true);
+    let before = snapshot(&f);
+    assert!(router
+        .try_open(&f.a, &f.m, &10000, &10000, &9000, &maturity)
         .is_err());
+    assert_eq!(snapshot(&f), before);
+    registry.pause_openings(&false);
+    f.open();
+
+    // 중지를 다시 걸면 최초 개설과 마찬가지로 추가 차입도 차단함
+    registry.pause_openings(&true);
+    let opened = snapshot(&f);
+    assert!(router.try_open(&f.a, &f.m, &0, &0, &50, &maturity).is_err());
+    assert_eq!(snapshot(&f), opened);
+    registry.pause_openings(&false);
+    router.open(&f.a, &f.m, &0, &0, &50, &maturity);
+    registry.pause_openings(&true);
+    f.e.ledger().set_timestamp(maturity);
+    f.market().repay(&f.a, &f.a);
+    router.withdraw(&f.a, &f.m, &10000);
+    assert_eq!(f.market().debtOf(&f.a), 0);
+    assert_eq!(token::Client::new(&f.e, &f.coll).balance(&f.a), initial);
+    assert!(registry.openings_paused());
 }
 
-// [유형: 실제 계약 혼합 통합 · 권한]
+// [유형: 전체 WASM · 권한]
 // 검증 대상: 차입자 서명 호출 트리를 검사하고 Router를 우회한 직접 개시를 거부한다.
 // 사전 조건: 차입자의 승인 대역을 제한해 실제 호출 트리와 비교한다.
 // 실행: 직접 Market 개시 및 불완전한 승인을 시도한 뒤 정확한 Router 승인 트리를 제공한다.
 // 기대 결과: 고정 Router와 보유자 동의를 우회하지 못하며 올바른 호출 트리만 성공한다.
 #[test]
 fn exact_borrower_tree_and_router_bypass_rejection() {
-    let f = F::new();
+    let f = F::wasm();
     f.e.mock_auths(&[]);
     assert!(f.market().try_open_position(&f.a, &10000, &9000).is_err());
     let token = MockAuthInvoke {
@@ -67,10 +79,18 @@ fn exact_borrower_tree_and_router_bypass_rejection() {
         args: (&f.a, &f.m, 10000i128, 10000i128, 9000i128, 1000 + 30 * DAY).into_val(&f.e),
         sub_invokes: &calls,
     };
-    f.e.mock_auths(&[MockAuth {
+    let approved = [MockAuth {
         address: &f.a,
         invoke: &root,
-    }]);
+    }];
+    // 서명한 원금과 다른 금액으로 개설할 수 없으며 이후 원래 요청은 한 번의 승인으로 성공함
+    let before = snapshot(&f);
+    f.e.mock_auths(&approved);
+    assert!(RepoRouterClient::new(&f.e, &f.router)
+        .try_open(&f.a, &f.m, &10000, &10000, &8999, &(1000 + 30 * DAY))
+        .is_err());
+    assert_eq!(snapshot(&f), before);
+    f.e.mock_auths(&approved);
     f.open();
     assert_eq!(f.e.auths().len(), 1);
     assert_eq!(f.e.auths()[0].0, f.a);

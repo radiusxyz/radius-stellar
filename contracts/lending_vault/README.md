@@ -71,7 +71,7 @@ convert_to_assets(shares)
 ## 진입·출구
 
 - 예치·mint의 from·receiver는 고정 lender입니다. 대리 operator는 별도 승인과 현금 allowance가 필요합니다.
-- 지분 수령에는 Factory의 `can_receive` 정책을 적용합니다. 일반적인 신규 진입 `can_enter` 호출과 구분합니다.
+- 지분 수령에는 Factory의 `can_receive`를 적용함. 해당 마켓의 고정 대여자에게는 현금 SAC 승인만 요구함. 이 지분을 다른 마켓의 담보로 차입하면 기초 담보 SAC 승인과 KYC/KYB를 다시 검사함
 - 정확한 만기부터 예치·mint는 `Matured`로 거부하고 최대 예치·발행량은 0입니다. 저장된 maturity를 사용하므로 Market 역호출이 없습니다.
 - 예치·mint는 PriceFeedAdapter의 최신 양수 NAV와 floor를 검사합니다. 상위 단계는 최하단 NAV 정책을 상속합니다. RepoMarket도 매 차입에서 같은 정책을 검사합니다.
 - 출금·환매는 NAV 게이트와 만기 제한 없이 유휴 현금·지분·승인·실제 송금 조건을 적용합니다. 상환·담보 보충도 NAV 장애 때문에 막지 않습니다.

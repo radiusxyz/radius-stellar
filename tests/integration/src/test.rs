@@ -272,7 +272,7 @@ impl F {
             // 로컬 테스트용 KYC 기록. 실제 공급자 API 연결을 의미하지 않는다.
             let kyc = radius_permission_adapter::PermissionAdapterClient::new(&e, &permission);
             kyc.set_approval(who, &coll, &u64::MAX);
-            kyc.set_approval(who, &cash, &u64::MAX);
+            // 대여 자산에는 별도 승인 기록을 만들지 않음
             // Vault Connector 01의 보유자 a도 여기에서 담보 SAC 승인을 받음
             ca.set_authorized(who, &true);
             ua.set_authorized(who, &true);

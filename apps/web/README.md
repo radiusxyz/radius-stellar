@@ -12,32 +12,57 @@ LendingVault의 현금·청구권·지분, CollateralVault의 실제 잔고·자
 npm ci
 npm --prefix apps/web ci
 make protocol-build
+export CONSOLE_DIRECTORY="$PWD/out/console-current-v3"
+export CONSOLE_BOOTSTRAP_CONFIG="$PWD/out/bootstrap.json"
+# 루트 README의 Testnet console 절에 따라 실제 SEP-40 설정을 먼저 준비함
 npm run console:bootstrap
 npm run console
 ```
 
 브라우저에서 `http://127.0.0.1:4321`을 엽니다. 기본 시장은 예치 전 상태입니다.
-현금 예치 100 → 담보 예치 100 → 개시(담보 100, 원금 90) → 전액 상환 → 담보 인출을 순서대로 실행합니다.
+대여자 현금 예치 100 → 개시(신규 예치량 100, 잠금량 100, 원금 80) → 전액 상환 → 담보 인출을 순서대로 실행합니다.
 별도 DepositVault는 없으며, 현금은 LendingVault에, 담보는 CollateralVault에 예치합니다.
 
 `console:bootstrap`은 Friendbot 자금 공급, 발행자 플래그, trustline·보유 승인,
-mock 자산 지급, 9종 WASM 업로드, 공용 6개 배포, 시장·현금 볼트·담보 볼트 생성을 수행합니다.
-가격은 명시적 Fixed 1:1입니다. 실자산 오라클 가격이 아닙니다.
-검증 계정 키는 gitignore 대상 `out/console/keys.json`에 권한 0600으로 저장합니다.
-공개 주소와 거래 기록은 `out/console/state.json`에 있습니다. 키 파일을 공유하지 마세요.
+mock 자산 지급, 13종 WASM 업로드, 공용 컨트랙트 10개 배포, 시장·현금 볼트·담보 볼트 생성을 수행합니다.
+기본 평가는 고정 1대1이며 신규 현금 예치와 차입에는 별도 NAV 검사가 적용됩니다.
+검증 계정 키는 gitignore 대상 `$CONSOLE_DIRECTORY/keys.json`에 권한 0600으로 저장합니다.
+공개 주소와 거래 기록은 `$CONSOLE_DIRECTORY/state.json`에 있습니다. 키 파일을 공유하지 마세요.
 이 서버는 localhost 전용이며 임의 컨트랙트 호출 API를 제공하지 않습니다.
+
+## 한 거래로 개설하기
+
+대여자의 현금 공급과 볼트 배포·승인은 개설 전 준비 단계임. 보유자는 4단계 Repo 개시에서 아래 값을 한 번에 입력함
+
+| 필드 | 의미 | 신규 담보만 | 혼합 | 기존 담보만 |
+| --- | --- | ---: | ---: | ---: |
+| `deposit_amount` | 지갑에서 새로 예치할 담보 | 100 | 50 | 0 |
+| `amount` | 이번 마켓에 잠글 담보 | 100 | 100 | 100 |
+| `principal` | 지급받을 원금 | 80 | 80 | 80 |
+
+- 신규 예치량 생략 시 0으로 처리함. 지분 담보는 해당 마켓의 소수점 정밀도를 따름
+- 기존 자유 담보와 신규 예치량의 합이 잠금량 이상이어야 함. 단독 예치 `deposit_collateral`은 선택 사항임
+- 개설 거래가 실패하면 같은 거래 안의 예치·잠금·지급이 취소됨. 앞서 별도로 예치한 담보는 유지됨
+- 기본 서명은 콘솔 테스트 키를 사용함. 외부 지갑으로 서명할 때는 콘솔이 지원하는 지갑에서 마켓 보유자와 동일한 Testnet 계정을 사용해야 함
+- 외부 지갑에서 서명을 거절하면 콘솔 키로 대신 서명하지 않음
+
+### 실제 Stellar Wallet 서명 요청 1회 확인
+
+- 상태는 검증 대기 중이며 지갑 연결 방식은 추후 결정함
+- 지갑 연결 동의는 제외하고 보유자가 예치·잠금·차입을 한 번에 승인할 때 거래 서명 요청이 1회인지 확인함
+- 제출 후 콘솔 해시와 Testnet 거래 해시가 일치하고 해당 거래에 보유자 서명 1개와 `RepoRouter.open` 오퍼레이션 1개가 있는지 확인함
+- 실제 지갑의 서명 요청 횟수와 거래 해시를 함께 기록함. 테스트 키나 지갑 대역의 결과만으로 완료 처리하지 않음
 
 ## CLI 실행
 
 웹 서버를 Ctrl+C로 종료한 뒤 사용합니다. 같은 상태 파일과 계정 sequence를 공유하므로
-서버와 CLI는 동시에 실행할 수 없습니다. CLI 수량은 토큰 표시 단위(최대 소수점 7자리)입니다.
+서버와 CLI는 동시에 실행할 수 없습니다. CLI 수량은 토큰 표시 단위이며 mock 자산은 소수점 7자리, 지분은 마켓별 정밀도를 따릅니다.
 
 ```bash
 node scripts/console/cli.mjs status
 node scripts/console/cli.mjs snapshot
 node scripts/console/cli.mjs action '{"action":"deposit_cash","amount":"100"}'
-node scripts/console/cli.mjs action '{"action":"deposit_collateral","amount":"100"}'
-node scripts/console/cli.mjs action '{"action":"open","amount":"100","principal":"90"}'
+node scripts/console/cli.mjs action '{"action":"open","deposit_amount":"100","amount":"100","principal":"80"}'
 node scripts/console/cli.mjs action '{"action":"repay"}'
 node scripts/console/cli.mjs action '{"action":"withdraw_collateral","amount":"100"}'
 ```
@@ -54,7 +79,7 @@ node scripts/console/cli.mjs recheck <거래해시>
 부도는 실제 만기 또는 보충 기한을 기다려야 합니다. 테스트처럼 시간을 강제로 이동하지 않습니다.
 거래가 미확정이면 `recheck`로 확정 여부를 먼저 확인하고 재제출을 피하세요.
 화면의 전후 잔액은 여러 RPC 조회로 얻으므로 단일 원장 시점의 원자적 스냅샷은 아닙니다.
-조회 실패를 잔액 0으로 표시하지 않습니다. 외부 지갑의 거래는 이 서버의 거래 목록에 포함하지 않습니다.
+조회 실패를 잔액 0으로 표시하지 않습니다. 이 서버를 통해 외부 지갑으로 서명하고 제출한 개설 거래는 목록에 기록함. 콘솔 밖에서 직접 제출한 거래는 수집하지 않음
 
 재담보는 새 시장의 담보로 기존 시장의 LendingVault를 선택하고 기존 대여자를 보유자로 지정합니다.
 동결·회수는 mock RCOLL 기초 담보 볼트에만 적용합니다. 여러 시장이 같은 볼트를 공유하면 함께 영향을 받습니다.
@@ -65,9 +90,13 @@ node scripts/console/cli.mjs recheck <거래해시>
 npm run console:test
 npm run build:web
 node scripts/console/ui-check.mjs
+# 기본 마켓 1개만 준비된 검증 전용 v3 환경에서 실행함. Testnet mock 자산이 실제로 이동함
+node scripts/console/verify-open.mjs
 # 별도 시장을 만들고 실제 Testnet 자산을 이동하는 검증
 node scripts/console/smoke.mjs
 ```
 
-UI 검사는 설치된 Chrome과 fixture로 수행합니다. 실제 거래 검증은 smoke 명령으로 구분합니다.
+`verify-open.mjs`는 대여자 현금 100을 공급한 뒤 로컬 테스트 키로 100 RCOLL을 예치·잠금하고 80 RCASH를 차입함. 개설 해시의 원장 거래 본문, 보유자 서명, Router 호출, 전후 잔액과 할당을 확인해 `$CONSOLE_DIRECTORY/verify-open.json`으로 저장함. 상환은 별도이며 재실행 시 성공한 개설을 반복하지 않음
+
+UI 검사는 설치된 Chrome과 지갑 대역으로 수행함. 실제 확장 프로그램 팝업은 수동 확인 대상임. 실제 거래 검증은 smoke 명령으로 구분합니다.
 Testnet 초기화 후 기존 배포는 유효하지 않을 수 있습니다. 기존 키·기록을 보존한 후 새 검증 환경을 준비해야 합니다.

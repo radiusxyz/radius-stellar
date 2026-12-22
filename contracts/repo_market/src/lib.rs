@@ -237,7 +237,7 @@ impl RepoMarket {
         );
         require(&e, principal > 0 && collateral > 0, Error::InvalidAmount);
         let r = RegistryClient::new(&e, &c.registry);
-        r.can_enter(&holder, &c.params.collateral);
+        r.can_borrow(&holder, &c.params.collateral);
         require(&e, !is_matured(&e, &c), Error::Maturity);
         // 예치 이후 NAV가 악화되어도 첫 차입과 추가 차입을 모두 막는다.
         require(&e, nav_above_floor(&e, &c), Error::NavUnavailable);

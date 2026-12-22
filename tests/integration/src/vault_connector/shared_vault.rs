@@ -84,7 +84,7 @@ fn unhealthy_withdraw_rolls_back_but_partial_top_up_succeeds() {
 }
 
 // 준비. 개설 후 담보 가격 피드의 응답을 제거함
-// 실행. 담보 보충과 인출을 시도하고 만기에는 개설을 중지한 상태로 전액 상환과 인출을 묶음
+// 실행. 개설을 중지한 뒤 담보 보충과 인출을 시도하고 만기에는 전액 상환과 인출을 묶음
 // 기대 결과. 보충은 허용되고 채무가 남은 인출은 거절되며 전액 상환 후 10,200을 인출함
 #[test]
 fn missing_price_allows_cures_and_debt_free_exit_but_blocks_live_withdraw() {
@@ -96,6 +96,7 @@ fn missing_price_allows_cures_and_debt_free_exit_but_blocks_live_withdraw() {
         &radius_price_adapter::OracleAsset::Stellar(f.coll.clone()),
         &None,
     );
+    ParticipantRegistryClient::new(&f.e, &f.registry).pause_openings(&true);
     r.top_up(&f.a, &f.m, &100, &100);
     r.batch(
         &f.a,
@@ -104,7 +105,6 @@ fn missing_price_allows_cures_and_debt_free_exit_but_blocks_live_withdraw() {
     assert!(r.try_withdraw(&f.a, &f.m, &1).is_err());
     f.e.ledger()
         .set_timestamp(f.market().config().params.maturity);
-    ParticipantRegistryClient::new(&f.e, &f.registry).pause_openings(&true);
     r.batch(
         &f.a,
         &soroban_sdk::vec![&f.e, Repay(f.m.clone()), Withdraw(f.m.clone(), 10200)],

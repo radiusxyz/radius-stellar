@@ -137,9 +137,12 @@ impl MarketFactory {
                 e.storage()
                     .persistent()
                     .extend_ttl(&k, TTL_THRESHOLD, TTL_EXTEND);
-                if recipient == lender && r.is_eligible(&lender, &cash) {
-                    return true;
+                if recipient == lender {
+                    // 현금 승인이 없으면 담보 자격으로 우회할 수 없음
+                    return r.is_lender_eligible(&lender, &cash);
                 }
+            } else {
+                return false;
             }
         }
         if r.is_eligible(&recipient, &cfg.base_asset) {
@@ -244,13 +247,13 @@ impl MarketFactory {
         // [3: Ineligible] 대여자는 현금 SAC 보유 자격만 요구한다.
         // 담보 SAC 보유 승인은 요구하지 않으며, 실제 담보 수령 시 별도로 검사한다.
         // 중지 여부와 대여자의 현금 자격을 Registry에서 함께 검사한다.
-        r.can_enter(&params.lender, &params.asset);
+        r.can_lend(&params.lender, &params.asset);
         // 지정 차입자는 생성 시에도 담보 자격을 확인한다. None이면 생략한다.
         // 이미 확인한 기초 SAC를 전달해 Registry → Factory 재진입을 피한다.
         if let Some(borrower) = &params.designated_borrower {
             // 공통 owner 매핑은 없으므로 동일 주소의 자기 대여를 금지한다.
             require(&e, borrower != &params.lender, Error::InvalidConfig);
-            r.can_enter(borrower, &collateral.base_asset);
+            r.can_borrow(borrower, &collateral.base_asset);
         }
         // [4: Depth] 새 시장 깊이(담보 깊이 + 1)는 함수 앞부분에서 최대 재담보 깊이와 비교했다.
         // [5: InvalidConfig] 아래 시장 조건 중 하나라도 맞지 않으면 생성을 거부한다.

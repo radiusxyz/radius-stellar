@@ -6,7 +6,7 @@
 </defs>
 <rect width="100%" height="100%" fill="#ffffff"/>
 <rect x="24" y="113" width="177" height="72" rx="6" fill="#f4f5f7" stroke="none" stroke-width="3"/>
-<text x="112.5" y="145" font-size="15" font-weight="800" fill="#101318" text-anchor="middle">Participant</text>
+<text x="112.5" y="145" font-size="15" font-weight="800" fill="#101318" text-anchor="middle">Borrower</text>
 <text x="112.5" y="163" font-size="12" font-weight="400" fill="#545d69" text-anchor="middle">Address + base SAC</text>
 <rect x="286" y="32" width="247" height="78" rx="6" fill="#ffffff" stroke="#00838f" stroke-width="3"/>
 <text x="409.5" y="58" font-size="15" font-weight="800" fill="#101318" text-anchor="middle">Stellar Asset Contract</text>
@@ -15,7 +15,7 @@
 <rect x="286" y="188" width="247" height="78" rx="6" fill="#ffffff" stroke="#00838f" stroke-width="3"/>
 <text x="409.5" y="214" font-size="15" font-weight="800" fill="#101318" text-anchor="middle">PermissionAdapter</text>
 <text x="409.5" y="232" font-size="12" font-weight="400" fill="#545d69" text-anchor="middle">is_address_whitelisted</text>
-<text x="409.5" y="248" font-size="12" font-weight="400" fill="#545d69" text-anchor="middle">KYC record exists and is current</text>
+<text x="409.5" y="248" font-size="12" font-weight="400" fill="#545d69" text-anchor="middle">KYC/KYB record is current</text>
 <path d="M201 149 H244 V71 H282" fill="none" stroke="#00838f" stroke-width="2" marker-end="url(#m-teal)"/>
 <path d="M244 149 V227 H282" fill="none" stroke="#00838f" stroke-width="2" marker-end="url(#m-teal)"/>
 <path d="M535 71 H640 V112" fill="none" stroke="#00838f" stroke-width="2" marker-end="url(#m-teal)"/>
@@ -24,7 +24,7 @@
 <text x="640.5" y="145" font-size="15" font-weight="800" fill="#101318" text-anchor="middle">is_eligible</text>
 <text x="640.5" y="163" font-size="12" font-weight="400" fill="#545d69" text-anchor="middle">Both checks pass</text>
 <rect x="786" y="115" width="150" height="68" rx="6" fill="#ffffff" stroke="#0a5cff" stroke-width="3"/>
-<text x="861" y="145" font-size="15" font-weight="800" fill="#101318" text-anchor="middle">can_enter</text>
+<text x="861" y="145" font-size="15" font-weight="800" fill="#101318" text-anchor="middle">can_borrow</text>
 <text x="861" y="163" font-size="12" font-weight="400" fill="#545d69" text-anchor="middle">Entry allowed</text>
 <path d="M722 149 H782" fill="none" stroke="#0a5cff" stroke-width="2" marker-end="url(#m-blue)"/>
 <text x="752" y="138" font-size="12" font-weight="600" fill="#101318" text-anchor="middle" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">true</text>

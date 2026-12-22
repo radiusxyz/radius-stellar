@@ -21,6 +21,16 @@ test('현재 13개 WASM의 배포 및 정책 설정 ABI가 일치한다',()=>{
   const name=modules.find(n=>contracts[n]===id);assert.doesNotThrow(()=>specs[name].funcArgsToScVals(fn,args),fn);
  }
 });
+test('대여에는 현금 KYC를 등록하지 않고 차입에는 기초 담보 승인을 사용한다',()=>{
+ const approvals=policyCalls(contracts,accounts,bootstrapSettings(input)).filter(([, ,fn])=>fn==='set_approval');
+ assert.ok(approvals.some(([,,,a])=>a.participant===accounts.borrower));
+ assert.ok(approvals.every(([,,,a])=>a.asset===contracts.collateral && a.participant!==accounts.issuer));
+ const registry=specs.participant_registry;
+ for(const method of ['is_lender_eligible','can_lend']){
+  assert.doesNotThrow(()=>registry.funcArgsToScVals(method,{lender:accounts.lender,cash:contracts.cash}));
+ }
+ assert.doesNotThrow(()=>registry.funcArgsToScVals('can_borrow',{participant:accounts.borrower,asset:contracts.collateral}));
+});
 test('실제 피드 설정 누락과 최신성·LTV·일수 범위 오류를 배포 전에 거부한다',()=>{
  assert.throws(()=>bootstrapSettings(),/NAV feed/);
  for(const maxAge of [0,59,259201])assert.throws(()=>bootstrapSettings({nav:{...input.nav,maxAge}}));

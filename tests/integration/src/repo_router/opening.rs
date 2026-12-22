@@ -64,13 +64,9 @@ fn three_actual_open_positions_keep_original_tokens_at_the_bottom() {
         &p.maturity,
     );
     let d = Address::generate(&f.e);
-    token::StellarAssetClient::new(&f.e, &f.coll).set_authorized(&d, &true);
+    // 최상위 대여자는 현금 SAC 승인만 받고 담보 승인과 KYC/KYB 기록 없이 대여함
     let u = token::StellarAssetClient::new(&f.e, &f.cash);
     u.set_authorized(&d, &true);
-    let permission = ParticipantRegistryClient::new(&f.e, &f.registry).permission_adapter();
-    let kyc = radius_permission_adapter::PermissionAdapterClient::new(&f.e, &permission);
-    kyc.set_approval(&d, &f.coll, &u64::MAX);
-    kyc.set_approval(&d, &f.cash, &u64::MAX);
     u.mint(&d, &100000);
     p.collateral = lv2.clone();
     p.collateral_market = MarketFactoryClient::new(&f.e, &f.factory).share_market(&p.collateral);

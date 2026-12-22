@@ -323,7 +323,11 @@ pub trait PermissionProvider {
 }
 #[contractclient(name = "RegistryClient")]
 pub trait Registry {
-    // 신규 진입 중지·현재 자격을 함께 검사하며 실패 원인을 유지한다.
+    // 대여자는 현금 SAC, 차입자는 기초 담보 SAC와 별도 승인을 검사함
+    fn can_lend(e: Env, lender: Address, cash: Address) -> Result<(), Error>;
+    fn is_lender_eligible(e: Env, lender: Address, cash: Address) -> bool;
+    fn can_borrow(e: Env, participant: Address, asset: Address) -> Result<(), Error>;
+    // 이전 호출자의 진입 검사는 차입 정책을 유지함
     fn can_enter(e: Env, participant: Address, asset: Address) -> Result<(), Error>;
     // 해당 자산 또는 지분의 기초 SAC에서 보유 승인 상태를 조회한다.
     fn is_eligible(e: Env, who: Address, asset: Address) -> bool;

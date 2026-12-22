@@ -320,9 +320,9 @@
         }
       ],
       "implementation_notes": [
-        "can_enter: pause 검사 후 is_eligible 호출. Paused/Ineligible 구분.",
+        "신규 마켓의 can_lend와 차입 시 can_borrow는 개설 중지를 먼저 검사함. 기존 can_enter는 차입 조건을 유지함",
         "is_eligible은 기초 SAC의 authorized와 PermissionAdapter.is_address_whitelisted가 모두 true일 때 허용함",
-        "대여자는 대출 자산, 차입자는 담보 자산 기준입니다. 기존 자격 조회 경로에도 두 조건을 적용합니다."
+        "대여자의 마켓 생성과 자기 지분 수령에는 현금 SAC 승인만 요구함. 차입자는 기초 담보 SAC 승인과 KYC/KYB 기록을 함께 검사함"
       ],
       "name": "ParticipantRegistry"
     },

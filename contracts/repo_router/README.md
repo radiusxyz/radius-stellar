@@ -2,7 +2,7 @@
 
 개시의 자격·만기·예치·잠금·시장 개시·최종 담보 검사를 한 트랜잭션에 실행합니다.
 
-[구현 구조 HTML](../../docs/protocol-implementation.ko.html) · [전체 검증](../../docs/protocol-validation.json)
+[구현 구조 HTML](../../docs/protocol-implementation.ko.html) · [통합 테스트와 완료 기준](../../tests/integration/src/repo_router/README.md)
 
 ## 공개 인터페이스
 
@@ -10,7 +10,10 @@
 - `top_up(holder, market, deposit_amount, amount)`
 - `withdraw(holder, market, amount)`
 
-승인: 개시·보충: holder 승인 트리.
+- 개설 거래는 보유자가 `open` 호출과 하위 예치·잠금·차입을 함께 승인함. 사전 예치한 자유 담보를 사용할 때는 `deposit_amount`에 0을 전달할 수 있음
+- 최초 및 추가 차입에는 [차입자 자격](../participant_registry/README.md)을 적용함. 현금 대여자 자격은 담보 차입에 사용할 수 없음
+- `top_up`은 미등록 마켓에 `UnknownMarket`, 상환할 포지션이 없으면 `NoPosition`, 포지션이 있으나 담보 볼트를 찾지 못하면 `NoCollateral`을 반환함
+- 개설 중지나 가격 조회 실패 중에도 기존 채무의 보충과 만기 상환이 가능함. 담보가 동결된 상태에서는 상환을 먼저 실행하고 전송 승인 복원 후 인출함. 둘을 같은 배치로 묶으면 인출 실패 시 상환까지 취소됨
 
 ## 검증
 
@@ -19,7 +22,7 @@ make protocol-test
 ```
 
 `integration_tests`에서 실제 컨트랙트와 Factory가 배포한 WASM을 연결합니다.
-9개 전체 WASM 경로도 실행합니다. 네트워크 배포·외부 감사는 별도입니다.
+로컬 WASM 검증과 실제 지갑·발행자 연동 검증은 별도로 진행함
 공통 오류 코드는 [repo_types](../../crates/repo_types/src/lib.rs)를 참고하세요.
 
 고정 설정은 instance storage, 포지션·등록 항목·대리인은 persistent storage를 사용합니다.

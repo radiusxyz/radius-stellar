@@ -22,6 +22,7 @@ enum MockKey {
     Locked,
     Principal,
     HasPosition,
+    MissingVault,
 }
 
 #[contracterror]
@@ -102,7 +103,7 @@ impl MockServices {
         cfg(&e)
     }
     // 실제 Registry와 같은 진입 오류를 반환하는 검사 대역이다.
-    pub fn can_enter(e: Env, participant: Address, asset: Address) -> Result<(), Error> {
+    pub fn can_borrow(e: Env, participant: Address, asset: Address) -> Result<(), Error> {
         if Self::openings_paused(e.clone()) {
             return Err(Error::Paused);
         }
@@ -123,6 +124,9 @@ impl MockServices {
     pub fn vault_of(e: Env, _owner: Address, asset: Address) -> Option<Address> {
         record(&e, "vault_of");
         assert_eq!(asset, cfg(&e).params.collateral);
+        if e.storage().instance().has(&MockKey::MissingVault) {
+            return None;
+        }
         Some(e.current_contract_address())
     }
     pub fn deposit(e: Env, amount: i128) {
@@ -437,6 +441,29 @@ fn mock_missing_position_rejects_top_up() {
     assert_eq!(
         f.router().try_top_up(&f.holder, &f.services, &10, &10),
         Err(Ok(Error::NoPosition.into()))
+    );
+    assert_eq!(f.mock().balances(), (0, 0, 0));
+}
+
+// 포지션은 있지만 정식 볼트 조회가 실패한 경우를 재현함
+#[test]
+fn missing_vault_rejects_top_up_and_batch_before_deposit() {
+    let f = Fixture::new();
+    f.e.as_contract(&f.services, || {
+        f.e.storage().instance().set(&MockKey::MissingVault, &true);
+    });
+    let actions = soroban_sdk::vec![
+        &f.e,
+        BatchAction::Deposit(f.services.clone(), 10),
+        BatchAction::Lock(f.services.clone(), 10)
+    ];
+    assert_eq!(
+        f.router().try_top_up(&f.holder, &f.services, &10, &10),
+        Err(Ok(Error::NoCollateral.into()))
+    );
+    assert_eq!(
+        f.router().try_batch(&f.holder, &actions),
+        Err(Ok(Error::NoCollateral.into()))
     );
     assert_eq!(f.mock().balances(), (0, 0, 0));
 }

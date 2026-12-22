@@ -63,7 +63,7 @@ test-repayment: protocol-build
 	$(INTEGRATION_TEST) test::market_pricing::repayment::
 
 test-permissions: protocol-build
-	$(INTEGRATION_TEST) test::repo_router::permissions::
+	$(INTEGRATION_TEST) -- test::repo_router::permissions:: test::repo_router::eligibility:: test::repo_router::exits::
 
 test-shared-vault: protocol-build
 	$(INTEGRATION_TEST) test::vault_connector::shared_vault::

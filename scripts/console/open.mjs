@@ -1,0 +1,27 @@
+// 콘솔 키와 외부 지갑이 동일한 RepoRouter.open 인자와 서명 정책을 사용함
+import * as S from '@stellar/stellar-sdk';
+import {units} from './amounts.mjs';
+
+export function openArgs(input, market, holder) {
+  const decimals = market.collateralDecimals ?? (market.lowerMarket ? 13 : 7);
+  const deposit = input.deposit_amount === undefined ? '0' : input.deposit_amount;
+  if (typeof deposit !== 'string' && deposit !== 0) throw Error('신규 예치량을 문자열로 입력하세요.');
+  return {
+    holder, market: market.id,
+    deposit_amount: units(deposit, decimals, {allowZero:true}),
+    collateral: units(input.amount, decimals),
+    principal: units(input.principal, market.assetDecimals ?? 7),
+    maturity: BigInt(market.maturity)
+  };
+}
+
+// 외부 지갑이 승인한 거래의 본문, 네트워크, 보유자, 서명 수를 제출 직전에 검사함
+export function verifySignedOpen(unsigned, signedXdr) {
+  const tx = S.TransactionBuilder.fromXDR(signedXdr, S.Networks.TESTNET);
+  if (!(tx instanceof S.Transaction) || !tx.hash().equals(unsigned.hash()))
+    throw Error('준비한 개설 거래와 서명한 거래가 일치하지 않습니다.');
+  if (Number(tx.timeBounds.maxTime) <= Date.now()/1000) throw Error('개설 거래 서명 시간이 만료되었습니다.');
+  if (tx.signatures.length !== 1 || !S.Keypair.fromPublicKey(unsigned.source).verify(tx.hash(),tx.signatures[0].signature()))
+    throw Error('보유자 서명 1개가 필요합니다.');
+  return tx;
+}

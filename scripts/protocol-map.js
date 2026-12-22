@@ -11,8 +11,8 @@ const walkthroughs=[
  step('lending_vault','cash','transfer_from','spender: operator, from: lender, to: LendingVault, amount: A','operator 승인 + 유효한 현금 allowance','한도를 차감하고 현금을 수취한 뒤 receiver에게 해당 LendingVault의 지분 토큰(LV SHARE)을 발행합니다. 이는 Vault의 내부 현금 + 현재 발생 총채무 - 발생 이자 수수료에 대한 비례 청구권이며, operator에게 주는 보상이 아닙니다. 발행 수량은 예치액과 기존 총자산·지분 공급량으로 계산합니다. 실패해도 거래 1의 approve는 되돌아가지 않습니다.',2) ]},
  {title:'Repo 개시',note:'시장·담보 Vault가 이미 생성되고 현금이 공급된 경우입니다. 하나의 원자적 거래이며 조회·검사 중 대표 호출을 표시합니다.',steps:[
  step('user','repo_router','open','holder: H, market: M, deposit_amount: D, collateral: C, principal: P1, maturity: T','holder.require_auth() — 전체 승인 트리','C는 추가 잠금량입니다. 추가 차입은 D=0, C=0으로 기존 담보를 사용할 수 있습니다.'),
- step('repo_router','market_factory','market_info','market: M','공개 조회','해당 Factory가 생성·등록한 시장인지 조회합니다. 이어서 시장의 config()를 읽어 Factory 주소와 담보 자산이 등록 정보와 일치하는지 확인합니다. 참여자 화이트리스트 확인은 이 단계가 아니라 이후 can_enter() 단계입니다.'),
- step('repo_router','participant_registry','can_enter','can_enter(participant: H, asset: collateral)','공개 조회 · SAC authorized 기반 자격','can_enter 내부에서 pause이면 Paused, 자격 부족이면 Ineligible을 반환합니다. 토큰 approve와 별개입니다.'),
+ step('repo_router','market_factory','market_info','market: M','공개 조회','해당 Factory가 생성·등록한 시장인지 조회합니다. 이어서 시장의 config()를 읽어 Factory 주소와 담보 자산이 등록 정보와 일치하는지 확인합니다. 차입 자격은 이후 can_borrow()에서 확인합니다.'),
+ step('repo_router','participant_registry','can_borrow','can_borrow(participant: H, asset: collateral)','공개 조회 · 담보 SAC와 KYC/KYB','can_borrow 내부에서 pause이면 Paused, 자격 부족이면 Ineligible을 반환합니다. 토큰 approve와 별개입니다.'),
  step('repo_router','collateral_vault_factory','vault_of','owner: H, asset: collateral','공개 조회','담보 Vault를 찾고 서명한 T가 시장 만기와 같은지 검사합니다.'),
  step('repo_router','collateral_vault','deposit','amount: D','owner.require_auth() — holder 승인 트리','D > 0일 때만 예치합니다. 이미 예치했다면 D = 0으로 이 호출을 건너뜁니다.'),
  step('collateral_vault','collateral','transfer','from: H, to: CollateralVault, amount: D','holder 승인 + 토큰의 전송 정책','담보 토큰을 수취하고 자유 담보를 늘립니다.'),
@@ -58,7 +58,7 @@ const callPurposes={
  'lending_vault:cash:transfer_from':'대리인에게 부여된 allowance 범위 안에서 소유자의 현금을 실제로 Vault에 가져오기 위해 호출합니다. 사용한 한도를 차감하며, 한도 설정만으로 지분이 발행되는 것을 방지합니다.',
  'user:repo_router:open':'이미 생성된 시장에서 담보 예치·잠금·대출 지급·최종 검사를 하나의 거래로 묶기 위해 호출합니다. 마지막 검사가 실패하면 앞선 자금 이동도 되돌려, 담보 조건을 충족하지 못한 대출이 남지 않게 합니다.',
  'repo_router:market_factory:market_info':'사용자가 전달한 시장 주소가 이 Factory가 생성·등록한 시장인지 확인하여 임의의 컨트랙트를 시장으로 사용하는 것을 막습니다. 참여자의 자격을 확인하는 조회는 아닙니다.',
- 'repo_router:participant_registry:can_enter':'신규 개시가 허용된 상태인지와 보유자에게 해당 자산의 참여 자격이 있는지를 각각 확인합니다. openings_paused가 true이거나 is_eligible이 false이면 개시를 거절합니다. 자격은 기초 자산 SAC의 authorized 상태로 판단하며, 이번 거래에 대한 require_auth 승인과는 별개입니다.',
+ 'repo_router:participant_registry:can_borrow':'신규 개시가 허용된 상태인지와 보유자에게 해당 자산의 참여 자격이 있는지를 각각 확인합니다. openings_paused가 true이거나 is_eligible이 false이면 개시를 거절합니다. 자격은 기초 담보 SAC의 authorized와 KYC/KYB 기록으로 판단하며, 이번 거래에 대한 require_auth 승인과는 별개입니다.',
  'repo_router:collateral_vault_factory:vault_of':'이번 보유자와 담보 자산에 대응하는 정식 Vault를 찾아, 다른 사람이나 다른 자산의 Vault에 담보를 배정하지 않도록 합니다. Vault가 없으면 자동 생성하지 않고 개시를 거절합니다.',
  'repo_router:collateral_vault:deposit':'이번 대출에 필요한 담보를 아직 예치하지 않았다면 같은 개시 거래 안에서 준비하기 위해 호출합니다. 이미 충분한 자유 담보가 있으면 deposit_amount를 0으로 두고 건너뛸 수 있습니다.',
  'collateral_vault:collateral:transfer':'담보의 실제 보관 위치를 변경하기 위해 호출합니다. 예치할 때는 소유자에서 Vault로, 인출할 때는 Vault에서 소유자로, 청산할 때는 Vault에서 지정 수령자로 이동합니다. 전송에는 해당 토큰의 동결·수령 정책도 적용됩니다.',
@@ -137,7 +137,7 @@ const marketSetup={id:'create-market',title:'1. 시장 생성 · Config → Fact
  prepStep('market_factory','protocol_config','lending_policy','asset: request.asset','공개 조회','현금 자산별 min_debt와 day_count_basis(360 또는 365)를 읽습니다. 미등록 현금 자산은 거부합니다.','min_debt는 토큰 최소 단위의 첫 차입 원금 하한입니다. 추가 차입에는 재적용하지 않습니다. 365는 ACT/365 Fixed입니다.'),
  prepStep('market_factory','protocol_config','collateral_profile','asset: 기초 담보 SAC','공개 조회','CollateralProfile { collateral_vault_factory, price_adapter, participants }를 읽습니다. LV 지분 담보도 기초 담보의 프로필을 사용합니다.','현재 프로필의 Registry·VaultFactory는 Factory 연결과 같아야 합니다. NAV 어댑터·floor는 별도 nav_policy에서 읽고 예치·mint와 매 차입 때 검사합니다.'),
  prepStep('market_factory','protocol_config','borrow_ltv','asset: 기초 담보 SAC, depth: 담보 깊이 + 1','공개 조회','기초 담보·단계별 차입 LTV 상한을 별도 저장 키에서 읽습니다.','같은 담보의 프로필과 LTV 정책을 조합합니다. 어댑터 quote는 Factory 재진입을 피하기 위해 이 단계에서 호출하지 않습니다.'),
- prepStep('market_factory','participant_registry','can_enter','can_enter(participant: lender, asset: request.asset)','공개 조회','can_enter 내부에서 신규 개시 pause와 대여자의 현금 SAC 보유 자격을 검사합니다. 담보 SAC 자격이나 현금 잔액 검사는 아닙니다.','생성 이후 실제 현금 예치는 별도 거래입니다. 지정 차입자가 있으면 다음 단계에서 담보 자격을 미리 검사하고 대출 개시 때도 재검사합니다.'),
+ prepStep('market_factory','participant_registry','can_lend','can_lend(lender: lender, cash: request.asset)','공개 조회','can_lend 내부에서 신규 개시 pause와 대여자의 현금 SAC 보유 자격을 검사합니다. 담보 SAC 자격이나 현금 잔액 검사는 아닙니다.','생성 이후 실제 현금 예치는 별도 거래입니다. 지정 차입자가 있으면 다음 단계에서 담보 자격을 미리 검사하고 대출 개시 때도 재검사합니다.'),
  prepStep('market_factory','repo_market','배포 · __constructor','MarketConfig { params: 최종 MarketTerms, protocol_policy, min_debt, depth, 연결 주소 }','Factory 배포 호출','요청과 Config 정책을 결합한 조건을 저장합니다. 설정을 바꿔도 기존 시장의 저장된 조건은 바뀌지 않습니다.','조건·정책 revision·최소 채무를 주소 계산에 반영합니다. 이전 조건의 시장을 수정하는 API는 없습니다.'),
  prepStep('market_factory','lending_vault','배포 · __constructor','lender, asset: request.asset, market, registry: MarketFactory, maturity, nav_policy, terms: LendingTerms { apr, year_basis_days, fee_bps }','lender 승인','시장 전용 LendingVault를 만들고 시장·지분 출처를 등록합니다.','아직 현금 예치·대출 포지션은 없습니다.'),
  prepStep('user','cash','set_authorized','id: 새 LendingVault, authorize: true','현금 SAC 관리자','필요한 자산에서는 별도 거래로 Vault의 현금 수령을 승인합니다.','Factory 배포가 발행자 승인을 대신하지 않습니다.',2)
@@ -225,7 +225,7 @@ for(const s of clawbackFlow.steps){
 }
 
 walkthroughs.push({id:'permission-preflight',title:'지정 차입자 자격 · 생성 전 검사',note:'Some인 지정 차입자만 생성 시 검사합니다. None은 생략합니다. 대출 개시 때도 재검사하며 WisdomTree KYC API 연동은 미구현입니다.',steps:[
- prepStep('market_factory','participant_registry','can_enter','participant: designated_borrower, asset: 기초 담보 SAC','공개 조회','can_enter에서 pause와 자격을 검사합니다. 지분 담보도 기초 SAC로 전달하여 Factory 재진입을 피합니다.','배포 전에 담보 자격을 확인합니다.'),
+ prepStep('market_factory','participant_registry','can_borrow','participant: designated_borrower, asset: 기초 담보 SAC','공개 조회','can_borrow에서 pause와 자격을 검사합니다. 지분 담보도 기초 SAC로 전달하여 Factory 재진입을 피합니다.','배포 전에 담보 자격을 확인합니다.'),
  prepStep('participant_registry','permission_adapter','is_eligible','participant: 차입자, asset: 기초 SAC','공개 조회','고정된 공급자에 조회하며 오류는 거절합니다.','현재 공급자는 SAC 승인 상태를 사용합니다.'),
  prepStep('permission_adapter','collateral','authorized','id: 차입자','공개 조회','현재 SAC 승인 여부를 반환합니다.','KYC API·지갑 연결은 후속 설계입니다.')
 ]});
@@ -243,19 +243,19 @@ oldFlows.open.note+=' 생성 시 승인되었더라도 현재 자격을 다시 �
 // Market의 직접 검사도 표시한다. Router 사전 검사와 별도로 실행된다.
 const marketEntryIndex=oldFlows.open.steps.findIndex(s=>s.to==='repo_market'&&s.fn==='open_position');
 oldFlows.open.steps.splice(marketEntryIndex+1,0,
- prepStep('repo_market','participant_registry','can_enter','participant: holder, asset: collateral','공개 조회','지정 차입자가 있으면 holder 일치를 먼저 확인한 뒤 현재 진입 자격을 검사합니다.','Router 사전 검사 외에도 Market 자체에서 진입 정책을 적용합니다.'),
+ prepStep('repo_market','participant_registry','can_borrow','participant: holder, asset: collateral','공개 조회','지정 차입자가 있으면 holder 일치를 먼저 확인한 뒤 현재 진입 자격을 검사합니다.','Router 사전 검사 외에도 Market 자체에서 진입 정책을 적용합니다.'),
  prepStep('participant_registry','permission_adapter','is_eligible','participant: holder, asset: 기초 SAC','공개 조회','지분은 기초 SAC로 해석합니다. 공급자 주소는 배포 시 고정입니다.','생성 당시 자격으로 현재 검사를 대신하지 않습니다.'),
  prepStep('permission_adapter','collateral','authorized','id: holder · 기초 SAC','공개 조회','미승인·조회 실패이면 Ineligible로 대출 개시 전체를 취소합니다.','승인된 경우 기존 만기·담보 배정·최소 채무 검사로 이어집니다.')
 );
-// can_enter를 클릭한 다음 내부 if 분기를 따라갈 수 있도록 펼친다.
+// 마켓 생성과 차입 시 역할별 자격 검사 순서를 표시함
 for(const f of walkthroughs){
  f.steps=f.steps.flatMap(s=>{
-  if(s.to!=='participant_registry'||s.fn!=='can_enter')return [s];
+  if(s.to!=='participant_registry'||!['can_lend','can_borrow'].includes(s.fn))return [s];
   const pause={...prepStep('participant_registry','participant_registry','openings_paused','Registry 내부 저장 상태','공개 조회','if true → Paused 오류로 종료. 이후 자격 공급자는 호출하지 않습니다.','중지 여부를 자격 검사보다 먼저 확인합니다.',s.tx),internal:true};
   const eligible={...prepStep('participant_registry','participant_registry','is_eligible',s.args,'공개 조회','pause가 false이면 현재 자격을 검사합니다. 미등록 지분은 거절하고 등록 지분은 기초 SAC로 해석합니다.','PermissionAdapter 결과가 false이거나 조회 오류이면 Ineligible입니다.',s.tx),internal:true};
-  if(s.args.includes('participant: lender'))return [s,pause,eligible,
-   prepStep('participant_registry','permission_adapter','is_eligible','participant: lender, asset: 대출 SAC','공개 조회','대여자의 현금 보유 자격만 조회합니다.','대여자에게 담보 SAC 승인을 요구하지 않습니다.',s.tx),
-   prepStep('permission_adapter','cash','authorized','id: lender','공개 조회','현금 SAC의 현재 승인 상태를 반환합니다. 잔고 검사는 아닙니다.','미승인·조회 실패이면 마켓 생성을 거절합니다.',s.tx)];
+  if(s.fn==='can_lend')return [s,pause,
+   {...eligible,fn:'is_lender_eligible',effect:'대여자의 현금 SAC 승인만 확인합니다.',purpose:'대여자에게 KYC/KYB 기록이나 담보 승인을 요구하지 않습니다.'},
+   prepStep('participant_registry','cash','authorized','id: lender','공개 조회','현금 SAC의 현재 승인 상태를 반환합니다.','미승인·조회 실패이면 마켓 생성을 거절합니다.',s.tx)];
   return [s,pause,eligible];
  });
 }
@@ -344,6 +344,9 @@ for(const id of ['cash-deposit','delegated-deposit']){
  const f=walkthroughs.find(f=>f.id===id),i=f.steps.findIndex(s=>s.to==='lending_vault'&&s.fn==='deposit');
  const tx=f.steps[i].tx;
  f.steps.splice(i+1,0,
+  prepStep('lending_vault','market_factory','can_receive','asset: LendingVault, recipient: lender','공개 조회','마켓에 등록된 대여자와 현금 자산을 확인합니다.','지분 수령에 적용할 자격을 결정합니다.',tx),
+  prepStep('market_factory','participant_registry','is_lender_eligible','lender, cash','공개 조회','고정 대여자는 현금 SAC 승인만 검사합니다.','담보나 KYC/KYB 승인으로 현금 미승인을 대체할 수 없습니다.',tx),
+  prepStep('participant_registry','cash','authorized','id: lender','공개 조회','현금 SAC의 승인 여부를 읽습니다.','승인이 없으면 지분 발행을 거절합니다.',tx),
   prepStep('lending_vault','price_feed_adapter','get_price','최하단에서 상속한 NAV 어댑터','공개 조회','from == receiver == lender, 만기·수령 자격 검사 후 NAV를 조회합니다. NAV >= floor여야 현금을 받고 지분을 발행합니다.','NAV 장애는 예치·발행 및 첫/추가 차입을 차단하며 상환·환매·담보 보충은 유지합니다.',tx),
   prepStep('price_feed_adapter','nav_feed','base / decimals / lastprice','feed_asset: 배포 시 지정한 자산 식별자','온체인 조회 · HTTP 호출 없음','USD 기준·정밀도·네트워크를 확인하고 양수 가격·관측 시각·미래 시각 아님·max_age 이내를 검사합니다. 누락·실패·오래된 값은 거부합니다.','7자리 USD NAV로 정규화합니다. 피드 가격 정밀도와 SAC 토큰 정밀도는 별개입니다.',tx));
 }
@@ -398,7 +401,7 @@ adminFlows.splice(2,0,{id:'asset-authorization',title:'자산 발행자 · 수�
  prepStep('user','collateral','set_authorized','id: 차입자 또는 CollateralVault, authorize: true','담보 SAC 관리자','승인이 필요한 담보 자산의 수령 주소를 승인합니다.','담보 예치 전에 발행자 승인을 준비합니다.',2)
 ]});
 adminFlows.push({id:'pause-entries',title:'신규 진입 중지·재개',note:'ParticipantRegistry 관리자만 변경합니다. Factory 배포 권한의 취소와 별개이며 기존 채무 상환을 막는 정책이 아닙니다.',steps:[
- prepStep('user','participant_registry','pause_openings','paused: true','admin.require_auth()','신규 마켓 생성과 대출 진입의 can_enter 검사를 차단합니다.','사고 대응을 위한 운영 기능입니다.'),
+ prepStep('user','participant_registry','pause_openings','paused: true','admin.require_auth()','신규 마켓 생성과 차입을 중지하면 can_lend와 can_borrow 모두 Paused를 반환합니다.','사고 대응을 위한 운영 기능입니다.'),
  prepStep('user','participant_registry','pause_openings','paused: false','admin.require_auth()','관리자가 판단하여 신규 진입을 재개합니다.','자격·금리·LTV 등 나머지 검사는 계속 적용됩니다.',2)
 ]});
 adminFlows.push({id:'ttl-maintenance',title:'운영자 · TTL 유지',note:'정책 변경과 별개인 유지보수입니다. 호출 자체는 공개이며 실제 Keeper 주기 실행과 비용 지급 설정은 후속 운영 작업입니다.',steps:ttlSteps});

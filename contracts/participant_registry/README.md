@@ -1,27 +1,34 @@
 # ParticipantRegistry
 
-신규 진입 정책과 참여 자격을 관리합니다. SAC 보유 승인과 외부 KYC 온체인 기록을 모두 요구합니다.
+같은 지갑도 거래에서 맡는 역할에 따라 자격을 다르게 검사함
 
-```text
-can_enter(participant, asset) -> Result<(), Error>
-├─ openings_paused() → Paused
-└─ is_eligible(participant, asset)
-   ├─ 등록 LV 지분이면 기초 SAC로 해석
-   ├─ SAC.authorized(participant) 직접 조회
-   └─ PermissionAdapter.is_address_whitelisted(participant, 기초 SAC)
-      └─ 미등록·만료·철회·조회 실패 → Ineligible
-```
+| 역할 | 검사 시점 | 허용 조건 |
+| --- | --- | --- |
+| 대여자 | 마켓 생성 시 `can_lend(lender, cash)` | 신규 개설 허용 및 현금 SAC의 `authorized(lender) == true` |
+| 고정 대여자 | 자신의 LendingVault 지분 수령 시 `is_lender_eligible(lender, cash)` | 현금 SAC 승인만 검사함. 담보 승인이나 KYC로 대신할 수 없음 |
+| 지정 차입자 | 마켓 생성 시 `can_borrow(participant, asset)` | 신규 개설 허용 및 기초 담보 SAC 승인과 유효한 KYC/KYB 기록 |
+| 실제 차입자 | 최초 개설 및 추가 차입 시 `can_borrow(participant, asset)` | 지정 여부와 관계없이 같은 차입 조건을 다시 검사함 |
 
-- `__constructor(admin, factory, permission_adapter)`: 관리자·Factory·어댑터 주소를 고정합니다.
-- `is_eligible`은 pause와 무관한 자격 조회입니다. `can_enter`는 pause를 먼저 검사합니다.
-- `pause_openings`는 Registry 관리자, `set_delegate`는 참여자 자신의 승인이 필요합니다.
-- Factory는 대여자의 대출 자산과 지정 차입자의 기초 담보로 can_enter를 호출합니다. None이면 차입자 사전 검사를 생략합니다.
-- Router와 Market은 실제 차입자의 담보 자격을 다시 검사합니다. 대여자에게 WTGXX 담보 승인을 추가로 요구하지 않습니다.
-- 지분 수령 등 기존 is_eligible 경로에도 SAC와 KYC 조건이 적용됩니다. 토큰 전송의 발행자 제한을 우회하지 않습니다.
-- 상환·담보 배정 해제에는 can_enter를 추가하지 않습니다. KYC 철회 뒤에도 기존 채무 상환은 가능합니다.
-- PermissionAdapter는 SAC 승인을 대신하지 않습니다. 실제 WisdomTree API·지갑 매핑·자동 동기화는 미구현입니다.
-- 새 Registry는 `is_address_whitelisted`가 없는 어댑터에 연결되면 자격을 거절함. 배포 전에 어댑터의 WASM 명세에서 해당 함수를 확인해야 함
-- Keeper에 승인 키 목록을 등록해야 함
+### 대여자 승인과 실제 전송
+
+| 동작 | 승인 주체 및 조건 | 신규 개설 중지 시 |
+| --- | --- | --- |
+| 마켓 생성 | 대여자 서명과 현금 SAC 승인 | 차단 |
+| 현금 예치·지분 발행 | 고정 대여자 서명과 현금 SAC 승인, 별도 operator가 있으면 추가 서명, 만기 전 NAV 검사 | 기존 마켓에서는 허용 |
+| 고정 대여자가 자기 지분을 받거나 돌려받음 | 전송 경로의 소유자 또는 위임 권한을 검사하고 수령자의 현금 SAC 승인을 확인함 | 지분 수령 허용 |
+| 지분 환매·현금 인출 | operator 서명, 타인 지분이면 allowance 필요. 현금 수령자의 SAC 전송 제한과 가용 유동성 적용 | 허용 |
+
+네 동작에 대여자 KYC/KYB 기록을 요구하지 않음. 대여자는 현금 청구권을 보유하며, 실제 기초 담보를 받으려면 별도로 해당 자산의 전송 조건을 충족해야 함
+
+### 역할 전환과 운영
+
+- 대여자에게 Radius 사전 등록을 요구하지 않음. 마켓 생성 서명, 고정 대여자만 예치·발행할 수 있는 제한, NAV 및 만기 검사는 유지함
+- 지분을 담보로 차입할 때는 해당 지분의 기초 담보 SAC로 차입 자격을 검사함. 다른 지분 수령자는 기존 기초 담보 자격 검사 또는 해당 지분의 정식 CollateralVault 검사를 거침
+- `is_eligible`은 개설 중지와 무관하게 기초 담보 승인과 PermissionAdapter 기록을 함께 검사함. 기존 `can_enter`는 `can_borrow`와 동일하게 동작함
+- 개설 중지나 KYC 만료만으로 기존 채무의 상환과 할당 해제를 막지 않음. 실제 자산 이전에는 발행자의 전송 제한이 적용됨
+- 승인 기록은 주소와 기초 SAC별로 하나임. 개인 KYC와 법인 KYB를 별도 필드로 구분하지 않음. WisdomTree API 자동 동기화는 미구현임
+- 어댑터 조회 실패·미등록·철회·만료 시 차입을 거절함. Keeper에 승인 키 목록을 등록해야 함
+- 기존 배포에는 새 함수가 자동 반영되지 않음. 새 Registry와 이를 호출하는 Factory, Router, Market을 함께 배포해야 함
 
 [PermissionAdapter 운영 범위](../permission_adapter/README.md) · [구현 그림](../../docs/protocol-implementation.ko.html)
 

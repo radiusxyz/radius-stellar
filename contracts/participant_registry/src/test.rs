@@ -283,3 +283,62 @@ fn sac_and_kyc_are_both_required() {
         Err(Ok(Error::Ineligible))
     );
 }
+
+// 동일 주소와 동일 SAC로 역할만 바꿔 네 조합을 검사함. 대여는 어댑터 만료와 무관함
+#[test]
+fn role_checks_keep_cash_authorization_independent_of_kyc() {
+    let f = F::new();
+    let r = f.client();
+    let id = r.permission_adapter();
+    let kyc = radius_permission_adapter::PermissionAdapterClient::new(&f.e, &id);
+    let sac = token::StellarAssetClient::new(&f.e, &f.asset);
+    let expiry = f.e.ledger().timestamp() + 10;
+    for authorized in [false, true] {
+        sac.set_authorized(&f.who, &authorized);
+        for approved in [false, true] {
+            if approved {
+                kyc.set_approval(&f.who, &f.asset, &expiry);
+            } else {
+                kyc.revoke(&f.who, &f.asset);
+            }
+            assert_eq!(r.is_lender_eligible(&f.who, &f.asset), authorized);
+            assert_eq!(r.try_can_lend(&f.who, &f.asset).is_ok(), authorized);
+            assert_eq!(
+                r.try_can_borrow(&f.who, &f.asset).is_ok(),
+                authorized && approved
+            );
+            assert_eq!(
+                r.try_can_enter(&f.who, &f.asset),
+                r.try_can_borrow(&f.who, &f.asset)
+            );
+        }
+    }
+    f.e.ledger().set_timestamp(expiry);
+    assert_eq!(
+        r.try_can_borrow(&f.who, &f.asset),
+        Err(Ok(Error::Ineligible))
+    );
+    r.can_lend(&f.who, &f.asset);
+    r.pause_openings(&true);
+    assert!(r.is_lender_eligible(&f.who, &f.asset));
+    assert_eq!(r.try_can_lend(&f.who, &f.asset), Err(Ok(Error::Paused)));
+    assert_eq!(r.try_can_borrow(&f.who, &f.asset), Err(Ok(Error::Paused)));
+}
+
+// 공급자가 올바른 조회 함수를 제공하지 않아도 대여자는 현금 SAC 승인만 있으면 진입함
+#[test]
+fn lender_requires_a_real_sac_and_never_depends_on_the_kyc_provider() {
+    let f = F::new();
+    let legacy = f.e.register(LegacyAdapter, ());
+    let id =
+        f.e.register(ParticipantRegistry, (f.admin, f.factory.clone(), legacy));
+    let r = ParticipantRegistryClient::new(&f.e, &id);
+    r.can_lend(&f.who, &f.asset);
+    assert_eq!(
+        r.try_can_borrow(&f.who, &f.asset),
+        Err(Ok(Error::Ineligible))
+    );
+    let share = f.e.register(FactoryMock, ());
+    FactoryMockClient::new(&f.e, &f.factory).register(&share, &f.asset);
+    assert_eq!(r.try_can_lend(&f.who, &share), Err(Ok(Error::Ineligible)));
+}

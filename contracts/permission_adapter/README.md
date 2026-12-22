@@ -15,8 +15,9 @@ ParticipantRegistry → is_address_whitelisted(participant, 기초 SAC)
 | 조회 함수 | 허용 조건 | 적용 시점 |
 |---|---|---|
 | `PermissionAdapter.is_address_whitelisted` | `Approval(participant, asset)` 기록이 있고 원장 시각이 `valid_until` 미만 | KYC 조회 시점 |
-| `ParticipantRegistry.is_eligible` | 기초 SAC의 `authorized`와 KYC 조회가 모두 `true` | 자산 보유 자격 검사 시점 |
-| `ParticipantRegistry.can_enter` | `openings_paused`가 `false`이고 `is_eligible`이 `true` | 신규 진입 검사 시점 |
+| `ParticipantRegistry.is_eligible` | 기초 SAC의 `authorized`와 KYC 조회가 모두 `true` | 차입자 및 일반 담보 수령 자격 검사 시점 |
+| `ParticipantRegistry.can_borrow` 및 기존 `can_enter` | `openings_paused`가 `false`이고 `is_eligible`이 `true` | 지정 차입자 검사 및 최초·추가 차입 시점 |
+| `ParticipantRegistry.can_lend` | 개설 허용 및 현금 SAC 승인만 필요함. 이 어댑터를 호출하지 않음 | 대여자의 마켓 생성 시점 |
 
 - 등록된 LendingVault 지분의 기초 SAC는 [Registry](../participant_registry/README.md)가 확인함. 어댑터를 직접 호출할 때는 기초 SAC 주소를 사용함
 - 미등록·철회·만료 시 `false`를 반환함. 만료 시각과 원장 시각이 같아지는 순간부터 거절함

@@ -12,6 +12,7 @@ const json = value => JSON.stringify(value, (_, v) => typeof v === 'bigint' ? v.
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const roles = ['issuer', 'borrower', 'lender', 'liquidator'];
 import {units} from './amounts.mjs';
+import {openArgs,verifySignedOpen} from './open.mjs';
 export {units} from './amounts.mjs';
 import {DEPLOYMENT_VERSION, modules, deploymentOrder, bootstrapSettings, constructorConfigs, policyCalls} from './deployment.mjs';
 export function predictAddress(deployer,salt) {
@@ -37,7 +38,13 @@ export class Engine {
   publicState() { return this.state; }
   async record(item) { this.state.transactions.unshift(item); await this.save(); }
   async finish(tx,item) {
-    tx.sign(this.keys[item.actor]); item.hash=tx.hash().toString('hex');item.timeBounds=tx.timeBounds;item.sequence=tx.sequence;item.source=tx.source;item.status='submitting';await this.save();
+    tx.sign(this.keys[item.actor]);
+    return this.sendSigned(tx,item);
+  }
+  async sendSigned(tx,item) {
+    item.signatureCount=tx.signatures.length;
+    item.operationCount=tx.operations.length;
+    item.hash=tx.hash().toString('hex');item.timeBounds=tx.timeBounds;item.sequence=tx.sequence;item.source=tx.source;item.status='submitting';await this.save();
     const response=await this.rpc.sendTransaction(tx);
     if(response.status==='ERROR') throw new Error(`거래 제출 거부: ${response.errorResult?.toXDR('base64') || response.status}`);
     if(response.status==='TRY_AGAIN_LATER') throw new Error('RPC 혼잡: 거래 해시를 재조회한 뒤 다시 시도하세요.');
@@ -54,28 +61,35 @@ export class Engine {
     }
     item.status='pending';await this.save();throw new Error('확정 대기 시간 초과. 거래를 재제출하지 말고 상태를 재조회하세요.');
   }
-  async transact(label,actor,ops,soroban=true,signers=[actor]) {
+  async buildTransaction(item,ops,soroban,signers) {
+    const account=await this.rpc.getAccount(this.state.accounts[item.actor]);
+    let builder=new S.TransactionBuilder(account,{fee:'10000',networkPassphrase:PASS}).setTimeout(300);
+    for(const op of ops)builder.addOperation(op);
+    let tx=builder.build();
+    if(soroban) {
+      const sim=await this.rpc.simulateTransaction(tx,undefined,'record_allow_nonroot');
+      if(!S.rpc.Api.isSimulationSuccess(sim)) throw new Error(`시뮬레이션 실패: ${sim.error || '복구 또는 자원 확인 필요'}`);
+      item.simulation={minResourceFee:sim.minResourceFee,latestLedger:sim.latestLedger};
+      if(item.open && (sim.result?.auth.length!==1 || sim.result.auth[0].credentials().switch().name!=='sorobanCredentialsSourceAccount'))
+        throw Error('개설은 보유자 계정의 단일 승인만 허용합니다.');
+      if(sim.result)for(let i=0;i<sim.result.auth.length;i++) {
+        const entry=sim.result.auth[i];
+        if(entry.credentials().switch().name==='sorobanCredentialsSourceAccount')continue;
+        const address=S.Address.fromScAddress(entry.credentials().address().address()).toString();
+        const role=signers.find(r=>this.keys[r]?.publicKey()===address);
+        if(!role)throw new Error(`이 작업에서 허용하지 않은 추가 서명: ${address}`);
+        sim.result.auth[i]=await S.authorizeEntry(entry,this.keys[role],sim.latestLedger+100,PASS);
+      }
+      tx=S.rpc.assembleTransaction(tx,sim).build();
+    }
+    return tx;
+  }
+  async transact(label,actor,ops,soroban=true,signers=[actor],open) {
     const item={id:randomBytes(12).toString('hex'),label,actor,status:'simulating',createdAt:new Date().toISOString()};
+    if(open)item.open=open;
     await this.record(item);
     try {
-      const account=await this.rpc.getAccount(this.keys[actor].publicKey());
-      let builder=new S.TransactionBuilder(account,{fee:'10000',networkPassphrase:PASS}).setTimeout(300);
-      for(const op of ops)builder.addOperation(op);
-      let tx=builder.build();
-      if(soroban) {
-        const sim=await this.rpc.simulateTransaction(tx,undefined,'record_allow_nonroot');
-        if(!S.rpc.Api.isSimulationSuccess(sim)) throw new Error(`시뮬레이션 실패: ${sim.error || '복구 또는 자원 확인 필요'}`);
-        item.simulation={minResourceFee:sim.minResourceFee,latestLedger:sim.latestLedger};
-        if(sim.result)for(let i=0;i<sim.result.auth.length;i++) {
-          const entry=sim.result.auth[i];
-          if(entry.credentials().switch().name==='sorobanCredentialsSourceAccount')continue;
-          const address=S.Address.fromScAddress(entry.credentials().address().address()).toString();
-          const role=signers.find(r=>this.keys[r]?.publicKey()===address);
-          if(!role)throw new Error(`이 작업에서 허용하지 않은 추가 서명: ${address}`);
-          sim.result.auth[i]=await S.authorizeEntry(entry,this.keys[role],sim.latestLedger+100,PASS);
-        }
-        tx=S.rpc.assembleTransaction(tx,sim).build();
-      }
+      const tx=await this.buildTransaction(item,ops,soroban,signers);
       return await this.finish(tx,item);
     } catch(e) {
       if(item.status!=='pending' && item.status!=='submitting')item.status='failed';
@@ -91,7 +105,8 @@ export class Engine {
   }
   async invoke(id,method,args={},actor='borrower',label=method,signers=[actor]) {
     const c=await this.client(id);
-    const result=await this.transact(label,actor,[new S.Contract(id).call(method,...c.spec.funcArgsToScVals(method,args))],true,signers);
+    const open=method==='open' ? {...args,signer:'local'} : undefined;
+    const result=await this.transact(label,actor,[new S.Contract(id).call(method,...c.spec.funcArgsToScVals(method,args))],true,signers,open);
     return result.returnValue ? c.spec.funcResToNative(method,result.returnValue) : null;
   }
   async read(id,method,args={}) {
@@ -246,7 +261,7 @@ export class Engine {
         case 'withdraw_collateral':await this.invoke(c.repo_router,'withdraw',{holder:h,market:m.id,amount:amount()},m.holder,'자유 담보 인출·최종 건전성 검사');break;
         case 'redeem':await this.invoke(m.lendingVault,'redeem',{amount:amount(),receiver:l,owner:l,operator:l},m.lender,'대여자 지분 환매');break;
         case 'withdraw_cash':await this.invoke(m.lendingVault,'withdraw',{amount:amount(),receiver:l,owner:l,operator:l},m.lender,'대여자 현금 인출');break;
-        case 'open':await this.invoke(c.repo_router,'open',{holder:h,market:m.id,deposit_amount:0n,collateral:amount(),principal:units(input.principal,m.assetDecimals??7),maturity:BigInt(m.maturity)},m.holder,'Repo 개시');break;
+        case 'open':await this.invoke(c.repo_router,'open',openArgs(input,m,h),m.holder,'Repo 개시');break;
         case 'repay':{const r=input.actor||m.holder;if(!['borrower','lender','liquidator'].includes(r)||!this.state.accounts[r])throw new Error('납부자 오류');await this.invoke(m.id,'repay',{account:h,payer:this.state.accounts[r]},r,'만기 이후 전액 상환');break;}
         case 'repay_accrued':throw new Error('TODO: 조기 상환은 현재 지원하지 않습니다. 만기 이후 repay를 사용하세요.');
         case 'margin':await this.invoke(m.id,'check_margin',{holder:h},m.holder,'담보 부족 검사');break;
@@ -268,6 +283,41 @@ export class Engine {
       const item=this.state.transactions[0];if(item?.id!==idBefore){item.market=m.id;item.before=before;if(captureSnapshots){try{item.after=await this.snapshot(m.id);}catch(e){item.snapshotError=e.message;}}await this.save();}
     }
     return this.state.transactions[0];
+  }
+  // 지갑 서명 전에는 거래를 전송하지 않으며 서명 대상은 서버 메모리에만 유지함
+  async prepareWalletOpen(input) {
+    if(![2,DEPLOYMENT_VERSION].includes(this.state.version))throw Error('지원하지 않는 배포 ABI입니다.');
+    const m=this.state.markets.find(m=>m.id===input.market);
+    if(!m || input.address!==this.state.accounts[m.holder])throw Error('연결된 지갑과 마켓 보유자가 다릅니다.');
+    const args=openArgs(input,m,input.address);
+    const router=this.state.contracts.repo_router;
+    const {spec}=await this.client(router);
+    const operation=new S.Contract(router).call('open',...spec.funcArgsToScVals('open',args));
+    const item={id:randomBytes(12).toString('hex'),actor:m.holder,market:m.id,label:'Repo 개시 · 외부 지갑',
+      open:{...args,signer:'wallet'},createdAt:new Date().toISOString(),before:await this.snapshot(m.id)};
+    const tx=await this.buildTransaction(item,[operation],true,[]);
+    this.walletDraft={item,tx};
+    return {id:item.id,xdr:tx.toXDR(),address:tx.source,networkPassphrase:PASS};
+  }
+  async submitWalletOpen({id,signedXdr}) {
+    const draft=this.walletDraft;
+    if(!draft || draft.item.id!==id)throw Error('유효한 개설 서명 요청이 없습니다.');
+    const {item}=draft;
+    const tx=verifySignedOpen(draft.tx,signedXdr);
+    this.walletDraft=undefined;
+    item.status='submitting';
+    this.state.transactions.unshift(item);
+    try {
+      await this.sendSigned(tx,item);
+      return item;
+    } catch(e) {
+      if(/원장 실행 실패|거래 제출 거부/.test(e.message))item.status='failed';
+      item.error=e.message;
+      throw e;
+    } finally {
+      try{item.after=await this.snapshot(item.market);}catch(e){item.snapshotError=e.message;}
+      await this.save();
+    }
   }
   async recheck(hash) {
     if(!/^[0-9a-f]{64}$/.test(hash))throw new Error('거래 해시 형식 오류');

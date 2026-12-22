@@ -81,10 +81,10 @@
 <rect x="712" y="570" width="224" height="114" rx="10" fill="#ffffff" stroke="#506079" stroke-width="2"/>
 <text x="824" y="600" font-size="17" font-weight="750" fill="#506079" text-anchor="middle">ParticipantRegistry</text>
 <text x="824" y="624" font-size="13.5" font-weight="500" fill="#101318" text-anchor="middle">Checks SAC authorization</text>
-<text x="824" y="643" font-size="13.5" font-weight="500" fill="#101318" text-anchor="middle">and Radius KYC through</text>
+<text x="824" y="643" font-size="13.5" font-weight="500" fill="#101318" text-anchor="middle">and borrower KYC via</text>
 <text x="824" y="662" font-size="13.5" font-weight="500" fill="#101318" text-anchor="middle">PermissionAdapter</text>
 <path d="M611 627 H709" fill="none" stroke="#1456c2" stroke-width="2.4" marker-end="url(#architecture-call)"/>
-<text x="660" y="614" font-size="13" font-weight="700" fill="#1456c2" text-anchor="middle" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">can_enter</text>
+<text x="660" y="614" font-size="13" font-weight="700" fill="#1456c2" text-anchor="middle" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">can_borrow</text>
 <rect x="24" y="711" width="912" height="76" rx="10" fill="#eff7f4" stroke="none" stroke-width="0"/>
 <text x="43" y="741" font-size="16" font-weight="750" fill="#007a53" text-anchor="start">Settlement</text>
 <text x="43" y="765" font-size="13" font-weight="550" fill="#007a53" text-anchor="start">Full repayment</text>

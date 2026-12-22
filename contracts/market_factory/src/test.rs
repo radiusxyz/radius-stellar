@@ -28,8 +28,14 @@ impl RegistryMock {
         e.storage().instance().set(&"paused", &paused);
         e.storage().instance().set(&"eligible", &eligible);
     }
+    pub fn is_lender_eligible(e: Env, lender: Address, cash: Address) -> bool {
+        Self::is_eligible(e, lender, cash)
+    }
+    pub fn can_lend(e: Env, lender: Address, cash: Address) -> Result<(), Error> {
+        Self::can_borrow(e, lender, cash)
+    }
     // 실제 Registry와 같은 진입 오류를 반환하는 검사 대역이다.
-    pub fn can_enter(e: Env, participant: Address, asset: Address) -> Result<(), Error> {
+    pub fn can_borrow(e: Env, participant: Address, asset: Address) -> Result<(), Error> {
         if Self::openings_paused(e.clone()) {
             return Err(Error::Paused);
         }

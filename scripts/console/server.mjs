@@ -8,7 +8,7 @@ import { acquireLock } from './lock.mjs';
 import { Engine, ROOT } from './engine.mjs';
 const stringify=v=>JSON.stringify(v,(_,v)=>typeof v==='bigint'?v.toString():v);
 export function createApp(engine,{port=4321,dist=resolve(ROOT,'apps/web/dist')}={}) {
-  const csrf=randomBytes(24).toString('hex');let job=null;
+  const csrf=randomBytes(24).toString('hex');let job=null,preparing=false;
   return http.createServer(async(req,res)=>{
     const send=(status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(stringify(data));};
     const hosts=[`localhost:${port}`,`127.0.0.1:${port}`];
@@ -21,13 +21,19 @@ export function createApp(engine,{port=4321,dist=resolve(ROOT,'apps/web/dist')}=
       if(url.pathname==='/api/snapshot' && req.method==='GET')return send(200,await engine.snapshot(url.searchParams.get('market')));
       if(url.pathname.startsWith('/api/') && req.method==='POST') {
         if(req.headers['x-console-token']!==csrf || !req.headers['content-type']?.startsWith('application/json'))return send(403,{error:'검증 화면에서 요청하세요.'});
-        let text='';for await(const chunk of req){text+=chunk;if(text.length>8192)return send(413,{error:'요청이 너무 큽니다.'});}
+        let text='';for await(const chunk of req){text+=chunk;if(text.length>(url.pathname==='/api/open/submit'?65536:8192))return send(413,{error:'요청이 너무 큽니다.'});}
         const input=JSON.parse(text||'{}');
-        if(job?.status==='running')return send(409,{error:'현재 거래가 끝난 뒤 실행하세요.'});
+        if(preparing || job?.status==='running')return send(409,{error:'현재 거래가 끝난 뒤 실행하세요.'});
         if(!engine.state.ready)return send(409,{error:'npm run console:bootstrap으로 Testnet을 먼저 준비하세요.'});
         if(url.pathname!=='/api/recheck' && engine.state.transactions.some(t=>['submitting','pending'].includes(t.status)))return send(409,{error:'미확정 거래가 있습니다. 거래 해시를 재조회해 결과를 확인하세요.'});
+        if(url.pathname==='/api/open/prepare') {
+          preparing=true;
+          try {return send(200,await engine.prepareWalletOpen(input));}
+          finally {preparing=false;}
+        }
         let work;
-        if(url.pathname==='/api/action')work=()=>engine.action(input);
+        if(url.pathname==='/api/open/submit')work=()=>engine.submitWalletOpen(input);
+        else if(url.pathname==='/api/action')work=()=>engine.action(input);
         else if(url.pathname==='/api/market')work=()=>engine.createMarket(input);
         else if(url.pathname==='/api/recheck')work=()=>engine.recheck(input.hash);
         else return send(404,{error:'없는 API입니다.'});

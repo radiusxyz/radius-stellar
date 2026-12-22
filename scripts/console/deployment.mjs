@@ -52,12 +52,15 @@ export function assetPolicyCalls(c,p) {
     ...p.borrowLtv.map((ltv,i)=>[`policy-ltv-${i+1}`,c.protocol_config,'set_borrow_ltv',{asset:c.collateral,depth:i+1,ltv_bps:ltv}]),
   ];
 }
-// 모의 자산 콘솔에서만 테스트 참가자의 승인을 자동 등록한다.
+// 모의 자산 콘솔에서 재담보 차입을 포함해 차입자로 전환할 계정에만 담보 승인을 준비함
 export function policyCalls(c,accounts,settings) {
   return [
     ...assetPolicyCalls(c,settings.policy),
     ['policy-nav',c.protocol_config,'set_nav_policy',{asset:c.collateral,policy:{adapter:c.nav_oracle,floor:settings.nav.floor}}],
-    ...Object.entries(accounts).filter(([role])=>role!=='issuer').flatMap(([role,participant])=>['cash','collateral'].map(asset=>[`permission-${role}-${asset}`,c.permission_adapter,'set_approval',{participant,asset:c[asset],valid_until:(1n<<64n)-1n}])),
+    ...Object.entries(accounts).filter(([role])=>role!=='issuer').map(([role,participant])=>[
+      `permission-${role}-collateral`,c.permission_adapter,'set_approval',
+      {participant,asset:c.collateral,valid_until:(1n<<64n)-1n},
+    ]),
     ['approve-factory',c.market_registry,'bootstrap_factory',{factory:c.market_factory}],
   ];
 }

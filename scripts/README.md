@@ -87,7 +87,7 @@ make protocol-test
 | 마켓 생성 | `make test-market-creation` | [market_creation.rs](../tests/integration/src/market_pricing/market_creation.rs) | 금리·만기·LTV 조건, 마켓 등록 및 정책 고정 |
 | 포지션 개설 | `make test-opening` | [opening.rs](../tests/integration/src/repo_router/opening.rs) | 최초·추가 차입, 배치 개설, 실패 시 복원 |
 | 상환 | `make test-repayment` | [repayment.rs](../tests/integration/src/market_pricing/repayment.rs) | 만기 채무, 전액 상환, 담보 해제, 수수료 정산 |
-| 권한 | `make test-permissions` | [permissions.rs](../tests/integration/src/repo_router/permissions.rs) | 서명, 대리인, 개설 중지, SAC·KYC 승인 철회 |
+| 권한 | `make test-permissions` | [permissions.rs](../tests/integration/src/repo_router/permissions.rs) · [eligibility.rs](../tests/integration/src/repo_router/eligibility.rs) · [exits.rs](../tests/integration/src/repo_router/exits.rs) | 서명, 대리인, 개설 중지, 대여자 현금 SAC 및 차입자 담보 SAC·KYC/KYB 승인 철회 |
 | 공유 볼트 | `make test-shared-vault` | [shared_vault.rs](../tests/integration/src/vault_connector/shared_vault.rs) | 인출 조건, 마켓별 할당, 서로 다른 대여자 간 상환 독립성 |
 | 가격 계산 | `make test-pricing` | [pricing.rs](../tests/integration/src/market_pricing/pricing.rs) | 가격 환산, 외부 피드 오류, NAV 정책, 이자 반올림 |
 

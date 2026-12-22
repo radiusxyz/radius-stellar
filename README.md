@@ -125,11 +125,14 @@ Use `withdraw` to specify the amount of underlying assets to receive. Use `redee
 
 ## Eligibility and KYC
 
-![Issuer authorization and Radius KYC checks](assets/diagrams/eligibility.svg)
+- **Lenders.** Any account authorized by the cash SAC can create a market without Radius KYC/KYB. Only that market's designated lender can fund its LendingVault. Receiving its shares as the lender requires the same cash authorization.
+- **Borrowers.** The factory checks a designated borrower at creation. Each draw requires authorization from the base collateral SAC and a current KYC/KYB record in `PermissionAdapter`. This also applies when a lender uses shares as collateral in another market.
+- **New openings.** `can_lend` and `can_borrow` both enforce the openings pause. The legacy `can_enter` retains the borrower checks.
+
+![Borrower eligibility and the openings pause](assets/diagrams/eligibility.svg)
 
 - **Issuer authorization.** The Stellar Asset Contract (SAC) exposes `authorized(participant)`. For a wallet holding an issuer-controlled asset, creating a trustline and obtaining the issuer's approval are separate steps.
 - **Radius approval.** The designated updater records KYC approval for a participant and base SAC in `PermissionAdapter`. Both `is_address_whitelisted` and the compatibility method `is_approved` return false for missing, revoked or expired records.
-- **Entry.** `ParticipantRegistry.is_eligible` requires both checks to pass. `can_enter` also checks the openings pause. The factory checks the lender against the lending asset and a designated borrower against the base collateral. The borrower is checked again on each draw.
 - **Existing debt.** A pause or expired KYC record does not prevent collateral top-ups or repayment. The issuer's transfer restrictions still apply to any asset movement.
 
 A wallet marked Approved in WisdomTree Connect does not establish either on-chain result by itself. See [PermissionAdapter](contracts/permission_adapter/README.md) for the read-only query and [the Sandbox checklist](https://github.com/radiusxyz/radius-stellar/issues/65) for integration progress.

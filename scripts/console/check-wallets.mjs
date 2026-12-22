@@ -40,7 +40,8 @@ export async function checkWallets(addresses) {
     if (network !== 'testnet' || names.some(k => c[k] !== ids[k])) throw Error('Testnet asset mismatch');
     if (await engine.read(c.participant_registry,'permission_adapter') !== c.permission_adapter)
       throw Error('PermissionAdapter mismatch');
-    return c;
+    const registry = await engine.client(c.participant_registry);
+    return {...c, split:typeof registry.is_lender_eligible === 'function'};
   });
   const paused = contracts && await attempt('openings_paused', () =>
     engine.read(contracts.participant_registry, 'openings_paused'));
@@ -58,17 +59,21 @@ export async function checkWallets(addresses) {
       const matches = x => x.asset_code === code && x.asset_issuer === issuer;
       const line = account?.balances.find(matches);
       const read = (id, method, args) => attempt([name,code,method].join(' '), () => engine.read(id,method,args));
+      // 기존 배포본에서는 해당 Registry가 실제로 적용하는 공통 정책을 그대로 표시함
+      const lender = contracts?.split && key !== 'collateral';
+      const role = !contracts ? '?' : !contracts.split ? 'Legacy' : lender ? 'Lender' : 'Borrower';
       const [sac, kyc, eligible] = await Promise.all([
         rpc && (!account || line) ? read(asset,'authorized',{id:who}) : null,
-        contracts && read(contracts.permission_adapter,'is_address_whitelisted',{participant:who,asset}),
-        contracts && read(contracts.participant_registry,'is_eligible',{who,asset}),
+        lender ? 'N/A' : contracts && read(contracts.permission_adapter,'is_address_whitelisted',{participant:who,asset}),
+        lender ? read(contracts.participant_registry,'is_lender_eligible',{lender:who,cash:asset})
+          : contracts && read(contracts.participant_registry,'is_eligible',{who,asset}),
       ]);
       const approved = !account ? '?' : !line ? 'NO LINE' :
         typeof sac !== 'boolean' || typeof line.is_authorized !== 'boolean' ? '?' :
         sac !== line.is_authorized ? 'MISMATCH' : sac ? 'YES' : 'NO';
       const entry = eligible === false || paused === true ? false :
         eligible === true && paused === false ? true : null;
-      rows.push({Wallet:name, Asset:code, Balance:line?.balance ?? (account ? '-' : '?'),
+      rows.push({Wallet:name, Asset:code, Role:role, Balance:line?.balance ?? (account ? '-' : '?'),
         Trustline:account ? !!line : '?', Horizon:line?.is_authorized ?? '?', SAC:sac ?? '?',
         Approved:approved, KYC:kyc ?? '?', Eligible:eligible ?? '?', CanEnter:entry ?? '?'});
       if (key === 'usdm1') continue;
@@ -84,6 +89,7 @@ export async function checkWallets(addresses) {
   console.log('WTGXX 발행자 보유 승인 |', rows.filter(x=>x.Asset==='WTGXX').map(x=>x.Wallet+' '+x.Approved).join(' · '));
   console.table(rows);
   console.log('Approved = Horizon과 SAC의 온체인 보유 승인 일치 여부 (YES 승인 / NO 미승인 / MISMATCH 불일치 / ? 조회 불가)');
+  console.log('Legacy = 이전 배포의 공통 정책 · Lender = 현금 SAC만 검사 · Borrower = 기초 담보 SAC 및 KYC/KYB 검사');
   console.log('KYC = Radius 승인 · Eligible = Registry 자격 · CanEnter = 자격 및 신규 진입 중지 여부 반영');
   console.log('openings_paused', paused ?? '?', '· WisdomTree 웹사이트 내부 승인 상태는 별도임');
   console.log('\n최근 거래 (지갑별 최근 50개 작업 기준)\n' + history.join('\n\n'));
