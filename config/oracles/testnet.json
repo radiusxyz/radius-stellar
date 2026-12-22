@@ -84,7 +84,13 @@
         {
           "dataset": "data_feeds",
           "address": "CBUF6IADAWPWIDWRTHJNINKXHG2UTIQ6TU2F2HRAXWAI7OT3KJPKK6O4",
-          "documentation_source": "https://developers.stellar.org/docs/data/oracles/oracle-providers"
+          "documentation_source": "https://docs.chain.link/files/json/feeds-stellar-testnet.json",
+          "feeds": {
+            "USDC/USD": {
+              "data_id": "0x01a80ff216000332000000000000000000000000000000000000000000000000",
+              "decimals": 18
+            }
+          }
         }
       ],
       "status": "documented_not_probed",

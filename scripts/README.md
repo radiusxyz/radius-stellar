@@ -118,6 +118,20 @@ node scripts/console/testnet-flows.mjs
 
 ## 가격 피드 지원 확인
 
+### Testnet USDC/USD
+
+```bash
+node scripts/check_repo_feeds.mjs --network testnet --pair USDC/USD --max-age 86400
+```
+
+- [Chainlink Stellar Testnet](https://docs.chain.link/data-feeds/price-feeds/addresses?network=stellar&networkType=testnet)의 USDC/USD만 조회함. Reflector 교차 검증과 자동 대체는 사용하지 않음
+- [프록시](https://docs.chain.link/data-feeds/stellar)에서 통화쌍과 소수점 18자리를 확인한 뒤 `latest_round`를 조회함. `price_usd`는 달러 단위 문자열임
+- `--max-age`는 조회 시 허용하는 최대 경과 시간(초)임. 예시의 86,400초는 점검용이며 마켓 정책을 변경하지 않음
+- 조회 오류·라운드 누락은 종료 코드 1, 유효기간 초과 등 가격 검증 실패는 2로 종료함. 결과 파일은 `out/oracles/usdc-usd-feed-health.testnet.json`임
+- 이 명령은 서명이나 거래 제출 없이 동작하며 배포된 마켓의 고정 평가 방식에 영향을 주지 않음
+
+### WTGXX·USDM1
+
 기본 담보 가치는 FixedPriceAdapter가 SAC 1:1(소수점 보정) 또는 직하위 LendingVault의 지분 환산으로 평가합니다. 신규 예치·mint와 매 차입(추가 포함)에는 별도 PriceFeedAdapter의 온체인 NAV·최신성·floor 검사를 적용합니다. 운영용 피드 주소·지원 자산 매핑은 별도 확정이 필요합니다. 기존 `price_adapter`는 기본 경로와 분리한 회귀 대상입니다.
 
 `node scripts/check_repo_feeds.mjs --network mainnet --max-age 86400`은 WTGXX·USDM1 SAC를 SEP-40 피드에서 읽기 전용으로 확인합니다. Reflector는 `--provider reflector --dataset stellar_dex`로 선택합니다. 미지원·누락은 종료 코드 2이며 자동 고정가 대체는 없습니다. 조회 결과는 `out/oracles/`에서 확인합니다.
