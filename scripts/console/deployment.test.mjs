@@ -85,6 +85,39 @@ test('Bootstrap은 정책·승인 이후 마켓을 생성하고 재실행에서 
  const count=calls.length;await e.bootstrap();assert.equal(calls.length,count);
  e.bootstrapConfig={...input,policy:{dayCountBasis:365}};await assert.rejects(e.bootstrap(),/설정이 변경/);assert.equal(calls.length,count);
 });
+test('기본 마켓은 할인율을 반영한 LLTV를 전달하고 불가능한 설정은 배포 전에 거절한다',async t=>{
+ for(const [discount,ltv,expected] of [[200,9200,9500],[500,9200,9500],[501,9200,9499],[600,9200,9400],[1500,8400,8500],[800,9200,null],[801,9200,null]]){
+  const directory=await mkdtemp(join(tmpdir(),'radius-lltv-'));t.after(()=>rm(directory,{recursive:true,force:true}));
+  const policy={liquidationDiscountBps:discount,borrowLtv:[ltv]};
+  const e=await new Engine({directory,bootstrapConfig:{...input,policy}}).load();
+  let writes=0,request;
+  e.rpc={getAccount:async()=>({}),getLatestLedger:async()=>({closeTime:1000})};
+  e.read=async(_,fn)=>({
+   policy:{max_rehypothecation_depth:3,max_term:86400,max_apr:1200,min_grace_period:600,max_grace_period:2592000},
+   lending_policy:{day_count_basis:360},borrow_ltv:ltv,
+  })[fn];
+  e.transact=async()=>{writes++;};
+  e.invoke=async(_,fn,args)=>{
+   writes++;
+   if(fn==='create_market'){
+    specs.market_factory.funcArgsToScVals(fn,args);
+    request=args.request;
+    return [address(80),address(81)];
+   }
+  };
+  e.finishMarketSetup=async()=>{};
+  if(expected===null){
+   await assert.rejects(e.bootstrap(),/기본 마켓.*LLTV/);
+   assert.equal(writes,0);
+   assert.equal(request,undefined);
+   assert.ok(!e.state.bootstrapFingerprint);
+  }else{
+   await e.bootstrap();
+   assert.equal(request.borrow_ltv,ltv);
+   assert.equal(request.liquidation_ltv,expected);
+  }
+ }
+});
 test('v3 동기화는 Router에 보유자와 담보를 전달하고 v2는 기존 볼트를 사용한다',async()=>{
  const e=marketEngine();
  const m={id:'M',holder:'borrower',lender:'lender',collateralVault:address(80),collateral:contracts.collateral};

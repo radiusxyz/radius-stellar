@@ -8,6 +8,7 @@ const DIR = process.env.CONSOLE_DIRECTORY || `${ROOT}out/console`;
 const RPC = 'https://soroban-testnet.stellar.org';
 const PASS = S.Networks.TESTNET;
 const server = new S.rpc.Server(RPC);
+const DEFAULT_LLTV_BPS = 9500;
 const json = value => JSON.stringify(value, (_, v) => typeof v === 'bigint' ? v.toString() : v, 2);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const roles = ['issuer', 'borrower', 'lender', 'liquidator'];
@@ -123,6 +124,10 @@ export class Engine {
     if(!input&&process.env.CONSOLE_BOOTSTRAP_CONFIG)input=JSON.parse(await readFile(process.env.CONSOLE_BOOTSTRAP_CONFIG,'utf8'));
     input??=this.state.bootstrapInput;
     const settings=bootstrapSettings(input);
+    // 기본 마켓의 LLTV는 배포를 시작하기 전에 확정함. 직접 생성하는 마켓의 조건은 변경하지 않음
+    const initialLltv=Math.min(DEFAULT_LLTV_BPS,10000-settings.policy.liquidationDiscountBps);
+    if(!this.state.markets.length&&initialLltv<=settings.policy.borrowLtv[0])
+      throw Error(`기본 마켓의 차입 LTV는 청산 할인율을 반영한 LLTV(${initialLltv}bps)보다 낮아야 합니다.`);
     const fingerprint=createHash('sha256').update(json(settings)).digest('hex');
     if(this.state.bootstrapFingerprint&&this.state.bootstrapFingerprint!==fingerprint)throw Error('초기 배포 설정이 변경되었습니다. 별도 배포 디렉터리를 사용하세요.');
     if(this.state.deploymentNamespace&&this.state.deploymentNamespace!==this.deploymentNamespace)throw Error('배포 namespace가 저장된 상태와 다릅니다.');
@@ -171,7 +176,7 @@ export class Engine {
     });
     for(const name of deploymentOrder)await this.once(`deploy-${name}`,()=>this.transact(`${name} 배포`,'issuer',[S.Operation.createCustomContract({address:new S.Address(this.state.accounts.issuer),salt:S.hash(Buffer.from(`${this.deploymentNamespace}:${name}`)),wasmHash:Buffer.from(hashes[name],'hex'),constructorArgs:specs[name].funcArgsToScVals('__constructor',configs[name])})]));
     for(const [step,id,method,args] of policies)await this.once(step,()=>this.invoke(id,method,args,'issuer',step));
-    if(!this.state.markets.length)await this.createMarket({label:'기본 Repo',lender:'lender',holder:'borrower',duration:String(Math.min(86400,settings.policy.maxTerm)),apr:Math.min(1200,settings.policy.maxApr)});
+    if(!this.state.markets.length)await this.createMarket({label:'기본 Repo',liquidationLtv:initialLltv,lender:'lender',holder:'borrower',duration:String(Math.min(86400,settings.policy.maxTerm)),apr:Math.min(1200,settings.policy.maxApr)});
     // 시장 생성은 이미 확정됐지만 후속 승인·볼트 배포가 끊긴 경우 같은 시장에서 재개한다.
     for(const m of this.state.markets)await this.finishMarketSetup(m);
     this.state.ready=true;await this.save();
@@ -218,7 +223,7 @@ export class Engine {
     if(cap===undefined||cap===null)throw Error('해당 단계의 LTV 상한이 없습니다.');
     const borrowLtv=Number(input.borrowLtv??Math.min(Number(cap),lowerConfig?Number(lowerConfig.params.borrow_ltv)-1:Number(cap)));
     if(!Number.isSafeInteger(borrowLtv)||borrowLtv<=0||borrowLtv>Number(cap)||(lowerConfig&&borrowLtv>=Number(lowerConfig.params.borrow_ltv)))throw Error('LTV 상한 또는 하위 마켓보다 낮은 LTV 조건을 확인하세요.');
-    const liquidationLtv=Number(input.liquidationLtv??9500);
+    const liquidationLtv=Number(input.liquidationLtv??DEFAULT_LLTV_BPS);
     if(!Number.isSafeInteger(liquidationLtv)||liquidationLtv<=borrowLtv||liquidationLtv>10000)throw Error('LLTV는 차입 LTV보다 크고 10,000bps 이하여야 합니다.');
     const duration=Number(input.duration??86400);
     if(!lower&&(!Number.isSafeInteger(duration)||duration<60||duration>Number(policy.max_term)))throw Error('만기는 60초부터 ProtocolConfig max_term 이내여야 합니다.');
