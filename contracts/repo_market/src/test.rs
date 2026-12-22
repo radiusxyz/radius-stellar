@@ -445,7 +445,7 @@ fn health_uses_strict_cross_products_without_rounding_or_overflow() {
 }
 
 // [유형: 청산 조건 생성자 검사]
-// 검증 대상: 마켓은 할인 1~1,500bps, 청산 LTV + 할인 ≤ 10,000bps, 두 기한 30일 이하,
+// 검증 대상: 마켓은 할인 1~1,500bps, 청산 LTV + 할인 ≤ 10,000bps, 유예 10분~30일, 우선 기간 30일 이하,
 // 만기 + 유예 + 우선 기간이 u64 안인 조건만 저장하고, 두 청산 시각을 조회로 노출한다.
 // 사전 조건: 정상 마켓의 설정을 복사해 한 항목씩 바꾼다.
 // 실행: 바꾼 설정으로 새 마켓 등록을 시도한다.
@@ -460,10 +460,11 @@ fn constructor_rejects_unsafe_liquidation_terms_and_exposes_deadlines() {
         f.maturity + 2 * DAY
     );
     let good = f.client().config();
-    let cases: [fn(&mut MarketTerms); 6] = [
+    let cases: [fn(&mut MarketTerms); 7] = [
         |t| t.liquidation_discount_bps = 0,
         |t| t.liquidation_discount_bps = MAX_LIQUIDATION_DISCOUNT_BPS + 1,
         |t| t.liquidation_discount_bps = 501,
+        |t| t.grace_period = GRACE_PERIOD_FLOOR - 1,
         |t| t.grace_period = MAX_PERIOD + 1,
         |t| t.lender_priority_period = MAX_PERIOD + 1,
         |t| t.maturity = u64::MAX - DAY,

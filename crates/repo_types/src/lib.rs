@@ -158,12 +158,13 @@ impl MarketTerms {
             && self.borrow_ltv < self.liquidation_ltv
             && self.liquidation_ltv <= 10_000
     }
-    // 생성 시 고정하는 청산 조건의 범위. 할인 뒤에도 담보 가치가 부채 이상이어야 하고,
-    // 두 기한의 합이 u64를 넘지 않아야 함
+    // 생성 시 고정하는 청산 조건의 절대 범위. 할인 뒤에도 담보 가치가 부채 이상이어야 하고,
+    // 유예 기간은 프로토콜 하한·상한 안이며, 두 기한의 합이 u64를 넘지 않아야 함
     pub fn valid_liquidation_terms(&self) -> bool {
         self.liquidation_discount_bps > 0
             && self.liquidation_discount_bps <= MAX_LIQUIDATION_DISCOUNT_BPS
             && self.liquidation_ltv as u64 + self.liquidation_discount_bps as u64 <= 10_000
+            && self.grace_period >= GRACE_PERIOD_FLOOR
             && self.grace_period <= MAX_PERIOD
             && self.lender_priority_period <= MAX_PERIOD
             && self.public_liquidation_opens_at().is_some()
