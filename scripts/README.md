@@ -27,8 +27,11 @@
 
 - RepoMarket의 `isMatured()`가 `현재 원장 시각 >= maturity`를 판정합니다.
 - 정확한 만기부터 현금 예치·신규/추가 차입은 금지하고 전액 상환을 허용합니다. 이자는 만기에서 종료됩니다.
-- MaturityController 배포·부도 선언·유예 기간은 제거했습니다. 담보 청산과 조기 상환은 미지원입니다.
-- MarketParams에 `liquidation_ltv`가 추가되어 10개임. 신규 콘솔은 ABI v3을 사용하며 기존 v2 마켓의 상환과 인출 경로는 유지함. LLTV는 기본 9,500bps이고 생성 시 차입 LTV 초과, 10,000bps 이하로 지정함. `grace_period`, `MarketConfig.controller`, `Position.default_at` 제거로 ABI·저장 구조가 바뀌어 신규 배포·바인딩 갱신이 필요합니다.
+- MaturityController 배포·부도 선언은 제거했습니다. 유예 기간은 만기 청산 시각에만 적용하며 상환은 만기에 열립니다. 담보 청산과 조기 상환은 미지원입니다.
+- MarketParams에 `grace_period`가 추가되어 11개임. 신규 콘솔은 ABI v4를 사용하며 기존 v2·v3 마켓의 상환과 인출 경로는 유지함. 새 마켓은 v4 배포에서만 생성함
+- 기초 마켓의 LLTV는 차입 LTV보다 크고 청산 할인과의 합이 10,000bps 이하여야 함. 기본값은 9,500bps임. 최초 배포의 기본 마켓은 할인이 500bps를 넘으면 허용 상한으로 낮춰 생성함
+- 재담보 마켓은 LLTV와 유예 기간을 지정하지 않고 하위 마켓에서 상속함
+- `MarketConfig.controller`, `Position.default_at` 제거로 ABI·저장 구조가 바뀌어 신규 배포·바인딩 갱신이 필요합니다.
 - 콘솔의 만기 표시·기존 부도 실행 경로 정리와 전체 bootstrap ABI 전환은 구분합니다. 후자는 [Task #10](https://github.com/radiusxyz/radius-stellar/issues/10)의 잔여 작업입니다. 기존 상태 파일·배포 주소를 자동 마이그레이션하지 않습니다. LV의 LendingTerms·내부 현금/발생 채무 저장 구조와 13자리 지분 단위에 맞춰 바인딩·콘솔의 수량 변환도 갱신해야 합니다.
 
 ## Cargo 테스트 유형

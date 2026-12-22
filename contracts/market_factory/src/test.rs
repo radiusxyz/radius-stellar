@@ -196,6 +196,7 @@ impl F {
         p.collateral_market = self.client().share_market(&lv);
         p.borrow_ltv -= 100;
         p.grace_period = 0;
+        p.liquidation_ltv = 0;
         p
     }
 }
@@ -333,6 +334,7 @@ fn lower_maturity_and_three_level_depth_limits_are_enforced() {
     p.collateral = lv1;
     p.collateral_market = f.client().share_market(&p.collateral);
     p.grace_period = 0;
+    p.liquidation_ltv = 0;
     p.maturity += 1;
     assert_eq!(
         f.client()
@@ -352,6 +354,7 @@ fn lower_maturity_and_three_level_depth_limits_are_enforced() {
     p.collateral = lv2;
     p.collateral_market = f.client().share_market(&p.collateral);
     p.grace_period = 0;
+    p.liquidation_ltv = 0;
     p.borrow_ltv -= 100;
     let (m3, lv3) = f
         .client()
@@ -360,6 +363,7 @@ fn lower_maturity_and_three_level_depth_limits_are_enforced() {
     p.collateral = lv3;
     p.collateral_market = f.client().share_market(&p.collateral);
     p.grace_period = 0;
+    p.liquidation_ltv = 0;
     p.borrow_ltv -= 100;
     assert_eq!(
         f.client()
@@ -380,6 +384,7 @@ fn unsupported_collateral_and_non_sac_cash_are_rejected() {
     p.collateral = Address::generate(&f.e);
     p.collateral_market = f.client().share_market(&p.collateral);
     p.grace_period = 0;
+    p.liquidation_ltv = 0;
     assert_eq!(
         f.client()
             .try_create_market(&radius_repo_types::MarketRequest::from(&p)),
@@ -438,6 +443,7 @@ fn lower_router_and_base_asset_must_match() {
     req.collateral = lv.clone();
     req.collateral_market = f.client().share_market(&lv);
     req.grace_period = 0;
+    req.liquidation_ltv = 0;
     req.borrow_ltv = 9100;
     let router = f.e.as_contract(&f.factory, || addr(&f.e, Key::Router));
     f.e.as_contract(&f.factory, || {
@@ -599,15 +605,16 @@ fn discount_plus_liquidation_ltv_must_not_exceed_full_value() {
 }
 
 // [유형: 재담보 상속]
-// 검증 대상: 재담보 마켓은 유예 기간을 0으로 받아 하위 마켓의 기한과 할인을 3단계까지 물려받는다.
+// 검증 대상: 재담보 마켓은 유예 기간과 청산 LTV를 0으로 받아 하위 마켓의 청산 조건을 3단계까지 물려받는다.
 // 사전 조건: 기초 마켓 생성 뒤 Config의 우선 기간·담보 할인을 바꾼다.
-// 실행: 0이 아닌 유예 기간으로 2단계를 시도한 뒤 2·3단계를 만든다.
+// 실행: 0이 아닌 유예 기간과 청산 LTV로 2단계를 각각 시도한 뒤 2·3단계를 만든다.
 // 기대 결과: 0이 아니면 거부되고, 2·3단계는 바뀐 Config가 아니라 기초 마켓 값을 쓴다.
 #[test]
 fn repledge_markets_inherit_lower_liquidation_terms() {
     let f = F::new();
     let mut base = f.params.clone();
     base.grace_period = 2 * 86_400;
+    base.liquidation_ltv = 9_400;
     let mut p2 = f.repledge(&base);
     f.config().set_lender_priority_period(&3_600);
     let mut profile = f.config().collateral_profile(&base.collateral).unwrap();
@@ -620,6 +627,15 @@ fn repledge_markets_inherit_lower_liquidation_terms() {
         Err(Ok(Error::InvalidConfig.into()))
     );
     p2.grace_period = 0;
+    // 하위 마켓과 같은 값이어도 직접 지정할 수 없음
+    for lltv in [9_400, 9_500] {
+        p2.liquidation_ltv = lltv;
+        assert_eq!(
+            f.client().try_create_market(&MarketRequest::from(&p2)),
+            Err(Ok(Error::InvalidConfig.into()))
+        );
+    }
+    p2.liquidation_ltv = 0;
     let p3 = f.repledge(&p2);
     let (m3, _) = f.client().create_market(&MarketRequest::from(&p3));
     let m2 = f
@@ -637,6 +653,7 @@ fn repledge_markets_inherit_lower_liquidation_terms() {
             ),
             (2 * 86_400, 86_400, 200)
         );
+        assert_eq!(t.liquidation_ltv, 9_400);
         assert_eq!(m.liquidation_opens_at(), base.maturity + 2 * 86_400);
         assert_eq!(m.public_liquidation_opens_at(), base.maturity + 3 * 86_400);
     }

@@ -40,7 +40,7 @@ const actions:Record<string,{label:string;help:string;amount?:boolean;principal?
  freeze:{label:'발행자 · 담보 볼트 동결',help:'WTGXX (mock: RCOLL) SAC에서 볼트 보유 승인을 철회합니다. 이 볼트를 공유하는 모든 시장에 영향을 줍니다.',signer:'issuer'},
  restore:{label:'발행자 · 담보 볼트 승인 복구',help:'WTGXX (mock: RCOLL) SAC에서 보유 승인을 복구합니다.',signer:'issuer'},
  clawback:{label:'발행자 · 담보 회수',help:'볼트의 WTGXX (mock: RCOLL) 잔고를 소각·회수합니다. 이후 실제 담보 잔고 동기화를 실행하세요.',amount:true,signer:'issuer'},
- sync:{label:'실제 담보 잔고 동기화',help:'자유 담보부터 회수 손실을 반영합니다. v3에서는 할당 손실이 생기면 모든 마켓의 LLTV를 검사합니다.',signer:'holder'},
+ sync:{label:'실제 담보 잔고 동기화',help:'자유 담보부터 회수 손실을 반영합니다. v3부터는 할당 손실이 생기면 모든 마켓의 LLTV를 검사합니다.',signer:'holder'},
 };
 let selectedFlow=0;
 let state:State|null=null;let busy=false;let polling=false;let snapshotBusy=false;let selected=localStorage.getItem('radius-market')||'';let lastJob='';
@@ -64,6 +64,8 @@ function chooseAction(key:string){
  select.selectedIndex=index;
 
 }
+// 재담보 마켓은 하위 마켓의 LLTV를 상속하므로 입력을 막음
+function syncLiquidationLtv(){$<HTMLInputElement>('liquidation-ltv').disabled=!!$<HTMLSelectElement>('lower-market').value;}
 let walletBusy=false;
 function actionChanged(){const action=$<HTMLSelectElement>('action').value;const a=actions[action]||{label:actionLabel(action),help:action==='create_market'?'시장 조건 입력창을 엽니다. 생성 거래는 입력창에서 제출합니다.':'현재 시장의 주소·잔고를 조회합니다. 거래 서명은 필요 없습니다.',signer:action==='create_market'?'시장 입력창에서 지정':'조회 · 서명 불필요',amount:false,principal:false,actor:false};const index=flowActions[selectedFlow].indexOf(action);$('action-context').textContent=index>=0?stepLabel(selectedFlow,index)+' · '+flows[selectedFlow][1]:'다른 흐름의 동작 · 현재 안내 순서와 별도';$('amount-unit').textContent=amountUnit(action);
  $('deposit-label').hidden=$('open-signer-label').hidden=action!=='open';
@@ -76,7 +78,7 @@ function renderState(){if(!state)return;const list=state.markets;if(!list.some(m
 $('repo-markets').innerHTML=list.length?list.map(m=>`<tr><td><button type="button" class="secondary" data-repo-market="${esc(m.id)}" ${m.id===selected?'aria-current="true"':''}>${esc(m.label)}${m.id===selected?' · 선택됨':''}</button><div class="address">${esc(short(m.id))}</div></td><td>${esc(collateralUnit(m))} / USDM1 (mock: RCASH)</td><td>${esc(role(m.holder))} / ${esc(role(m.lender))}</td><td>${esc(date(Number(m.maturity)))}</td><td>${Number(m.maturity)*1000<=Date.now()?'만기 도래':'만기 전'}</td><td><a href="${explorer(m.id)}" target="_blank" rel="noreferrer">계약 ↗</a></td></tr>`).join(''):'<tr><td colspan="6">생성된 Repo 시장이 없습니다. 시장 만들기로 첫 시장을 생성하세요.</td></tr>';
 const previousLower=$<HTMLSelectElement>('lower-market').value;
 $('lower-market').innerHTML='<option value="">WTGXX (mock: RCOLL) · 기초 담보</option>'+list.map(m=>`<option value="${esc(m.id)}">${esc(m.label)} · LendingVault 지분</option>`).join('');
-$<HTMLSelectElement>('lower-market').value=previousLower;
+$<HTMLSelectElement>('lower-market').value=previousLower;syncLiquidationLtv();
 const m=current();$('market-meta').textContent=m?`${date(Number(m.maturity))} · ${role(m.holder)} ↔ ${role(m.lender)}`:'Testnet 배포를 먼저 완료하세요.';$('collateral-symbol').textContent=m?.lowerMarket?'rlVault':'WTGXX (mock: RCOLL)';
 for(const [el,id] of [['lv-address',m?.lendingVault],['cv-address',m?.collateralVault]]){const a=$<HTMLAnchorElement>(el!);a.textContent=short(id||'');if(id)a.href=explorer(id);else a.removeAttribute('href');}
 $('connection').textContent=state.ready?'Testnet 연결 준비 완료':'배포 준비 중';
@@ -153,7 +155,8 @@ $('action-form').addEventListener('submit',e=>{e.preventDefault();if(busy||!stat
  void submit(external?'/api/open/submit':'/api/action',{market:selected,action,deposit_amount,amount,principal,actor:$<HTMLSelectElement>('actor').value},external?holder:undefined);
 });
 $('new-market').addEventListener('click',()=>$<HTMLDialogElement>('market-dialog').showModal());$('close-market').addEventListener('click',()=>$<HTMLDialogElement>('market-dialog').close());$('close-tx').addEventListener('click',()=>$<HTMLDialogElement>('tx-dialog').close());
-$('market-form').addEventListener('submit',e=>{e.preventDefault();$<HTMLDialogElement>('market-dialog').close();void submit('/api/market',{label:$<HTMLInputElement>('market-name').value,lender:$<HTMLDetailsElement>('market-advanced').open?$<HTMLSelectElement>('market-lender').value:'lender',holder:$<HTMLDetailsElement>('market-advanced').open?$<HTMLSelectElement>('market-holder').value:'borrower',lowerMarket:$<HTMLSelectElement>('lower-market').value,liquidationLtv:$<HTMLInputElement>('liquidation-ltv').value,duration:$<HTMLInputElement>('duration').value});});
+$('lower-market').addEventListener('change',syncLiquidationLtv);
+$('market-form').addEventListener('submit',e=>{e.preventDefault();$<HTMLDialogElement>('market-dialog').close();void submit('/api/market',{label:$<HTMLInputElement>('market-name').value,lender:$<HTMLDetailsElement>('market-advanced').open?$<HTMLSelectElement>('market-lender').value:'lender',holder:$<HTMLDetailsElement>('market-advanced').open?$<HTMLSelectElement>('market-holder').value:'borrower',lowerMarket:$<HTMLSelectElement>('lower-market').value,liquidationLtv:$<HTMLSelectElement>('lower-market').value?undefined:$<HTMLInputElement>('liquidation-ltv').value,duration:$<HTMLInputElement>('duration').value});});
 $('transactions').addEventListener('click',e=>{const b=(e.target as HTMLElement).closest<HTMLButtonElement>('[data-tx]');if(b)showTx(b.dataset.tx!);});
 $('export').addEventListener('click',()=>{if(!state)return;const {csrf,...data}=state;const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='radius-testnet-transactions.json';a.click();URL.revokeObjectURL(url);});
 selectFlow(0);void poll().then(()=>{if(state?.ready){notice('실제 Testnet 배포에 연결했습니다. 시장을 선택하고 잔액을 확인하세요.');void refreshSnapshot();}});setInterval(()=>void poll(),2500);

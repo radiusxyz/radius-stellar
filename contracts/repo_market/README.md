@@ -43,14 +43,15 @@ make protocol-test
 
 - `isMatured()`는 `ledger.timestamp() >= maturity`를 반환합니다. 조회는 상태 전환이나 별도 부도 기록을 만들지 않습니다.
 - 정확한 만기부터 신규·추가 차입과 LendingVault 예치·mint를 거부하고 전액 상환을 허용합니다. 이자는 만기까지만 계산합니다.
-- MaturityController, `grace_period`, `default_at`, `declare_default`, `mark_default`는 제거했습니다. Ethereum `main`의 `07dd265`도 별도 부도 선언을 상환 전제조건으로 사용하지 않습니다.
+- `liquidation_opens_at()`은 만기 + 유예 기간, `public_liquidation_opens_at()`은 여기에 대여자 우선 기간을 더한 시각을 반환함. 청산 실행은 아직 없으며 상환은 만기에 열림
+- MaturityController, `default_at`, `declare_default`, `mark_default`는 제거했습니다. Ethereum `main`의 `07dd265`도 별도 부도 선언을 상환 전제조건으로 사용하지 않습니다.
 - `check_margin`은 담보 부족만 알리며 보충 기한이나 부도 상태를 만들지 않습니다.
 - `liquidation_threshold(holder)`는 생성 시 고정한 마켓 LLTV를 bps로 반환함
 - `liquidation_status(holder)`는 P2, 현재 할당의 현금 가치, LTV와 LLTV, 청산 대상 여부를 반환함
 - 판정은 `P2 × 10,000 > 담보 가치 × liquidation_ltv`를 사용함. 동률은 초과에 포함하지 않으며 표시용 LTV만 1bp 단위로 올림함
 - 채무가 없으면 대상에서 제외함. 채무가 있는데 할당량이 0이면 LTV는 정의되지 않고 청산 대상이 됨. 양수 할당의 가격을 확인할 수 없으면 판정을 보류함
 - `liquidate`, `settle_exhausted`는 `LiquidationNotSupported`로 거절하며 자산을 이동하지 않습니다. Ethereum의 현재 청산 precheck는 빈 stub이며 별도 부도 상태를 추가할 근거로 사용하지 않습니다.
-- MarketParams에 liquidation_ltv 추가, MarketConfig.controller와 Position.default_at 제거로 ABI·저장 구조가 변경되었습니다. 기존 배포를 자동 업그레이드하지 않고 새 계약을 배포해야 합니다.
+- MarketParams에 `liquidation_ltv`·`grace_period`, MarketTerms에 `lender_priority_period`·`liquidation_discount_bps` 추가, MarketConfig.controller와 Position.default_at 제거로 ABI·저장 구조가 변경되었습니다. 기존 배포를 자동 업그레이드하지 않고 새 계약을 배포해야 합니다.
 
 ## 공개 마켓의 차입자 고정
 

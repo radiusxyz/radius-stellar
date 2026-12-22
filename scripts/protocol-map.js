@@ -132,7 +132,7 @@ const flowIds=['cash-deposit','delegated-deposit','open','repay','maturity','col
 walkthroughs.forEach((f,i)=>f.id=flowIds[i]);
 const prepStep=(from,to,fn,args,auth,effect,purpose,tx=1)=>({...step(from,to,fn,args,auth,effect,tx),purpose});
 const marketSetup={id:'create-market',title:'1. 시장 생성 · Config → Factory',note:'사전에 관리자가 ProtocolConfig에 대출 자산·담보 프로필·단계별 LTV를 등록합니다. 대여자는 현금 SAC 자격과 시장 생성 서명을 제공하며, 기초 담보 SAC 자격은 요구하지 않습니다.',steps:[
- prepStep('user','market_factory','create_market','request: MarketParams { lender, collateral, asset, maturity, apr, collateral_market, designated_borrower, borrow_ltv, liquidation_ltv, min_first_draw_bps, grace_period }','lender.require_auth()','생성 요청을 승인하고 등록 담보의 기초 자산과 재담보 깊이를 확인합니다. collateral_market은 LV 지분의 실제 하위 마켓과 일치해야 하며 기초 SAC이면 None입니다. designated_borrower가 있으면 해당 주소만 개시할 수 있습니다. borrow_ltv는 Config 상한 이하, min_first_draw_bps는 1~10,000입니다. adapter·year_basis_days·대여자 우선 기간·청산 할인은 Config에서 공급합니다. grace_period는 기초 마켓이면 Config 유예 범위 안에서 고르고, 재담보 마켓이면 0을 넘겨 하위 마켓 값을 물려받습니다.','사용자가 선택하는 거래 조건과 프로토콜 정책을 구분합니다.'),
+ prepStep('user','market_factory','create_market','request: MarketParams { lender, collateral, asset, maturity, apr, collateral_market, designated_borrower, borrow_ltv, liquidation_ltv, min_first_draw_bps, grace_period }','lender.require_auth()','생성 요청을 승인하고 등록 담보의 기초 자산과 재담보 깊이를 확인합니다. collateral_market은 LV 지분의 실제 하위 마켓과 일치해야 하며 기초 SAC이면 None입니다. designated_borrower가 있으면 해당 주소만 개시할 수 있습니다. borrow_ltv는 Config 상한 이하, min_first_draw_bps는 1~10,000입니다. adapter·year_basis_days·대여자 우선 기간·청산 할인은 Config에서 공급합니다. 기초 마켓은 liquidation_ltv를 차입 LTV보다 크고 할인과의 합이 10,000bps 이하인 값으로, grace_period를 Config 유예 범위 안에서 고릅니다. 재담보 마켓은 두 값을 0으로 넘겨 하위 마켓 값을 물려받습니다.','사용자가 선택하는 거래 조건과 프로토콜 정책을 구분합니다.'),
  prepStep('market_factory','protocol_config','policy','인자 없음','공개 조회','수수료 설정, 최대 재담보 깊이, revision을 읽습니다. 수수료 요율·수령자를 생성 마켓에 고정하며 상환 시 이자 수수료를 즉시 전송합니다.','최대 깊이는 현재 1~3이며 새 마켓 깊이가 이를 넘으면 거부합니다.'),
  prepStep('market_factory','protocol_config','lending_policy','asset: request.asset','공개 조회','현금 자산별 min_debt와 day_count_basis(360 또는 365)를 읽습니다. 미등록 현금 자산은 거부합니다.','min_debt는 토큰 최소 단위의 첫 차입 원금 하한입니다. 추가 차입에는 재적용하지 않습니다. 365는 ACT/365 Fixed입니다.'),
  prepStep('market_factory','protocol_config','collateral_profile','asset: 기초 담보 SAC','공개 조회','CollateralProfile { collateral_vault_factory, price_adapter, participants }를 읽습니다. LV 지분 담보도 기초 담보의 프로필을 사용합니다.','현재 프로필의 Registry·VaultFactory는 Factory 연결과 같아야 합니다. NAV 어댑터·floor는 별도 nav_policy에서 읽고 예치·mint와 매 차입 때 검사합니다.'),
@@ -211,7 +211,7 @@ walkthroughs.push({id:'configure-protocol',title:'11. ProtocolConfig 설정·유
 
 // 만기 판정은 RepoMarket 조회로 통합하며 청산은 실행 경로로 표시하지 않는다.
 oldFlows.maturity.title='6. 만기 확인 · isMatured';
-oldFlows.maturity.note='Ethereum main 07dd265 기준: 별도 Controller·유예·부도 선언 없이 RepoMarket.isMatured()가 현재 시각 >= maturity를 판정합니다. 만기부터 예치·신규/추가 차입 금지, 전액 상환 허용, 이자 계산 종료를 적용합니다. 청산 실행은 미지원이며 Ethereum의 현재 liquidation precheck도 빈 stub입니다.';
+oldFlows.maturity.note='Ethereum main 07dd265 기준: 별도 Controller·부도 선언 없이 RepoMarket.isMatured()가 현재 시각 >= maturity를 판정합니다. 만기부터 예치·신규/추가 차입 금지, 전액 상환 허용, 이자 계산 종료를 적용합니다. 청산 실행은 미지원이며 Ethereum의 현재 liquidation precheck도 빈 stub입니다.';
 oldFlows.maturity.steps=[
  prepStep('user','repo_market','isMatured','인자 없음','공개 조회','현재 원장 시각이 저장된 maturity 이상인지 반환합니다. 별도 상태·타임스탬프를 기록하지 않습니다.','같은 만기를 대출·상환 판단에 사용합니다.'),
  prepStep('user','repo_market','debtOf','account: 차입자 주소','공개 조회','원금 + min(현재 시각, 만기)까지의 발생 이자를 반환합니다. 만기 이후 추가 이자는 없고 전액 상환 후 0입니다.','만기 조회와 현재 채무 조회를 구분합니다.')

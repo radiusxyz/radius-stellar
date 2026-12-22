@@ -52,7 +52,7 @@ test('현금 7자리와 지분 13자리 입력·표시 및 i128 경계를 보존
 function marketEngine(){
  const e=new Engine();e.state.accounts=accounts;e.state.contracts=contracts;e.save=async()=>{};
  e.rpc={getLatestLedger:async()=>({closeTime:1000})};
- e.read=async(id,fn)=>({policy:{max_rehypothecation_depth:3,max_term:10000,max_apr:2000,min_grace_period:600,max_grace_period:2592000},lending_policy:{day_count_basis:365},borrow_ltv:9200,depth_of:1,config:{params:{maturity:5000n,borrow_ltv:9000}}})[fn];
+ e.read=async(id,fn)=>({policy:{max_rehypothecation_depth:3,max_term:10000,max_apr:2000,min_grace_period:600,max_grace_period:2592000},lending_policy:{day_count_basis:365},borrow_ltv:9200,depth_of:1,config:{params:{maturity:5000n,borrow_ltv:9000,liquidation_ltv:9400,grace_period:7200n}}})[fn];
  e.finishMarketSetup=async()=>{};return e;
 }
 test('마켓 생성은 11필드 request와 선택 주소를 전달하고 기준 일수는 정책에서 가져온다',async()=>{
@@ -60,9 +60,16 @@ test('마켓 생성은 11필드 request와 선택 주소를 전달하고 기준 
  const m=await e.createMarket({duration:3600});const r=call.args.request;
  assert.equal(Object.keys(r).length,11);assert.equal(r.grace_period,86400n);assert.equal(r.liquidation_ltv,9500);assert.equal(r.asset,contracts.cash);assert.equal(r.collateral_market,undefined);assert.equal(r.designated_borrower,undefined);assert.equal(r.maturity,4600n);assert.equal(m.yearBasisDays,365);
  await assert.rejects(e.createMarket({yearBasisDays:360}),/ProtocolConfig/);
- const upper=await e.createMarket({lowerMarket:m.id,liquidationLtv:9230,lender:'liquidator',holder:'lender',duration:60,designatedBorrower:'lender'});
- assert.equal(call.args.request.collateral_market,m.id);assert.equal(call.args.request.collateral,m.lendingVault);assert.equal(call.args.request.designated_borrower,accounts.lender);assert.equal(upper.maturity,5000);assert.equal(upper.borrowLtv,8999);assert.equal(call.args.request.liquidation_ltv,9230);assert.equal(call.args.request.grace_period,0n);
+ const upper=await e.createMarket({lowerMarket:m.id,lender:'liquidator',holder:'lender',duration:60,designatedBorrower:'lender'});
+ assert.equal(call.args.request.collateral_market,m.id);assert.equal(call.args.request.collateral,m.lendingVault);assert.equal(call.args.request.designated_borrower,accounts.lender);assert.equal(upper.maturity,5000);assert.equal(upper.borrowLtv,8999);assert.equal(call.args.request.liquidation_ltv,0);assert.equal(call.args.request.grace_period,0n);
+ // 요청은 0이고 저장 기록은 하위 마켓에서 상속한 실제 값임
+ assert.equal(upper.liquidationLtv,9400);assert.equal(upper.gracePeriod,7200);
+ for(const own of [{liquidationLtv:9400},{gracePeriod:7200}])await assert.rejects(e.createMarket({lowerMarket:m.id,lender:'liquidator',holder:'lender',...own}),/상속/);
  await assert.rejects(e.createMarket({duration:3600,gracePeriod:599}),/유예/);
+});
+test('이전 버전 배포에서는 새 마켓을 만들지 않고 재배포를 안내한다',async()=>{
+ const e=marketEngine();e.invoke=()=>assert.fail('old deployment submitted');
+ for(const version of [2,3]){e.state.version=version;await assert.rejects(e.createMarket({duration:3600}),/이전 배포 ABI/);}
 });
 test('상한 초과 입력은 생성 거래를 제출하지 않는다',async()=>{
  const e=marketEngine();e.invoke=()=>assert.fail('invalid input submitted');
@@ -118,17 +125,17 @@ test('기본 마켓은 할인율을 반영한 LLTV를 전달하고 불가능한 
   }
  }
 });
-test('v3 동기화는 Router에 보유자와 담보를 전달하고 v2는 기존 볼트를 사용한다',async()=>{
+test('v3부터 동기화는 Router에 보유자와 담보를 전달하고 v2는 기존 볼트를 사용한다',async()=>{
  const e=marketEngine();
  const m={id:'M',holder:'borrower',lender:'lender',collateralVault:address(80),collateral:contracts.collateral};
  e.state.markets=[m];
  const calls=[];
  e.invoke=async(id,fn,args)=>{calls.push([id,fn,args]);(fn==='sync_and_assess'?specs.repo_router:specs.collateral_vault).funcArgsToScVals(fn,args);};
- for(const version of [3,2]) {
+ for(const version of [4,3,2]) {
    e.state.version=version;
    await e.action({market:'M',action:'sync'},{captureSnapshots:false});
  }
- assert.deepEqual(calls,[[contracts.repo_router,'sync_and_assess',{holder:accounts.borrower,collateral:m.collateral}],[m.collateralVault,'sync_balance',{}]]);
+ assert.deepEqual(calls,[...[4,3].map(()=>[contracts.repo_router,'sync_and_assess',{holder:accounts.borrower,collateral:m.collateral}]),[m.collateralVault,'sync_balance',{}]]);
 });
 
 test('고정 주소를 조회하는 계약을 MarketFactory보다 먼저 배포하고 연결을 일치시킴',()=>{

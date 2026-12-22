@@ -38,11 +38,11 @@
 - 전액 상환은 해당 시장의 담보 배정을 unlock합니다. 실제 담보 반환은 별도 Router.withdraw이며 Repay→Withdraw를 같은 Router batch로 묶을 수 있습니다.
 - 출금·차입이 포함된 거래는 변경 전후 공유 CV의 관련 마켓을 최종 검사합니다. `P2 × 10000 < 담보 가치 × borrow_ltv`를 U256 교차 곱으로 비교하여 동률을 거절하고 추가 내림·곱셈 오버플로를 피합니다.
 - 채무가 없으면 가격 없이 통과합니다. 상환·보충만 하는 거래는 가격 검사 예외를 유지하고 부족이 일부 남는 보충을 허용합니다.
-- 별도 MaturityController·grace_period·default_at·부도 선언은 제거했습니다. 청산 실행은 미지원이며 현재 Ethereum liquidation precheck도 빈 stub입니다.
+- 별도 MaturityController·default_at·부도 선언은 제거했습니다. `grace_period`는 만기 청산이 열리는 시각을 정하며 상환 시각은 바꾸지 않습니다. 청산 실행은 미지원이며 현재 Ethereum liquidation precheck도 빈 stub입니다.
 
 ## 배포·검증 범위
 
-- MarketParams 10→9, MarketConfig.controller·Position.default_at 제거로 ABI·저장 구조가 달라졌습니다. 기존 배포 자동 업그레이드가 아닌 신규 배포·바인딩 갱신이 필요합니다.
+- MarketParams는 11개 필드이며, 청산 조건 추가와 MarketConfig.controller·Position.default_at 제거로 ABI·저장 구조가 달라졌습니다. 기존 배포 자동 업그레이드가 아닌 신규 배포·바인딩 갱신이 필요합니다.
 - 검증은 [현재 증빙 JSON](../out/protocol-verification/protocol-validation.json)의 실행 결과·소스/WASM 해시와 함께 확인합니다. MockAuth와 Soroban 테스트 원장은 실제 서명·Testnet 배포 검증을 대신하지 않습니다.
 - 운영 NAV 피드·실제 자산/KYC 연동·Keeper 운영 및 콘솔 전체 bootstrap ABI 전환은 별도 잔여 작업입니다.
 - LV 총자산은 내부 현금+현재 발생 총채무-발생 이자 수수료를 사용하고 직접 기부를 제외합니다. LV 전체 이자는 내림, Market 개별 채무는 올림합니다. LV가 원금·가중 시각을 자체 보관해 Market 역호출을 피합니다.

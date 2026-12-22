@@ -83,7 +83,7 @@ If the protocol fee transfer fails, the vault sets the fee aside and repayment s
 
 ### Market terms
 
-The [creation request](crates/repo_types/src/lib.rs) has ten fields. `MarketFactory.create_market` returns the market and lending vault addresses together.
+The [creation request](crates/repo_types/src/lib.rs) has eleven fields. `MarketFactory.create_market` returns the market and lending vault addresses together.
 
 | Fields | How to set them |
 |---|---|
@@ -91,7 +91,10 @@ The [creation request](crates/repo_types/src/lib.rs) has ten fields. `MarketFact
 | `asset`, `collateral`, `collateral_market` | Choose a listed cash SAC and collateral. For a base asset, leave the lower market unset. For lending shares, name their issuing market. |
 | `maturity`, `apr` | Use a future Unix timestamp in seconds and a positive annual rate in basis points. Both must fit the configured limits. |
 | `borrow_ltv`, `min_first_draw_bps` | Use 1–10,000 basis points. The borrow LTV must fit the limit for this asset and depth and stay below the LLTV. |
-| `liquidation_ltv` | Set the market’s fixed liquidation threshold in basis points, above `borrow_ltv` and at most 10,000. |
+| `liquidation_ltv` | On a base market, set the fixed liquidation threshold in basis points. It must exceed `borrow_ltv`, and its sum with the collateral's liquidation discount must not exceed 10,000. On a re-pledge market, pass 0 to inherit the lower market's value. |
+| `grace_period` | On a base market, set the seconds between maturity and the opening of liquidation for nonpayment, within the configured bounds. On a re-pledge market, pass 0 to inherit the lower market's value. |
+
+`ProtocolConfig` supplies the lender priority period and the collateral's liquidation discount. A re-pledge market copies both from its lower market, so a collateral chain keeps one set of liquidation terms. `liquidation_opens_at()` returns maturity plus the grace period, and `public_liquidation_opens_at()` adds the lender priority period. Repayment still opens at maturity.
 
 ### Borrow limit and NAV
 

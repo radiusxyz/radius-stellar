@@ -14,6 +14,7 @@ fn three_depth_limit_and_maturity_order_are_enforced() {
     p.collateral = f.lv.clone();
     p.collateral_market = MarketFactoryClient::new(&f.e, &f.factory).share_market(&p.collateral);
     p.grace_period = 0;
+    p.liquidation_ltv = 0;
     p.lender = f.third.clone();
     p.borrow_ltv -= 100;
     let (m2, lv2) = f.create(&p);
@@ -26,12 +27,14 @@ fn three_depth_limit_and_maturity_order_are_enforced() {
     p.collateral = lv2;
     p.collateral_market = MarketFactoryClient::new(&f.e, &f.factory).share_market(&p.collateral);
     p.grace_period = 0;
+    p.liquidation_ltv = 0;
     p.borrow_ltv -= 100;
     let (m3, lv3) = f.create(&p);
     assert_eq!(MarketFactoryClient::new(&f.e, &f.factory).depth_of(&m3), 3);
     p.collateral = lv3;
     p.collateral_market = MarketFactoryClient::new(&f.e, &f.factory).share_market(&p.collateral);
     p.grace_period = 0;
+    p.liquidation_ltv = 0;
     p.borrow_ltv -= 100;
     assert!(MarketFactoryClient::new(&f.e, &f.factory)
         .try_create_market(&radius_repo_types::MarketRequest::from(&p))
@@ -167,6 +170,7 @@ fn protocol_config_applies_base_profile_and_depth_specific_ltv() {
     params.collateral_market =
         MarketFactoryClient::new(&f.e, &f.factory).share_market(&params.collateral);
     params.grace_period = 0;
+    params.liquidation_ltv = 0;
     let (market, _) = f.create(&params);
     let cfg = radius_repo_market::RepoMarketClient::new(&f.e, &market).config();
     assert_eq!(cfg.params.borrow_ltv, 8000);
@@ -213,15 +217,18 @@ fn collateral_market_must_match_registered_share_provenance() {
     let mut request = radius_repo_types::MarketRequest::from(&f.market().config().params);
     request.collateral_market = Some(f.m.clone());
     request.grace_period = 0;
+    request.liquidation_ltv = 0;
     assert!(factory.try_create_market(&request).is_err()); // 기초 SAC에는 하위 마켓 없음
     request.collateral = f.lv.clone();
     request.collateral_market = None;
     assert!(factory.try_create_market(&request).is_err());
     request.collateral_market = Some(f.router.clone());
     request.grace_period = 0;
+    request.liquidation_ltv = 0;
     assert!(factory.try_create_market(&request).is_err());
     request.collateral_market = Some(f.m.clone());
     request.grace_period = 0;
+    request.liquidation_ltv = 0;
     request.borrow_ltv = 9100;
     // 지분 담보의 사전 검사는 기초 SAC로 전달되어 Factory 재진입 없이 성공한다.
     request.designated_borrower = Some(f.a.clone());
@@ -394,6 +401,7 @@ fn market_registry_lower_provenance_and_factory_auth() {
     params.collateral = f.lv.clone();
     params.collateral_market = Some(f.m.clone());
     params.grace_period = 0;
+    params.liquidation_ltv = 0;
     params.borrow_ltv = 9100;
     let (upper, lv) = f.create(&params);
     let record = registry.record(&upper).unwrap();
@@ -440,6 +448,7 @@ fn rehypothecation_requires_equal_terms_and_strictly_lower_ltv() {
     req.collateral = f.lv.clone();
     req.collateral_market = Some(f.m.clone());
     req.grace_period = 0;
+    req.liquidation_ltv = 0;
     req.borrow_ltv = 9100;
     for maturity in [original.maturity - 1, original.maturity + 1] {
         req.maturity = maturity;

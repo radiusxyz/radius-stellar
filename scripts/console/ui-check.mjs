@@ -30,7 +30,7 @@ let browser;try{
  if(!(await page.locator('#action-context').textContent()).includes('5.B'))throw Error('step context');
  if(!(await page.locator('#action option:checked').textContent()).includes('5.B'))throw Error('step option');
  if(!(await page.locator('[data-flow-action="withdraw_collateral"]').textContent()).includes('5.B'))throw Error('step button');
- await page.getByRole('button',{name:'＋ 시장 만들기'}).click();await page.locator('#lower-market').selectOption(id);await page.waitForTimeout(3200);if(await page.locator('#lower-market').inputValue()!==id)throw Error('poll resets selection');await page.locator('#close-market').click();
+ await page.getByRole('button',{name:'＋ 시장 만들기'}).click();await page.locator('#lower-market').selectOption(id);await page.waitForTimeout(3200);if(await page.locator('#lower-market').inputValue()!==id)throw Error('poll resets selection');if(!await page.locator('#liquidation-ltv').isDisabled())throw Error('LLTV must be inherited');await page.locator('#lower-market').selectOption('');if(await page.locator('#liquidation-ltv').isDisabled())throw Error('LLTV must be editable');await page.locator('#close-market').click();
  // 콘솔 예치량을 독립적으로 입력하고 지갑 대역의 signTransaction 호출 수를 측정함
  await page.route('**/_astro/index.min.*.js',route=>route.fulfill({contentType:'application/javascript',body:`
    export default {
