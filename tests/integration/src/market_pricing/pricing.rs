@@ -391,6 +391,7 @@ fn onchain_nav_feed_gates_all_rungs_and_preserves_repayment() {
     params.collateral = f.lv.clone();
     params.collateral_market = Some(f.m.clone());
     params.grace_period = 0;
+    params.liquidation_ltv = 0;
     params.borrow_ltv = 9100;
     let (_, upper_lv) = f.create(&params);
     let upper = radius_lending_vault::LendingVaultClient::new(&f.e, &upper_lv);
@@ -440,6 +441,7 @@ fn nav_policy_snapshot_and_missing_configuration() {
     params.collateral = f.lv.clone();
     params.collateral_market = Some(f.m.clone());
     params.grace_period = 0;
+    params.liquidation_ltv = 0;
     params.borrow_ltv = 9100;
     let (_, upper) = f.create(&params);
     assert_eq!(
@@ -449,6 +451,7 @@ fn nav_policy_snapshot_and_missing_configuration() {
     params.collateral = f.coll.clone();
     params.collateral_market = None;
     params.grace_period = DAY;
+    params.liquidation_ltv = 9500;
     let (_, next) = f.create(&params);
     let next = radius_lending_vault::LendingVaultClient::new(&f.e, &next);
     assert_eq!(next.nav_policy(), changed);

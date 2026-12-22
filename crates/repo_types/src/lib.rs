@@ -28,7 +28,8 @@ pub struct AssetConfig {
 pub struct MarketParams {
     // ProtocolConfig의 담보·단계별 상한 이하로 선택하는 차입 LTV(bps).
     pub borrow_ltv: u32,
-    // 고정 청산 임계값(bps). 차입 한도보다 크고 10,000 이하임
+    // 고정 청산 임계값(bps). 기초 마켓은 차입 LTV보다 크고 할인과의 합이 10,000 이하인 값을 고르고,
+    // 재담보 마켓은 0을 넘겨 하위 마켓의 값을 물려받는다.
     pub liquidation_ltv: u32,
     // 첫 차입 시 지급 직전 현금 잔고 대비 최소 원금 비율(1~10,000bps).
     pub min_first_draw_bps: u32,
@@ -143,7 +144,7 @@ pub struct MarketTerms {
     pub year_basis_days: u32,
     // 개시·보충 검사에 사용하는 차입 LTV: 10,000분율
     pub borrow_ltv: u32,
-    // 고정 청산 임계값(bps). 차입 한도보다 크고 10,000 이하임
+    // 고정 청산 임계값(bps). 차입 LTV보다 크고 할인과의 합이 10,000 이하임. 재담보 마켓은 하위 마켓 값과 같음
     pub liquidation_ltv: u32,
     // 만기 후 청산이 열리기까지의 초. 재담보 마켓은 하위 마켓 값과 같음
     pub grace_period: u64,

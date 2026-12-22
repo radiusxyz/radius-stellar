@@ -146,7 +146,7 @@
       "implementation_notes": [
         "현재 open·top_up·withdraw·batch는 holder 주소와 승인을 요구합니다. batch는 정해진 작업 집합이며 임의 호출 실행 API는 아닙니다.",
         "차입·출금이 있으면 변경 전후 공유 CV의 관련 마켓을 최종 검사합니다. 상환·보충만 하는 거래는 가격 검사를 생략하며 부족이 남는 보충을 허용합니다.",
-        "현재 만기는 RepoMarket.isMatured()가 timestamp >= maturity로 판단합니다. 정확한 만기부터 예치·차입을 거절하고 전액 상환을 허용하며 이자는 만기에서 종료됩니다. Controller·유예·부도 기록은 없습니다. 아래 Notion 원문은 과거 설계입니다."
+        "현재 만기는 RepoMarket.isMatured()가 timestamp >= maturity로 판단합니다. 정확한 만기부터 예치·차입을 거절하고 전액 상환을 허용하며 이자는 만기에서 종료됩니다. Controller·부도 기록은 없습니다. 유예 기간은 만기 청산이 열리는 시각에만 적용합니다. 아래 Notion 원문은 과거 설계입니다."
       ],
       "name": "RepoRouter"
     },
@@ -186,11 +186,11 @@
         }
       ],
       "implementation_notes": [
-        "MarketParams 10개: lender, collateral, asset, maturity, apr, collateral_market, designated_borrower, borrow_ltv, liquidation_ltv, min_first_draw_bps. 내부 저장 조건은 MarketTerms입니다.",
+        "MarketParams 11개: lender, collateral, asset, maturity, apr, collateral_market, designated_borrower, borrow_ltv, liquidation_ltv, min_first_draw_bps, grace_period. 재담보 마켓은 liquidation_ltv와 grace_period를 0으로 넘겨 하위 마켓 값을 상속합니다. 내부 저장 조건은 MarketTerms입니다.",
         "승인 Factory 확인 → 조건 검사 → Market/LV 배포 → MarketRegistry.register를 하나의 거래로 실행합니다. 등록 실패 시 배포도 취소합니다.",
-        "MarketConfig.controller, MarketParams.grace_period, Position.default_at 제거로 ABI·저장 구조가 달라 신규 배포가 필요합니다.",
-        "현재 만기는 RepoMarket.isMatured()가 timestamp >= maturity로 판단합니다. 정확한 만기부터 예치·차입을 거절하고 전액 상환을 허용하며 이자는 만기에서 종료됩니다. Controller·유예·부도 기록은 없습니다. 아래 Notion 원문은 과거 설계입니다.",
-        "LendingVault에 LendingTerms { apr, year_basis_days, fee_bps }를 전달합니다. 현재 MarketParams는 lender, collateral, asset, maturity, apr, collateral_market, designated_borrower, borrow_ltv, liquidation_ltv, min_first_draw_bps의 10개입니다. grace_period는 없습니다."
+        "청산 조건 추가와 MarketConfig.controller, Position.default_at 제거로 ABI·저장 구조가 달라 신규 배포가 필요합니다.",
+        "현재 만기는 RepoMarket.isMatured()가 timestamp >= maturity로 판단합니다. 정확한 만기부터 예치·차입을 거절하고 전액 상환을 허용하며 이자는 만기에서 종료됩니다. Controller·부도 기록은 없습니다. 유예 기간은 만기 청산이 열리는 시각에만 적용합니다. 아래 Notion 원문은 과거 설계입니다.",
+        "LendingVault에 LendingTerms { apr, year_basis_days, fee_bps }를 전달합니다. 현재 MarketParams는 lender, collateral, asset, maturity, apr, collateral_market, designated_borrower, borrow_ltv, liquidation_ltv, min_first_draw_bps, grace_period의 11개입니다."
       ],
       "name": "MarketFactory"
     },
@@ -250,7 +250,7 @@
         }
       ],
       "implementation_notes": [
-        "현재 만기는 RepoMarket.isMatured()가 timestamp >= maturity로 판단합니다. 정확한 만기부터 예치·차입을 거절하고 전액 상환을 허용하며 이자는 만기에서 종료됩니다. Controller·유예·부도 기록은 없습니다. 아래 Notion 원문은 과거 설계입니다.",
+        "현재 만기는 RepoMarket.isMatured()가 timestamp >= maturity로 판단합니다. 정확한 만기부터 예치·차입을 거절하고 전액 상환을 허용하며 이자는 만기에서 종료됩니다. Controller·부도 기록은 없습니다. 유예 기간은 만기 청산이 열리는 시각에만 적용합니다. 아래 Notion 원문은 과거 설계입니다.",
         "repay(account, payer)는 납부자 승인으로 만기 약정액 전액을 수납하고 이자 수수료를 즉시 전송합니다. 채무와 포지션을 삭제하고 담보를 unlock한 뒤 Repaid·PositionClosed·양수 FeePaid 이벤트를 발행합니다.",
         "debtOf(account)는 현재 발생 이자를 만기로 제한하며 상환 후 0입니다. 최종 건전성은 U256 교차 곱으로 P2 × 10000 < 담보 가치 × LTV를 요구합니다.",
         "마켓별 LLTV 초과 여부를 판정함. 담보 청산 실행·step-in·손실 정산은 미지원임. 현재 Ethereum main 07dd265의 liquidation precheck도 빈 stub입니다.",
@@ -398,7 +398,7 @@
         }
       ],
       "implementation_notes": [
-        "역사 자료: 현재 구현에서는 MaturityController를 제거하고 RepoMarket.isMatured()로 만기를 판정합니다. 별도 부도 선언·유예 기간은 사용하지 않습니다."
+        "역사 자료: 현재 구현에서는 MaturityController를 제거하고 RepoMarket.isMatured()로 만기를 판정합니다. 별도 부도 선언은 사용하지 않으며 유예 기간은 만기 청산이 열리는 시각에만 적용합니다."
       ],
       "name": "MaturityController"
     }

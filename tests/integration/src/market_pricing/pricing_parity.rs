@@ -167,6 +167,7 @@ fn wasm_nav_gates_first_and_additional_draws_but_preserves_health_and_exits() {
     terms.collateral = f.lv.clone();
     terms.collateral_market = Some(f.m.clone());
     terms.grace_period = 0;
+    terms.liquidation_ltv = 0;
     terms.lender = f.third.clone();
     terms.borrow_ltv = 9100;
     let (market, vault) = f.create(&terms);

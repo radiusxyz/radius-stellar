@@ -1,6 +1,9 @@
 import * as S from '@stellar/stellar-sdk';
 import {units} from './amounts.mjs';
-export const DEPLOYMENT_VERSION=3;
+// v4: 마켓 생성 요청과 정책에 청산 기한·할인이 추가됨
+export const DEPLOYMENT_VERSION=4;
+// 신규 마켓은 현재 버전에서만 만들고, 이전 배포는 상환·인출 등 기존 마켓 동작만 유지함
+export const SUPPORTED_VERSIONS=[2,3,DEPLOYMENT_VERSION];
 export const modules=['collateral_vault','collateral_vault_factory','lending_vault','permission_adapter','participant_registry','fixed_price_adapter','repo_router','repo_market','market_factory','protocol_config','market_registry','price_feed_adapter','nav_oracle'];
 // 생성 시 실제 계약 존재가 필요한 의존성부터 배포한다. 순환 주소는 미리 예측한다.
 export const deploymentOrder=['market_registry','protocol_config','permission_adapter','participant_registry','repo_router','fixed_price_adapter','collateral_vault_factory','price_feed_adapter','nav_oracle','market_factory'];

@@ -1,4 +1,4 @@
-// 독립적인 v3 mock Testnet 마켓 전용. 재실행 시 기존 개설 해시만 다시 검증함
+// 독립적인 v3 이상 mock Testnet 마켓 전용. 재실행 시 기존 개설 해시만 다시 검증함
 import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import * as S from '@stellar/stellar-sdk';
@@ -10,7 +10,7 @@ try {
   if(!process.env.CONSOLE_DIRECTORY)throw Error('검증 전용 CONSOLE_DIRECTORY가 필요합니다.');
   const e=await new Engine().load();
   const {accounts,contracts,markets,transactions}=e.state;
-  assert.ok(e.state.ready && e.state.version===3 && e.state.network==='testnet');
+  assert.ok(e.state.ready && e.state.version>=3 && e.state.network==='testnet');
   assert.equal((await e.rpc.getNetwork()).passphrase,S.Networks.TESTNET);
   const [m]=markets;
   assert.equal(markets.length,1,'검증용 기본 마켓 하나만 사용하세요.');

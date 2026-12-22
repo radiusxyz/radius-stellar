@@ -186,6 +186,7 @@ fn wasm_redeem_cannot_bypass_locked_share_vault_custody() {
     params.collateral = f.lv.clone();
     params.collateral_market = Some(f.m.clone());
     params.grace_period = 0;
+    params.liquidation_ltv = 0;
     params.lender = f.third.clone();
     params.borrow_ltv -= 100;
     let (market, upper_lv) = f.create(&params);

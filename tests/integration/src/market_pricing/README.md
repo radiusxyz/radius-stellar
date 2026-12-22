@@ -8,8 +8,8 @@
 | --- | --- | --- | --- |
 | 01 | 거래 쌍별 마켓과 대여 볼트 | 단위 · [`deploys_real_wasm_pair_and_registers_provenance`](../../../../contracts/market_factory/src/test.rs#L155)<br>[`first_successful_borrower_is_sticky_and_failed_open_rolls_back`](../repo_router/opening.rs#L256) | 마켓과 대여 볼트가 함께 배포됨. 차입자를 미지정하면 최초 차입 성공 시 고정됨 |
 | 02 | 차입 전 P2 보장 | [`debt_query_tracks_elapsed_interest_and_stops_at_maturity`](repayment.rs#L433) | 현재 채무 조회를 검증함. 차입 전 합의한 P2와 실행 시점 P2를 대조하는 기능은 미구현임 |
-| 03 | 금리·만기·차입 LTV 고정 | [`protocol_config_wasm_snapshots_policy_and_adapter_per_market`](market_creation.rs#L69)<br>[`creation_apr_limit_and_distinct_designated_borrower`](market_creation.rs#L305) | 전역 정책이 바뀌어도 기존 마켓의 설정이 유지됨 |
-| 04 | 청산 조건 고정 | [`maturity_boundaries_allow_full_third_party_repayment_and_keep_liquidation_disabled`](repayment.rs#L160) | [LLTV 범위와 생성 후 조회](market_creation.rs#L532)는 검증됨. 최대 할인율·통지 기간 설정은 미구현 |
+| 03 | 금리·만기·차입 LTV 고정 | [`protocol_config_wasm_snapshots_policy_and_adapter_per_market`](market_creation.rs#L75)<br>[`creation_apr_limit_and_distinct_designated_borrower`](market_creation.rs#L320) | 전역 정책이 바뀌어도 기존 마켓의 설정이 유지됨 |
+| 04 | 청산 조건 고정 | [`maturity_boundaries_allow_full_third_party_repayment_and_keep_liquidation_disabled`](repayment.rs#L160) | [LLTV 범위와 생성 후 조회](market_creation.rs#L552)는 검증됨. 청산 할인·유예·우선 기간의 고정과 상속은 `market_factory` 단위 테스트에서 검증함. 통지 기간 설정은 미구현 |
 | 05 | ACT/360과 만기 상환액 | [`price_and_act360_reference_cases`](pricing.rs#L11)<br>[`configured_day_basis_applies_to_open_and_maturity_repayment`](repayment.rs#L232) | 공용 계산 함수의 금리·기간별 독립 계산과 실제 마켓의 360일·365일 기준 상환을 구분해 검증함 |
 | 06 | 대여자 지분과 현금 환매 | [`open_and_repay_reconcile_cash_receivables_shares_and_collateral`](wasm_scenarios.rs#L19)<br>[`matured_repayment_returns_collateral_and_redeems_all_lender_shares`](repayment.rs#L67) | 차입·상환 전후 현금과 채권을 대조하고 전체 지분 환매 후 대여자의 잔여 지분이 0인지 확인함 |
 | 07 | 이자·수수료·지분 반올림 | [`maturity_fee_is_floored_paid_immediately_and_snapshotted`](repayment.rs#L482)<br>단위 · [`interest_rounding_directions_and_full_redemption_reconcile_dust`](../../../../contracts/lending_vault/src/test.rs#L920) | 현재 이자는 올림, 프로토콜 수수료는 내림이며 지분 환산 방향은 연산별로 다름. 수수료 내림 허용 기준은 추가 검토 필요 |
