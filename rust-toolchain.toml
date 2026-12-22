@@ -1,4 +1,5 @@
 [toolchain]
 channel = "1.91.1"
 targets = ["wasm32v1-none"]
-components = ["rustc", "cargo", "rustfmt", "clippy", "rust-src"]
+# 편집기에서 프로젝트의 Rust 버전에 맞는 rust-analyzer를 사용할 수 있도록 함께 설치함
+components = ["rustc", "cargo", "rustfmt", "clippy", "rust-src", "rust-analyzer"]
