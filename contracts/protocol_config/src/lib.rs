@@ -2,8 +2,8 @@
 //! 프로토콜 공통·자산별 설정 저장소. MarketFactory는 생성 시 조회한 값을 시장에 고정한다.
 //! 자산 이동·수수료 정산·NAV 조회는 수행하지 않는다.
 use radius_repo_types::{
-    bump, CollateralProfile, LendingPolicy, NavClient, NavPolicy, ProtocolPolicy, TTL_EXTEND,
-    TTL_THRESHOLD,
+    bump, CollateralProfile, LendingPolicy, NavClient, NavPolicy, ProtocolPolicy,
+    GRACE_PERIOD_FLOOR, MAX_LIQUIDATION_DISCOUNT_BPS, MAX_PERIOD, TTL_EXTEND, TTL_THRESHOLD,
 };
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, Address,
@@ -107,6 +107,9 @@ impl ProtocolConfig {
                 fee_recipient: None,
                 max_rehypothecation_depth: max_depth,
                 revision: 0,
+                min_grace_period: 0,
+                max_grace_period: 0,
+                lender_priority_period: 0,
             },
         );
         bump(&e);
@@ -143,6 +146,28 @@ impl ProtocolConfig {
         valid(&e, max_apr > 0);
         let mut p = Self::policy(e.clone());
         p.max_apr = max_apr;
+        e.storage().instance().set(&Key::Policy, &p);
+        changed(&e);
+    }
+    // 신규 기초 마켓이 고를 수 있는 유예 기간 범위(초). 기존 시장의 기한은 바꾸지 않는다.
+    pub fn set_grace_period_bounds(e: Env, min: u64, max: u64) {
+        admin(&e);
+        valid(
+            &e,
+            GRACE_PERIOD_FLOOR <= min && min <= max && max <= MAX_PERIOD,
+        );
+        let mut p = Self::policy(e.clone());
+        p.min_grace_period = min;
+        p.max_grace_period = max;
+        e.storage().instance().set(&Key::Policy, &p);
+        changed(&e);
+    }
+    // 신규 기초 마켓에 고정할 대여자 우선 기간(초). 재담보 마켓은 하위 마켓 값을 물려받는다.
+    pub fn set_lender_priority_period(e: Env, period: u64) {
+        admin(&e);
+        valid(&e, period <= MAX_PERIOD);
+        let mut p = Self::policy(e.clone());
+        p.lender_priority_period = period;
         e.storage().instance().set(&Key::Policy, &p);
         changed(&e);
     }
@@ -188,6 +213,11 @@ impl ProtocolConfig {
         contract_address(&e, &profile.collateral_vault_factory);
         contract_address(&e, &profile.price_adapter);
         contract_address(&e, &profile.participants);
+        valid(
+            &e,
+            profile.liquidation_discount_bps > 0
+                && profile.liquidation_discount_bps <= MAX_LIQUIDATION_DISCOUNT_BPS,
+        );
         let k = Key::Collateral(asset);
         e.storage().persistent().set(&k, &profile);
         e.storage()

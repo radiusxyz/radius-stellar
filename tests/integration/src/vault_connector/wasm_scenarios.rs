@@ -24,6 +24,7 @@ mod scenarios {
         params.collateral = f.lv.clone();
         params.collateral_market =
             MarketFactoryClient::new(&f.e, &f.factory).share_market(&params.collateral);
+        params.grace_period = 0;
         params.lender = f.third.clone();
         params.borrow_ltv -= 100;
         params.apr = 1;
@@ -46,6 +47,7 @@ mod scenarios {
         params.collateral = lv2.clone();
         params.collateral_market =
             MarketFactoryClient::new(&f.e, &f.factory).share_market(&params.collateral);
+        params.grace_period = 0;
         params.lender = d.clone();
         params.borrow_ltv -= 100;
         let (m3, lv3) = f.create(&params);
@@ -68,6 +70,7 @@ mod scenarios {
         params.collateral = lv3.clone();
         params.collateral_market =
             MarketFactoryClient::new(&f.e, &f.factory).share_market(&params.collateral);
+        params.grace_period = 0;
         params.borrow_ltv -= 100;
         assert_eq!(
             factory.try_create_market(&radius_repo_types::MarketRequest::from(&params)),

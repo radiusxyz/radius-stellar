@@ -27,6 +27,9 @@ test('Factory and fixed adapter use the same three SACs and only cash can be len
   assert.deepEqual(configs.fixed_price_adapter.config.assets,configs.market_factory.base_assets);
   assert.deepEqual(calls.filter(x=>x[2]==='set_lending_asset').map(x=>x[3].asset),[ids.cash,ids.usdm1]);
   assert.deepEqual(calls.filter(x=>x[2]==='set_collateral').map(x=>x[3].asset),[ids.collateral]);
+  assert.equal(calls.find(x=>x[2]==='set_collateral')[3].profile.liquidation_discount_bps,200);
+  assert.deepEqual(calls.find(x=>x[2]==='set_grace_period_bounds')[3],{min:600n,max:2592000n});
+  assert.deepEqual(calls.find(x=>x[2]==='set_lender_priority_period')[3],{period:86400n});
   assert.ok(calls.every(x=>x[1]===c.protocol_config && x[2]!=='set_nav_policy'));
   assert.equal(configs.nav_oracle,undefined);
   for (const name of ['market_factory','fixed_price_adapter','protocol_config']) {

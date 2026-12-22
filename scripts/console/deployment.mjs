@@ -17,7 +17,11 @@ export function protocolSettings(p={}) {
   const ltv=p.borrowLtv??[9200,9100,9000];
   if(!Array.isArray(ltv)||ltv.length<1||ltv.length>3)throw Error('borrowLtv는 단계별 1~3개 값이어야 합니다.');
   ltv.forEach((v,i)=>{integer(v,1,10000,'LTV');if(i&&v>=ltv[i-1])throw Error('상위 단계 LTV는 하위보다 작아야 합니다.');});
-  return {dayCountBasis,borrowLtv:[...ltv],minDebt:units(p.minDebt??'0.1'),maxTerm:integer(p.maxTerm??31536000,60,315360000,'maxTerm'),maxApr:integer(p.maxApr??10000,1,4294967295,'maxApr'),factoryDelay:integer(p.factoryDelay??3600,1,31536000,'factoryDelay')};
+  // 청산 기한(초)과 담보 할인(bps). 범위는 ProtocolConfig의 하한·상한과 같음
+  const graceMin=integer(p.gracePeriodMin??600,600,2592000,'gracePeriodMin'), graceMax=integer(p.gracePeriodMax??2592000,600,2592000,'gracePeriodMax');
+  if(graceMin>graceMax)throw Error('gracePeriodMin은 gracePeriodMax 이하여야 합니다.');
+  const liquidationDiscountBps=integer(p.liquidationDiscountBps??200,1,1500,'liquidationDiscountBps');
+  return {dayCountBasis,borrowLtv:[...ltv],minDebt:units(p.minDebt??'0.1'),maxTerm:integer(p.maxTerm??31536000,60,315360000,'maxTerm'),maxApr:integer(p.maxApr??10000,1,4294967295,'maxApr'),factoryDelay:integer(p.factoryDelay??3600,1,31536000,'factoryDelay'),gracePeriodMin:graceMin,gracePeriodMax:graceMax,lenderPriorityPeriod:integer(p.lenderPriorityPeriod??86400,0,2592000,'lenderPriorityPeriod'),liquidationDiscountBps};
 }
 export function constructorConfigs(accounts,c,hashes,settings) {
   const {nav,policy:p}=settings;
@@ -44,11 +48,13 @@ export function assetPolicyCalls(c,p) {
   return [
     ['policy-max-term',c.protocol_config,'set_max_term',{max_term:BigInt(p.maxTerm)}],
     ['policy-max-apr',c.protocol_config,'set_max_apr',{max_apr:p.maxApr}],
+    ['policy-grace',c.protocol_config,'set_grace_period_bounds',{min:BigInt(p.gracePeriodMin),max:BigInt(p.gracePeriodMax)}],
+    ['policy-lender-priority',c.protocol_config,'set_lender_priority_period',{period:BigInt(p.lenderPriorityPeriod)}],
     ...cashPolicies.map(([label,asset])=>[
       label,c.protocol_config,'set_lending_asset',
       {asset,policy:{min_debt:p.minDebt,day_count_basis:p.dayCountBasis}},
     ]),
-    ['policy-collateral',c.protocol_config,'set_collateral',{asset:c.collateral,profile:{collateral_vault_factory:c.collateral_vault_factory,price_adapter:c.fixed_price_adapter,participants:c.participant_registry}}],
+    ['policy-collateral',c.protocol_config,'set_collateral',{asset:c.collateral,profile:{collateral_vault_factory:c.collateral_vault_factory,price_adapter:c.fixed_price_adapter,participants:c.participant_registry,liquidation_discount_bps:p.liquidationDiscountBps}}],
     ...p.borrowLtv.map((ltv,i)=>[`policy-ltv-${i+1}`,c.protocol_config,'set_borrow_ltv',{asset:c.collateral,depth:i+1,ltv_bps:ltv}]),
   ];
 }

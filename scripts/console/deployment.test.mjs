@@ -52,16 +52,17 @@ test('현금 7자리와 지분 13자리 입력·표시 및 i128 경계를 보존
 function marketEngine(){
  const e=new Engine();e.state.accounts=accounts;e.state.contracts=contracts;e.save=async()=>{};
  e.rpc={getLatestLedger:async()=>({closeTime:1000})};
- e.read=async(id,fn)=>({policy:{max_rehypothecation_depth:3,max_term:10000,max_apr:2000},lending_policy:{day_count_basis:365},borrow_ltv:9200,depth_of:1,config:{params:{maturity:5000n,borrow_ltv:9000}}})[fn];
+ e.read=async(id,fn)=>({policy:{max_rehypothecation_depth:3,max_term:10000,max_apr:2000,min_grace_period:600,max_grace_period:2592000},lending_policy:{day_count_basis:365},borrow_ltv:9200,depth_of:1,config:{params:{maturity:5000n,borrow_ltv:9000}}})[fn];
  e.finishMarketSetup=async()=>{};return e;
 }
-test('마켓 생성은 10필드 request와 선택 주소를 전달하고 기준 일수는 정책에서 가져온다',async()=>{
+test('마켓 생성은 11필드 request와 선택 주소를 전달하고 기준 일수는 정책에서 가져온다',async()=>{
  const e=marketEngine();let call;e.invoke=async(id,fn,args,actor)=>{specs.market_factory.funcArgsToScVals(fn,args);call={args,actor};return[address(80),address(81)];};
  const m=await e.createMarket({duration:3600});const r=call.args.request;
- assert.equal(Object.keys(r).length,10);assert.equal(r.liquidation_ltv,9500);assert.equal(r.asset,contracts.cash);assert.equal(r.collateral_market,undefined);assert.equal(r.designated_borrower,undefined);assert.equal(r.maturity,4600n);assert.equal(m.yearBasisDays,365);
+ assert.equal(Object.keys(r).length,11);assert.equal(r.grace_period,86400n);assert.equal(r.liquidation_ltv,9500);assert.equal(r.asset,contracts.cash);assert.equal(r.collateral_market,undefined);assert.equal(r.designated_borrower,undefined);assert.equal(r.maturity,4600n);assert.equal(m.yearBasisDays,365);
  await assert.rejects(e.createMarket({yearBasisDays:360}),/ProtocolConfig/);
  const upper=await e.createMarket({lowerMarket:m.id,liquidationLtv:9230,lender:'liquidator',holder:'lender',duration:60,designatedBorrower:'lender'});
- assert.equal(call.args.request.collateral_market,m.id);assert.equal(call.args.request.collateral,m.lendingVault);assert.equal(call.args.request.designated_borrower,accounts.lender);assert.equal(upper.maturity,5000);assert.equal(upper.borrowLtv,8999);assert.equal(call.args.request.liquidation_ltv,9230);
+ assert.equal(call.args.request.collateral_market,m.id);assert.equal(call.args.request.collateral,m.lendingVault);assert.equal(call.args.request.designated_borrower,accounts.lender);assert.equal(upper.maturity,5000);assert.equal(upper.borrowLtv,8999);assert.equal(call.args.request.liquidation_ltv,9230);assert.equal(call.args.request.grace_period,0n);
+ await assert.rejects(e.createMarket({duration:3600,gracePeriod:599}),/유예/);
 });
 test('상한 초과 입력은 생성 거래를 제출하지 않는다',async()=>{
  const e=marketEngine();e.invoke=()=>assert.fail('invalid input submitted');
@@ -83,6 +84,39 @@ test('Bootstrap은 정책·승인 이후 마켓을 생성하고 재실행에서 
  await e.bootstrap();assert.equal(e.state.ready,true);assert.ok(calls.indexOf('market_registry 배포')<calls.indexOf('market_factory 배포'));assert.ok(calls.indexOf('set_nav_policy')<calls.indexOf('create_market'));
  const count=calls.length;await e.bootstrap();assert.equal(calls.length,count);
  e.bootstrapConfig={...input,policy:{dayCountBasis:365}};await assert.rejects(e.bootstrap(),/설정이 변경/);assert.equal(calls.length,count);
+});
+test('기본 마켓은 할인율을 반영한 LLTV를 전달하고 불가능한 설정은 배포 전에 거절한다',async t=>{
+ for(const [discount,ltv,expected] of [[200,9200,9500],[500,9200,9500],[501,9200,9499],[600,9200,9400],[1500,8400,8500],[800,9200,null],[801,9200,null]]){
+  const directory=await mkdtemp(join(tmpdir(),'radius-lltv-'));t.after(()=>rm(directory,{recursive:true,force:true}));
+  const policy={liquidationDiscountBps:discount,borrowLtv:[ltv]};
+  const e=await new Engine({directory,bootstrapConfig:{...input,policy}}).load();
+  let writes=0,request;
+  e.rpc={getAccount:async()=>({}),getLatestLedger:async()=>({closeTime:1000})};
+  e.read=async(_,fn)=>({
+   policy:{max_rehypothecation_depth:3,max_term:86400,max_apr:1200,min_grace_period:600,max_grace_period:2592000},
+   lending_policy:{day_count_basis:360},borrow_ltv:ltv,
+  })[fn];
+  e.transact=async()=>{writes++;};
+  e.invoke=async(_,fn,args)=>{
+   writes++;
+   if(fn==='create_market'){
+    specs.market_factory.funcArgsToScVals(fn,args);
+    request=args.request;
+    return [address(80),address(81)];
+   }
+  };
+  e.finishMarketSetup=async()=>{};
+  if(expected===null){
+   await assert.rejects(e.bootstrap(),/기본 마켓.*LLTV/);
+   assert.equal(writes,0);
+   assert.equal(request,undefined);
+   assert.ok(!e.state.bootstrapFingerprint);
+  }else{
+   await e.bootstrap();
+   assert.equal(request.borrow_ltv,ltv);
+   assert.equal(request.liquidation_ltv,expected);
+  }
+ }
 });
 test('v3 동기화는 Router에 보유자와 담보를 전달하고 v2는 기존 볼트를 사용한다',async()=>{
  const e=marketEngine();

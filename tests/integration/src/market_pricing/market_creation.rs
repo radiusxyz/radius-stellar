@@ -13,6 +13,7 @@ fn three_depth_limit_and_maturity_order_are_enforced() {
     let mut p = f.market().config().params;
     p.collateral = f.lv.clone();
     p.collateral_market = MarketFactoryClient::new(&f.e, &f.factory).share_market(&p.collateral);
+    p.grace_period = 0;
     p.lender = f.third.clone();
     p.borrow_ltv -= 100;
     let (m2, lv2) = f.create(&p);
@@ -24,11 +25,13 @@ fn three_depth_limit_and_maturity_order_are_enforced() {
         .is_err());
     p.collateral = lv2;
     p.collateral_market = MarketFactoryClient::new(&f.e, &f.factory).share_market(&p.collateral);
+    p.grace_period = 0;
     p.borrow_ltv -= 100;
     let (m3, lv3) = f.create(&p);
     assert_eq!(MarketFactoryClient::new(&f.e, &f.factory).depth_of(&m3), 3);
     p.collateral = lv3;
     p.collateral_market = MarketFactoryClient::new(&f.e, &f.factory).share_market(&p.collateral);
+    p.grace_period = 0;
     p.borrow_ltv -= 100;
     assert!(MarketFactoryClient::new(&f.e, &f.factory)
         .try_create_market(&radius_repo_types::MarketRequest::from(&p))
@@ -83,6 +86,7 @@ fn protocol_config_wasm_snapshots_policy_and_adapter_per_market() {
             collateral_vault_factory: f.vf.clone(),
             price_adapter: adapter.clone(),
             participants: f.registry.clone(),
+            liquidation_discount_bps: 200,
         },
     );
     pc.set_borrow_ltv(&f.coll, &1, &8500);
@@ -162,6 +166,7 @@ fn protocol_config_applies_base_profile_and_depth_specific_ltv() {
     params.borrow_ltv = 8000;
     params.collateral_market =
         MarketFactoryClient::new(&f.e, &f.factory).share_market(&params.collateral);
+    params.grace_period = 0;
     let (market, _) = f.create(&params);
     let cfg = radius_repo_market::RepoMarketClient::new(&f.e, &market).config();
     assert_eq!(cfg.params.borrow_ltv, 8000);
@@ -207,13 +212,16 @@ fn collateral_market_must_match_registered_share_provenance() {
     let factory = MarketFactoryClient::new(&f.e, &f.factory);
     let mut request = radius_repo_types::MarketRequest::from(&f.market().config().params);
     request.collateral_market = Some(f.m.clone());
+    request.grace_period = 0;
     assert!(factory.try_create_market(&request).is_err()); // 기초 SAC에는 하위 마켓 없음
     request.collateral = f.lv.clone();
     request.collateral_market = None;
     assert!(factory.try_create_market(&request).is_err());
     request.collateral_market = Some(f.router.clone());
+    request.grace_period = 0;
     assert!(factory.try_create_market(&request).is_err());
     request.collateral_market = Some(f.m.clone());
+    request.grace_period = 0;
     request.borrow_ltv = 9100;
     // 지분 담보의 사전 검사는 기초 SAC로 전달되어 Factory 재진입 없이 성공한다.
     request.designated_borrower = Some(f.a.clone());
@@ -385,6 +393,7 @@ fn market_registry_lower_provenance_and_factory_auth() {
     let mut params = f.market().config().params;
     params.collateral = f.lv.clone();
     params.collateral_market = Some(f.m.clone());
+    params.grace_period = 0;
     params.borrow_ltv = 9100;
     let (upper, lv) = f.create(&params);
     let record = registry.record(&upper).unwrap();
@@ -430,6 +439,7 @@ fn rehypothecation_requires_equal_terms_and_strictly_lower_ltv() {
     let mut req = radius_repo_types::MarketRequest::from(&original);
     req.collateral = f.lv.clone();
     req.collateral_market = Some(f.m.clone());
+    req.grace_period = 0;
     req.borrow_ltv = 9100;
     for maturity in [original.maturity - 1, original.maturity + 1] {
         req.maturity = maturity;
@@ -528,16 +538,17 @@ fn registry_rechecks_lower_market_terms() {
 }
 
 // LLTV만 다른 계약은 독립 마켓이며 각 임계값은 생성 시 확정됨
+// 청산 할인 200bps와의 합이 10,000bps를 넘을 수 없으므로 상한은 9,800bps임
 #[test]
 fn liquidation_threshold_is_above_borrow_limit_and_fixed_per_market() {
     let f = F::wasm();
     let factory = MarketFactoryClient::new(&f.e, &f.factory);
     let mut request = radius_repo_types::MarketRequest::from(&f.market().config().params);
-    for lltv in [0, 9199, 9200, 10_001] {
+    for lltv in [0, 9199, 9200, 9801, 10_000, 10_001] {
         request.liquidation_ltv = lltv;
         assert!(factory.try_create_market(&request).is_err());
     }
-    for lltv in [9201, 10_000] {
+    for lltv in [9201, 9800] {
         request.liquidation_ltv = lltv;
         let (market, _) = factory.create_market(&request);
         assert_ne!(market, f.m);

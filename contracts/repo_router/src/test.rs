@@ -228,6 +228,9 @@ impl Fixture {
             borrow_ltv: 9000,
             liquidation_ltv: 9500,
             min_first_draw_bps: 1,
+            grace_period: 86_400,
+            lender_priority_period: 86_400,
+            liquidation_discount_bps: 200,
         };
         MockServicesClient::new(&e, &services).setup(&MarketConfig {
             protocol_policy: ProtocolPolicy {
@@ -237,6 +240,9 @@ impl Fixture {
                 fee_recipient: None,
                 max_rehypothecation_depth: 3,
                 revision: 0,
+                min_grace_period: 600,
+                max_grace_period: 30 * 86_400,
+                lender_priority_period: 86_400,
             },
             min_debt: 1,
             params,

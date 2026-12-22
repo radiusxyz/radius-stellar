@@ -167,7 +167,8 @@ impl RepoMarket {
             &e,
             matches!(config.params.year_basis_days, 360 | 365)
                 && config.min_debt > 0
-                && config.params.valid_ltv(),
+                && config.params.valid_ltv()
+                && config.params.valid_liquidation_terms(),
             Error::InvalidConfig,
         );
         require(
@@ -439,6 +440,14 @@ impl RepoMarket {
     // 지분 직접 보유 또는 본인의 지분 볼트 보유를 통해 현재 청구권자인지 확인한다.
     pub fn is_claimant(e: Env, who: Address) -> bool {
         claim(&e, &cfg(&e), &who)
+    }
+    // 대여자가 미상환 채무를 만기 청산할 수 있는 시각: 만기 + 유예 기간. 상환은 만기에 열림
+    pub fn liquidation_opens_at(e: Env) -> u64 {
+        cfg(&e).params.liquidation_opens_at().unwrap()
+    }
+    // 누구나 미상환 채무를 만기 청산할 수 있는 시각: 유예 종료 + 대여자 우선 기간
+    pub fn public_liquidation_opens_at(e: Env) -> u64 {
+        cfg(&e).params.public_liquidation_opens_at().unwrap()
     }
     // 기존 호출 형식을 유지함. 임계값은 마켓 생성 시 고정되고 보유자에 따라 달라지지 않음
     pub fn liquidation_threshold(e: Env, holder: Address) -> u32 {
