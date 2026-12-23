@@ -54,6 +54,13 @@ make protocol-test
 
 Factory는 `현재 시각 < maturity <= 현재 시각 + max_term`을 검사합니다. 상한 변경은 이후 생성에만 적용하며 기존 만기에는 소급하지 않습니다. 만기 여부는 유예 기간과 관계없이 RepoMarket.isMatured()와 LendingVault의 저장된 maturity를 기준으로 검사합니다.
 
+## 담보별 LLTV 상한
+
+- 관리자만 `set_liquidation_ltv_cap(asset, Some(bps))`로 기초 담보 상한을 지정함
+- 모든 등록 단계의 차입 LTV보다 크고 10,000bps에서 할인율을 뺀 값 이하여야 함
+- `None`으로 해제하면 할인율 기준 상한을 사용함. 미등록 담보의 `liquidation_ltv_cap(asset)`은 `None`을 반환함
+- 신규 마켓에만 적용함. 변경할 때 정책 버전이 증가하며 `ConfigChanged`를 발행함
+
 ## 청산 기한
 
 - `set_grace_period_bounds(min, max)`: 기초 마켓이 고를 수 있는 유예 기간 범위. `600초 <= min <= max <= 30일`이어야 하며, 초기값 0에서는 기초 마켓을 만들 수 없음

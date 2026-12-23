@@ -425,3 +425,37 @@ fn collateral_discount_is_between_one_and_fifteen_hundred_bps() {
         assert_eq!(c.collateral_profile(&f.asset), Some(profile.clone()));
     }
 }
+
+// 기존 정책에서 LLTV를 하나도 선택할 수 없는 조합을 양방향으로 차단함
+#[test]
+fn collateral_discount_leaves_room_for_each_depth() {
+    let f = F::new();
+    let c = f.client();
+    let mut p = f.profile();
+    c.set_collateral(&f.asset, &p);
+    for depth in 1..=3 {
+        c.set_borrow_ltv(&f.asset, &depth, &9799);
+        let old = c.policy();
+        assert!(c.try_set_borrow_ltv(&f.asset, &depth, &9800).is_err());
+        p.liquidation_discount_bps = 201;
+        assert!(c.try_set_collateral(&f.asset, &p).is_err());
+        assert_eq!(c.policy(), old);
+        assert_eq!(c.collateral_profile(&f.asset), Some(f.profile()));
+        assert_eq!(c.borrow_ltv(&f.asset, &depth), Some(9799));
+        c.set_borrow_ltv(&f.asset, &depth, &9200);
+    }
+    use soroban_sdk::{events::Event, testutils::Events as _};
+    let revision = c.policy().revision + 1;
+    p.liquidation_discount_bps = 799;
+    c.set_collateral(&f.asset, &p);
+    assert_eq!(
+        f.e.events()
+            .all()
+            .filter_by_contract(&f.id)
+            .events()
+            .last()
+            .unwrap(),
+        &ConfigChanged { revision }.to_xdr(&f.e, &f.id)
+    );
+    assert_eq!(c.collateral_profile(&f.asset), Some(p));
+}

@@ -38,6 +38,7 @@ ProtocolConfig에서 가격 어댑터·차입 LTV·이자 기준 일수(360/365)
 | `lender_priority_period` | ProtocolConfig 값 | 하위 마켓 값 상속 |
 | `liquidation_discount_bps` | 담보 프로필 값 | 하위 마켓 값 상속 |
 
+- 모든 신규 마켓은 상속 후의 LLTV가 기초 담보의 현재 상한 이하여야 함. 기존 마켓의 LLTV는 변경되지 않음
 - 재담보 마켓에서 `liquidation_ltv`나 `grace_period`가 0이 아니면 `InvalidConfig`로 거부함
 - 유예 기간 범위가 설정되지 않으면 기초 마켓을 생성할 수 없음
 

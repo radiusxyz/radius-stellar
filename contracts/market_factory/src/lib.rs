@@ -239,8 +239,12 @@ impl MarketFactory {
         );
         // 청산 LTV·기한·할인율. 기초 마켓은 요청한 청산 LTV·유예 기간과 Config의 우선 기간·담보 할인을 쓰고,
         // 재담보 마켓은 하위 마켓 값을 그대로 물려받아 한 담보 체인이 같은 청산 조건을 유지한다.
+        let inherited = request
+            .collateral_market
+            .as_ref()
+            .map(|lower| MarketClient::new(&e, lower).config());
         let (liquidation_ltv, grace_period, lender_priority_period, liquidation_discount_bps) =
-            match &request.collateral_market {
+            match &inherited {
                 None => {
                     require(
                         &e,
@@ -262,7 +266,7 @@ impl MarketFactory {
                         request.grace_period == 0 && request.liquidation_ltv == 0,
                         Error::InvalidConfig,
                     );
-                    let l = MarketClient::new(&e, lower).config().params;
+                    let l = &lower.params;
                     (
                         l.liquidation_ltv,
                         l.grace_period,
@@ -322,6 +326,9 @@ impl MarketFactory {
                 && params.valid_ltv()
                 && params.valid_liquidation_terms()
                 && params.borrow_ltv <= ltv
+                && config_client
+                    .liquidation_ltv_cap(&collateral.base_asset)
+                    .is_some_and(|cap| params.liquidation_ltv <= cap)
                 && params.min_first_draw_bps > 0
                 && params.min_first_draw_bps <= 10000
                 && params.apr > 0
@@ -329,11 +336,8 @@ impl MarketFactory {
                 && matches!(params.year_basis_days, 360 | 365),
             Error::InvalidConfig,
         );
-        if collateral.kind == AssetKind::LendingShare {
-            // 하위 마켓의 실제 조건과 기초 담보 출처를 비교한다.
-            // 함수 앞부분에서 collateral_market이 share_market 결과와 같음을 확인했다.
-            let lower = params.collateral_market.clone().unwrap();
-            let lower_config = MarketClient::new(&e, &lower).config();
+        if let Some(lower_config) = inherited {
+            // 앞서 검증한 지분의 출처와 동일한 하위 마켓 설정을 재사용함
             let lower_asset = Self::asset_config(e.clone(), lower_config.params.collateral.clone())
                 .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::UnknownMarket));
             require(
@@ -344,6 +348,7 @@ impl MarketFactory {
             require(
                 &e,
                 lower_config.router == addr(&e, Key::Router)
+                    && lower_config.lending_vault == params.collateral
                     && params.asset == lower_config.params.asset
                     && collateral.base_asset == lower_asset.base_asset
                     && params.borrow_ltv < lower_config.params.borrow_ltv,
@@ -352,12 +357,7 @@ impl MarketFactory {
         }
         // 모든 재담보 단계는 최하단 마켓의 NAV 어댑터·floor를 그대로 사용한다.
         let nav_policy = match &params.collateral_market {
-            Some(lower) => {
-                let lv = Self::market_info(e.clone(), lower.clone())
-                    .unwrap()
-                    .lending_vault;
-                LendingClient::new(&e, &lv).nav_policy()
-            }
+            Some(_) => LendingClient::new(&e, &params.collateral).nav_policy(),
             None => config_client
                 .nav_policy(&collateral.base_asset)
                 .unwrap_or_else(|| soroban_sdk::panic_with_error!(&e, Error::InvalidConfig)),

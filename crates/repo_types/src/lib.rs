@@ -112,6 +112,7 @@ pub const GRACE_PERIOD_FLOOR: u64 = 600;
 pub const MAX_PERIOD: u64 = 30 * 86_400;
 #[contractclient(name = "ProtocolConfigClient")]
 pub trait ProtocolConfiguration {
+    fn liquidation_ltv_cap(e: Env, asset: Address) -> Option<u32>;
     fn nav_policy(e: Env, collateral: Address) -> Option<NavPolicy>;
     fn policy(e: Env) -> ProtocolPolicy;
     fn lending_policy(e: Env, asset: Address) -> Option<LendingPolicy>;
