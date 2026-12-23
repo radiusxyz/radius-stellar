@@ -247,6 +247,17 @@ The sandbox starts the node and calls [`DEPLOY_LOCAL.sh`](scripts/DEPLOY_LOCAL.s
 
 The native runtime keeps the v2 address book in `.sandbox/stellar-local/native/deployment/state.json` and the deployment journal in the adjacent `steps.json`. Run `start` again to resume an interrupted deployment. `stop` preserves the ledger and deployment files.
 
+### Stellar Testnet with mock assets
+
+[repo-market-sandbox](https://github.com/radiusxyz/repo-market-sandbox/blob/main/docs/stellar-testnet.md) deploys the contracts to Testnet with [`DEPLOY_TESTNET.sh`](scripts/DEPLOY_TESTNET.sh), keeps the public address book in git and serves the frontend on it. The deployer issues mock USDC, USDM1 and WTGXX, and the policies are those of the local deployment. From `repo-market-sandbox`:
+
+```bash
+profile=profiles/stellar-testnet.yaml
+
+"$sb" --profile "$profile" deploy
+"$sb" --profile "$profile" start --frontend
+```
+
 ### Stellar Testnet assets
 
 The [asset profile](config/assets/repo-wisdomtree-sandbox.json) lists each issuer and its Stellar Asset Contract (SAC). The frontend and the sandbox must resolve the same three contract IDs.
@@ -263,7 +274,7 @@ Run `node scripts/console/testnet-assets.mjs check` with the shared Testnet addr
 
 ### Testnet console
 
-The console in [`apps/web`](apps/web/) signs and submits Stellar Testnet transactions using local test accounts. It deploys a separate RCASH/RCOLL environment. To inspect an existing deployment without signing, use the [read-only sandbox profile](#inspect-an-existing-testnet-deployment).
+The console in [`apps/web`](apps/web/) signs and submits Stellar Testnet transactions using local test accounts. It deploys a separate RCASH/RCOLL environment. For the deployment that the frontend uses, see [Stellar Testnet with mock assets](#stellar-testnet-with-mock-assets).
 
 From the `radius-stellar` root, prepare a **new** deployment directory and configuration file.
 
@@ -287,20 +298,6 @@ npm run console
 ```
 
 Open [the local console](http://127.0.0.1:4321). Keep `keys.json` private. Run one CLI or web process at a time against the same directory. To resume, keep the same keys, configuration, WASMs and deployment namespace. Older layouts with a maturity controller require a fresh deployment and updated bindings.
-
-### Inspect an existing Testnet deployment
-
-From `repo-market-sandbox`, set `chain.state_path` in `profiles/stellar-testnet.yaml` to an existing v2 `state.json`. For the console example above, use `../radius-stellar/out/console-current-v2/state.json`.
-
-```bash
-sb=./target/release/repo-market-sandbox
-profile=profiles/stellar-testnet.yaml
-
-"$sb" --profile "$profile" status
-"$sb" --profile "$profile" ready && "$sb" --profile "$profile" test all
-```
-
-`status` can inspect a partial deployment. `ready` blocks the scenarios when setup is incomplete. The checks use unsigned simulations to verify factory registration, collateral routing and lending policies. They do not submit loans or repayments.
 
 ## Documentation
 
