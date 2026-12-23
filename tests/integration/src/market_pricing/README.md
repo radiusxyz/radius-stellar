@@ -7,13 +7,63 @@
 | 번호 | 완료 기준 | 대표 테스트 | 확인 범위와 남은 작업 |
 | --- | --- | --- | --- |
 | 01 | 거래 쌍별 마켓과 대여 볼트 | 단위 · [`deploys_real_wasm_pair_and_registers_provenance`](../../../../contracts/market_factory/src/test.rs#L155)<br>[`first_successful_borrower_is_sticky_and_failed_open_rolls_back`](../repo_router/opening.rs#L256) | 마켓과 대여 볼트가 함께 배포됨. 차입자를 미지정하면 최초 차입 성공 시 고정됨 |
-| 02 | 차입 전 P2 보장 | [`debt_query_tracks_elapsed_interest_and_stops_at_maturity`](repayment.rs#L433) | 현재 채무 조회를 검증함. 차입 전 합의한 P2와 실행 시점 P2를 대조하는 기능은 미구현임 |
+| 02 | 차입 전 예상 P2와 개설 시 확정액 | [`same_maturity_one_second_apart`](usdc_p2.rs#L73), [RPC 이벤트 검증](../../../../scripts/console/open.test.mjs#L135) | 개설 시각에 따른 확정액과 만기 실납부액을 대조함. 추가 차입의 예상 P2는 기존 채무를 포함한 총액임 |
 | 03 | 금리·만기·차입 LTV 고정 | [`protocol_config_wasm_snapshots_policy_and_adapter_per_market`](market_creation.rs#L75)<br>[`creation_apr_limit_and_distinct_designated_borrower`](market_creation.rs#L320) | 전역 정책이 바뀌어도 기존 마켓의 설정이 유지됨 |
 | 04 | 청산 조건 고정 | [`maturity_boundaries_allow_full_third_party_repayment_and_keep_liquidation_disabled`](repayment.rs#L160) | [LLTV 범위와 생성 후 조회](market_creation.rs#L552)는 검증됨. 청산 할인·유예·우선 기간의 고정과 상속은 `market_factory` 단위 테스트에서 검증함. 통지 기간 설정은 미구현 |
-| 05 | ACT/360과 만기 상환액 | [`price_and_act360_reference_cases`](pricing.rs#L11)<br>[`configured_day_basis_applies_to_open_and_maturity_repayment`](repayment.rs#L232) | 공용 계산 함수의 금리·기간별 독립 계산과 실제 마켓의 360일·365일 기준 상환을 구분해 검증함 |
+| 05 | ACT/360과 만기 상환액 | [`act360_across_terms_and_rates`](usdc_p2.rs#L86)<br>[`configured_day_basis_applies_to_open_and_maturity_repayment`](repayment.rs#L232) | 7자리 테스트 자산으로 금리·기간 16개 조합의 실납부액을 검증함. 360일·365일 기준 상환도 별도로 검증함 |
 | 06 | 대여자 지분과 현금 환매 | [`open_and_repay_reconcile_cash_receivables_shares_and_collateral`](wasm_scenarios.rs#L19)<br>[`matured_repayment_returns_collateral_and_redeems_all_lender_shares`](repayment.rs#L67) | 차입·상환 전후 현금과 채권을 대조하고 전체 지분 환매 후 대여자의 잔여 지분이 0인지 확인함 |
-| 07 | 이자·수수료·지분 반올림 | [`maturity_fee_is_floored_paid_immediately_and_snapshotted`](repayment.rs#L482)<br>단위 · [`interest_rounding_directions_and_full_redemption_reconcile_dust`](../../../../contracts/lending_vault/src/test.rs#L920) | 현재 이자는 올림, 프로토콜 수수료는 내림이며 지분 환산 방향은 연산별로 다름. 수수료 내림 허용 기준은 추가 검토 필요 |
-| 08 | 발생액 조기 상환과 공동 서명 | [`maturity_boundaries_allow_full_third_party_repayment_and_keep_liquidation_disabled`](repayment.rs#L160) | 만기 전 거절과 만기부터 제3자 전액 상환을 검증함. 대여자 공동 서명으로 조기 상환하는 경로는 미구현임 |
+| 07 | 이자·수수료·지분 반올림 | [수수료 경계값과 볼트 환산](rounding.rs), [수수료율 고정](repayment.rs#L480), [전액 환매 후 잔액](../../../../contracts/lending_vault/src/test.rs#L920) | 차입 이자는 올림, 이자에 부과하는 프로토콜 수수료는 내림함. 예치와 환매는 내림, 발행과 인출은 올림함 |
+
+### 현재 만기 상환 정책
+
+- [만기 경계 테스트](repayment.rs#L160)에서 만기 1초 전 상환은 `NotMatured`로 거절되고 납부자 잔액과 약정 채무가 유지됨
+- 만기 정각부터 제3자를 포함한 납부자가 P2 전액을 상환할 수 있음. 만기 이후 이자는 증가하지 않으며 상환하면 해당 마켓의 담보 할당이 해제됨
+
+### Remaining Jobs
+
+- [ ] **08 중도 상환 도입 여부 검토** — 도입하는 경우에만 발생 이자 계산 시점과 해당 대여자의 공동 승인 요건을 정의함. 현행 만기 상환의 완료 기준에서는 제외함
+- [ ] **09 실제 NAV 피드 연동 및 장애 검증** — [#47](https://github.com/radiusxyz/repo-market-stellar/issues/47)에서 WTGXX 담보 NAV 출처와 갱신 주기를 확인한 뒤 Testnet 어댑터의 USD 환산값, 최신성, 하한 및 장애 시 동작을 검증함. [로컬 테스트](pricing.rs#L383)는 모의 피드로 예치 차단과 만기 상환을 확인함
+
+
+## 02 · 05 — USDC 소수점 7자리 기준 P2 검증
+
+- 로컬 WASM에서 테스트 SAC의 `decimals() == 7`을 확인하고 원금 9,000 USDC를 최소 단위 90,000,000,000으로 입력함
+- 연 12%, ACT/360, 동일 만기에서 개설 시각만 1초 다르게 설정함. 원금과 이자를 최소 단위로 계산하며 이자만 마지막에 한 번 올림함
+
+| 개설 시 남은 시간 | 확정 P2 및 만기 실납부액 (USDC) | 최소 단위 |
+| --- | ---: | ---: |
+| 30일 1초 | 9,090.0000348 | 90,900,000,348 |
+| 30일 | 9,090.0000000 | 90,900,000,000 |
+| 차이 | 0.0000348 | 348 |
+
+- Stellar의 `RepoRouter.open`은 서명한 만기를 검사함. `RepoMarket.open_position`은 차입 실행 시 원장 시각으로 P2를 계산해 `position.due`에 기록함
+- [RPC 시뮬레이션](../../../../scripts/console/engine.mjs#L305)은 서명과 제출 없이 `RepoRouter.open`을 실행함. [이벤트 검증](../../../../scripts/console/open.mjs#L19)에서 마켓, 보유자, 원금, 만기가 일치하는 `position_opened` 이벤트가 하나일 때만 `p2`를 반환함
+- `node --test --test-name-pattern='예상 P2|추가 차입 시 잠금량|이벤트 누락' scripts/console/open.test.mjs`로 조회 및 오류 처리 테스트를 실행함
+- EVM의 [`MarketLens.previewBorrow`](https://github.com/radiusxyz/repo-market/blob/f16a4e2f397dcabe275375114a00c6a65fb8a6b1/src/market/MarketLens.sol#L173-L181)는 조회 시각으로 예상 채무를 계산함. [`borrow`](https://github.com/radiusxyz/repo-market/blob/f16a4e2f397dcabe275375114a00c6a65fb8a6b1/src/market/modules/MarketBorrowing.sol#L51-L65)는 실제 차입 시각을 반영함
+
+## 07 — 이자, 수수료 및 볼트 환산
+
+[EVM repo-market의 이자 계산](https://github.com/radiusxyz/repo-market/blob/f16a4e2f397dcabe275375114a00c6a65fb8a6b1/src/market/libraries/InterestMath.sol#L39-L60)과 [수수료 정책](https://github.com/radiusxyz/repo-market/blob/f16a4e2f397dcabe275375114a00c6a65fb8a6b1/src/market/core/MarketLogic.sol#L392-L396)을 따름
+
+| 적용 시점 | 계산 대상 | 처리 |
+| --- | --- | --- |
+| 개설 및 추가 차입 | 개별 포지션의 이자 | 전체 이자를 한 번 올려 원금과 합산해 P2에 기록함 |
+| 상환 전 LendingVault 평가 | 현재까지 발생한 전체 이자 및 수수료 | 전체 이자를 내림하고 해당 이자에 대한 수수료도 내림함 |
+| 만기 상환 | `(실제 상환액 − 원금) × fee_bps ÷ 10,000` | 최소 단위로 내림함. 0이면 수수료를 이체하거나 보류하지 않음 |
+| 예치 / 환매 | 받는 지분 / 받는 현금 | 내림함 |
+| 발행 / 인출 | 납입할 현금 / 소각할 지분 | 올림함 |
+
+7자리 테스트 SAC에서 이자 90 USDC에 1bp를 적용하면 수수료 0.0090000 USDC를 지급하고 대여 볼트에 순이자 89.9910000 USDC가 남음
+
+| 이자 (USDC) | 수수료 (1bp, USDC) |
+| ---: | ---: |
+| 0.0009999 | 0.0000000 |
+| 0.0010000 | 0.0000001 |
+| 0.0010001 | 0.0000001 |
+
+- [볼트 환산 테스트](rounding.rs#L82)는 [EVM LendingVault](https://github.com/radiusxyz/repo-market/blob/f16a4e2f397dcabe275375114a00c6a65fb8a6b1/src/market/core/LendingVault.sol#L106-L114)가 사용하는 [ERC-4626의 반올림 방향](https://github.com/OpenZeppelin/openzeppelin-contracts/blob/5fd1781b1454fd1ef8e722282f86f9293cacf256/contracts/token/ERC20/extensions/ERC4626.sol#L174-L191)을 검증함
+- 나머지가 없는 경우와 있는 경우 모두 예상량, 실행 반환값, 대여자 현금과 지분 잔액, 총 지분 발행량을 독립 계산값과 대조함
+- `cargo test --locked --offline -p radius-integration-tests --lib market_pricing::rounding`으로 실행함
 
 ## Testnet 개설 조건으로 만기 상환 재현
 

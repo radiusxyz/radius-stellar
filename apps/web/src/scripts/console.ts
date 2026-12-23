@@ -45,9 +45,11 @@ const actions:Record<string,{label:string;help:string;amount?:boolean;principal?
 let selectedFlow=0;
 let state:State|null=null;let busy=false;let polling=false;let snapshotBusy=false;let selected=localStorage.getItem('radius-market')||'';let lastJob='';
 function notice(text:string,error=false){$('notice').textContent=text;$('notice').classList.toggle('error',error);}
-async function api(path:string,body?:unknown){const r=await fetch(path,{...(body?{}:{signal:AbortSignal.timeout(60000)}),headers:body?{'Content-Type':'application/json','X-Console-Token':state?.csrf||''}:{},...(body?{method:'POST',body:JSON.stringify(body)}:{})});const v=await r.json();if(!r.ok)throw new Error(v.error||`HTTP ${r.status}`);return v;}
+async function api(path:string,body?:unknown){const r=await fetch(path,{...(body&&path!=='/api/open/preview'?{}:{signal:AbortSignal.timeout(60000)}),headers:body?{'Content-Type':'application/json','X-Console-Token':state?.csrf||''}:{},...(body?{method:'POST',body:JSON.stringify(body)}:{})});const v=await r.json();if(!r.ok)throw new Error(v.error||`HTTP ${r.status}`);return v;}
 function current(){return state?.markets.find(m=>m.id===selected);}
-function toggleBusy(){for(const id of ['execute','new-market'])$(id).toggleAttribute('disabled',busy||!state?.ready);$('execute').textContent=busy?'거래 실행 / 원장 확정 대기…':($<HTMLSelectElement>('action').value==='create_market'?'시장 생성 입력창 열기 →':$<HTMLSelectElement>('action').value==='inspect'?'주소·잔고 조회 →':'Testnet에서 실행 →');}
+function toggleBusy(){
+ $('preview-borrow').toggleAttribute('disabled',previewBusy||busy||!state?.ready||!current());
+ for(const id of ['execute','new-market'])$(id).toggleAttribute('disabled',busy||!state?.ready||(id==='execute'&&previewBusy));$('execute').textContent=busy?'거래 실행 / 원장 확정 대기…':($<HTMLSelectElement>('action').value==='create_market'?'시장 생성 입력창 열기 →':$<HTMLSelectElement>('action').value==='inspect'?'주소·잔고 조회 →':'Testnet에서 실행 →');}
 // 현금은 7자리, LV 지분은 13자리이며 실제 토큰 decimals 조회값으로 표시한다.
 const collateralUnit=(m:Market|undefined)=>m?.lowerMarket?'rlVault':'WTGXX (mock: RCOLL)';
 const amountUnit=(action:string,m=current())=>action==='redeem'?'rlVault':['deposit_cash','withdraw_cash','liquidate','repay'].includes(action)?'USDM1 (mock: RCASH)':collateralUnit(m);
@@ -67,7 +69,49 @@ function chooseAction(key:string){
 // 재담보 마켓은 하위 마켓의 LLTV를 상속하므로 입력을 막음
 function syncLiquidationLtv(){$<HTMLInputElement>('liquidation-ltv').disabled=!!$<HTMLSelectElement>('lower-market').value;}
 let walletBusy=false;
+let previewBusy=false,previewVersion=0,previewMarket='';
+const cashAmount=(value:unknown)=>withUnit(value,'RCASH',current()?.assetDecimals??7);
+function clearPreview(){
+ previewVersion++;
+ previewMarket='';
+ $('preview-p2').textContent='—';
+ $('preview-status').textContent='';
+ $('preview-status').classList.remove('error');
+}
+async function previewBorrow(){
+ if(!current()||busy||previewBusy||!state?.ready)return;
+ clearPreview();
+ previewMarket=selected;
+ const version=previewVersion;
+ const status=$('preview-status');
+ status.textContent='Testnet 원장에서 개설을 시뮬레이션하고 있습니다.';
+ previewBusy=true;
+ toggleBusy();
+ try{
+   const quote=await api('/api/open/preview',{
+     market:selected,deposit_amount:$<HTMLInputElement>('deposit-input').value,
+     amount:$<HTMLInputElement>('amount-input').value,principal:$<HTMLInputElement>('principal').value
+   });
+   if(version!==previewVersion||selected!==quote.market)return;
+   const total=cashAmount(quote.p2);
+   $('preview-p2').textContent=total;
+   status.textContent='조회 원장 #'+quote.ledger+' · 만기 '+date(Number(quote.maturity));
+   return total;
+ }catch(error){
+   if(version!==previewVersion)return;
+   status.classList.add('error');
+   status.textContent='예상 P2 조회 실패 · '+(error as Error).message.slice(0,220);
+ }finally{
+   previewBusy=false;
+   toggleBusy();
+ }
+}
+for(const id of ['deposit-input','amount-input','principal'])$(id).addEventListener('input',clearPreview);
+$('open-signer').addEventListener('change',clearPreview);
+$('preview-borrow').addEventListener('click',()=>void previewBorrow());
 function actionChanged(){const action=$<HTMLSelectElement>('action').value;const a=actions[action]||{label:actionLabel(action),help:action==='create_market'?'시장 조건 입력창을 엽니다. 생성 거래는 입력창에서 제출합니다.':'현재 시장의 주소·잔고를 조회합니다. 거래 서명은 필요 없습니다.',signer:action==='create_market'?'시장 입력창에서 지정':'조회 · 서명 불필요',amount:false,principal:false,actor:false};const index=flowActions[selectedFlow].indexOf(action);$('action-context').textContent=index>=0?stepLabel(selectedFlow,index)+' · '+flows[selectedFlow][1]:'다른 흐름의 동작 · 현재 안내 순서와 별도';$('amount-unit').textContent=amountUnit(action);
+ $('borrow-preview').hidden=action!=='open';
+ if(action!=='open'||busy||previewMarket!==selected)clearPreview();
  $('deposit-label').hidden=$('open-signer-label').hidden=action!=='open';
  $('deposit-unit').textContent=amountUnit(action);
  $('wallet-holder').textContent='보유자 '+(state?.accounts[current()?.holder||'']||'');
@@ -85,7 +129,7 @@ $('connection').textContent=state.ready?'Testnet 연결 준비 완료':'배포 �
 $('addresses').innerHTML=[...Object.entries(state.accounts).map(([k,v])=>`<div>${esc(role(k))}<a href="https://stellar.expert/explorer/testnet/account/${esc(v)}" target="_blank" rel="noreferrer">${esc(v)}</a></div>`),...Object.entries(state.contracts).map(([k,v])=>`<div>${esc(k)}<a href="${explorer(v)}" target="_blank" rel="noreferrer">${esc(v)}</a></div>`)].join('');
 const txs=state.transactions.slice(0,100);$('transactions').innerHTML=txs.length?txs.map(t=>`<tr><td>${esc(t.label)}<small>${esc(date(t.createdAt))}</small></td><td>${esc(role(t.actor))}</td><td><span class="badge ${esc(t.status)}">${esc(({success:'원장 확정',failed:'실패',simulating:'시뮬레이션',pending:'확정 대기',submitting:'제출 중'} as Record<string,string>)[t.status]||t.status)}</span></td><td>${t.hash?`<a href="${explorer(t.hash,true)}" target="_blank" rel="noreferrer">${short(t.hash)} ↗</a>`:'미제출'}</td><td><button class="secondary" data-tx="${esc(t.id)}">${t.before?'잔액 비교':'상세'}</button></td></tr>`).join(''):'<tr><td colspan="5" class="empty">아직 실행한 거래가 없습니다.</td></tr>';
 actionChanged();toggleBusy();}
-async function refreshSnapshot(){if(!selected||snapshotBusy)return;snapshotBusy=true;$('read-time').textContent='원장 조회 중… Testnet RPC 응답을 기다리고 있습니다.';$('refresh').setAttribute('disabled','');const id=selected;try{const s:Snapshot=await api(`/api/snapshot?market=${encodeURIComponent(id)}`);if(selected!==id)return;if(!s)throw new Error('선택한 시장을 찾을 수 없습니다. 시장 목록을 새로고침하세요.');const v=s.values;for(const k of ['cash','debt','totalAssets','lenderShares','collateral','recorded','free','holderCash','holderCollateral','lenderCash','due'])$(k).textContent=['cash','collateral','holderCash'].includes(k)?fmt(v[k],valueDecimals(k,current())):withUnit(v[k],valueUnit(k,current()),valueDecimals(k,current()));$('authorized').textContent=v.authorized===true?'승인됨':v.authorized===false?'동결됨':current()?.lowerMarket?'지분 수령 정책 적용':'조회 실패';const p=v.position;$('position-status').textContent=s.errors.position||s.errors.matured?'조회 실패':!p?'채무 없음':v.matured===true?'만기 도달 · 미상환':'진행 중';$('position-principal').textContent=withUnit(p?.principal,'USDM1 (mock: RCASH)');$('market-maturity').textContent=date(Number(current()?.maturity)||null);$('is-matured').textContent=v.matured===true?'만기 도달':v.matured===false?'만기 전':'조회 실패';
+async function refreshSnapshot(){if(!selected||snapshotBusy)return;snapshotBusy=true;$('read-time').textContent='원장 조회 중… Testnet RPC 응답을 기다리고 있습니다.';$('refresh').setAttribute('disabled','');const id=selected;try{const s:Snapshot=await api(`/api/snapshot?market=${encodeURIComponent(id)}`);if(selected!==id)return;if(!s)throw new Error('선택한 시장을 찾을 수 없습니다. 시장 목록을 새로고침하세요.');const v=s.values;for(const k of ['cash','debt','totalAssets','lenderShares','collateral','recorded','free','holderCash','holderCollateral','lenderCash','due'])$(k).textContent=['cash','collateral','holderCash'].includes(k)?fmt(v[k],valueDecimals(k,current())):withUnit(v[k],valueUnit(k,current()),valueDecimals(k,current()));$('authorized').textContent=v.authorized===true?'승인됨':v.authorized===false?'동결됨':current()?.lowerMarket?'지분 수령 정책 적용':'조회 실패';const p=v.position;$('position-p2').textContent=p?.due!=null?cashAmount(p.due):'—';$('position-status').textContent=s.errors.position||s.errors.matured?'조회 실패':!p?'채무 없음':v.matured===true?'만기 도달 · 미상환':'진행 중';$('position-principal').textContent=withUnit(p?.principal,'USDM1 (mock: RCASH)');$('market-maturity').textContent=date(Number(current()?.maturity)||null);$('is-matured').textContent=v.matured===true?'만기 도달':v.matured===false?'만기 전':'조회 실패';
 const risk=v.risk;
 const pct=(bps:unknown)=>{const n=BigInt(String(bps));return String(n/100n)+'.'+String(n%100n).padStart(2,'0')+'%';};
 $('market-risk').textContent=!risk?'LLTV 판정 불가':String(risk.due)==='0'?'청산 대상 채무 없음':
@@ -93,7 +137,7 @@ $('market-risk').textContent=!risk?'LLTV 판정 불가':String(risk.due)==='0'?'
 $('allocations').innerHTML=Array.isArray(v.allocations)&&v.allocations.length?v.allocations.map((a:any)=>`<div class="allocation-row"><span>${esc(state?.markets.find(m=>m.id===a.market)?.label||short(a.market))}${a.market===selected?' · 현재 시장':''}</span><strong>${withUnit(a.amount,collateralUnit(current()),valueDecimals('allocation',current()))}</strong></div>`).join(''):'<div class="empty">활성 배정 없음</div>';
 $('read-time').textContent=`원장 #${s.ledger.toLocaleString()} · ${date(s.readAt)}`;if(Object.keys(s.errors).length)notice('일부 조회 실패: '+Object.keys(s.errors).join(', ')+' · 실패한 값은 — 로 표시합니다.',true);
 }catch(e){$('read-time').textContent='조회 실패 · 표시된 잔액은 이전 조회 값일 수 있습니다.';notice((e as Error).name==='TimeoutError'?'잔고 조회가 60초를 초과했습니다. Testnet RPC 응답이 지연되고 있습니다. 잠시 후 잔액 새로고침을 눌러주세요.':(e as Error).message,true);}finally{snapshotBusy=false;$('refresh').removeAttribute('disabled');if(selected!==id)void refreshSnapshot();}}
-async function poll(){if(polling)return;polling=true;try{state=await api('/api/state');busy=walletBusy||state!.job?.status==='running';renderState();const j=state!.job;if(j&&j.status!=='running'&&j.id!==lastJob){lastJob=j.id;notice(j.status==='success'?'동작이 완료되었습니다. 원장 잔액을 다시 조회합니다.':j.error||'실행 실패',j.status==='failed');await refreshSnapshot();}else if(busy&&!walletBusy)notice('거래를 시뮬레이션하고 서명·제출 중입니다. 확정 전에는 다시 실행하지 마세요.');}catch(e){$('connection').textContent='서버 연결 실패';notice(`로컬 검증 서버가 필요합니다. 저장소에서 npm run console을 실행하세요.\n${(e as Error).message}`,true);}finally{polling=false;}}
+async function poll(){if(polling)return;polling=true;try{state=await api('/api/state');busy=walletBusy||state!.job?.status==='running';renderState();const j=state!.job;if(j&&j.status!=='running'&&j.id!==lastJob){clearPreview();lastJob=j.id;notice(j.status==='success'?'동작이 완료되었습니다. 원장 잔액을 다시 조회합니다.':j.error||'실행 실패',j.status==='failed');await refreshSnapshot();}else if(busy&&!walletBusy)notice('거래를 시뮬레이션하고 서명·제출 중입니다. 확정 전에는 다시 실행하지 마세요.');}catch(e){$('connection').textContent='서버 연결 실패';notice(`로컬 검증 서버가 필요합니다. 저장소에서 npm run console을 실행하세요.\n${(e as Error).message}`,true);}finally{polling=false;}}
 async function submit(path:string,body:unknown,holder?:string){
  if(busy)return;
  busy=true;toggleBusy();
@@ -132,10 +176,10 @@ $('action').addEventListener('change',()=>{
  const flow=Number(select.selectedOptions[0].dataset.flow);
  selectFlow(flow);chooseAction(key);actionChanged();
 });$('actor').addEventListener('change',actionChanged);
-$('market').addEventListener('change',()=>{selected=$<HTMLSelectElement>('market').value;localStorage.setItem('radius-market',selected);for(const k of ['cash','debt','totalAssets','lenderShares','collateral','recorded','free','holderCash','holderCollateral','lenderCash','due','authorized','position-principal','market-maturity','is-matured','market-risk','position-status'])$(k).textContent='—';$('allocations').textContent='조회 중…';$('read-time').textContent='선택한 시장 조회 중…';renderState();void refreshSnapshot();});
+$('market').addEventListener('change',()=>{selected=$<HTMLSelectElement>('market').value;localStorage.setItem('radius-market',selected);for(const k of ['cash','debt','totalAssets','lenderShares','collateral','recorded','free','holderCash','holderCollateral','lenderCash','due','authorized','position-principal','position-p2','market-maturity','is-matured','market-risk','position-status'])$(k).textContent='—';$('allocations').textContent='조회 중…';$('read-time').textContent='선택한 시장 조회 중…';renderState();void refreshSnapshot();});
 $('repo-markets').addEventListener('click',e=>{const button=(e.target as HTMLElement).closest<HTMLButtonElement>('[data-repo-market]');if(!button)return;const select=$<HTMLSelectElement>('market');select.value=button.dataset.repoMarket!;select.dispatchEvent(new Event('change'));$('market-meta').scrollIntoView({behavior:'smooth',block:'center'});});
 $('refresh').addEventListener('click',()=>void refreshSnapshot());
-$('action-form').addEventListener('submit',e=>{e.preventDefault();if(busy||!state?.ready)return;const action=$<HTMLSelectElement>('action').value;
+$('action-form').addEventListener('submit',async e=>{e.preventDefault();if(busy||previewBusy||!state?.ready)return;const action=$<HTMLSelectElement>('action').value;
  if(action==='create_market'){$<HTMLDialogElement>('market-dialog').showModal();return;}
  if(action==='inspect'){void refreshSnapshot();return;}
  const a=actions[action];
@@ -149,8 +193,14 @@ $('action-form').addEventListener('submit',e=>{e.preventDefault();if(busy||!stat
  if(action==='open')details.push('신규 예치량 '+deposit_amount+' '+amountUnit(action));
  if(a.amount)details.push((action==='open'?'잠금량 ':'수량 ')+amount+' '+amountUnit(action));
  if(a.principal)details.push('대출 원금 '+principal+' RCASH');
+ if(action==='open'){
+   const preview=await previewBorrow();
+   if(!preview||busy)return;
+   details.push('차입 후 예상 만기 상환액 (P2) '+preview,'실제 개설 시각에 따라 달라질 수 있습니다.');
+ }
  details.push('서명 '+$('signer').textContent+(external?' · Freighter':' · 콘솔 키'),'Testnet 거래를 제출할까요?');
  if(!confirm(details.join('\n')))return;
+ clearPreview();
  $('signature-status').textContent='';
  void submit(external?'/api/open/submit':'/api/action',{market:selected,action,deposit_amount,amount,principal,actor:$<HTMLSelectElement>('actor').value},external?holder:undefined);
 });

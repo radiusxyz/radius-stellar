@@ -3,7 +3,13 @@ import { chromium } from '@playwright/test';import {createApp} from './server.mj
 const id='CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM';
 const fixture={ready:true,accounts:{borrower:'GBORROWER',lender:'GLENDER'},contracts:{cash:id,collateral:id},markets:[{id,label:'UI 검증 Repo',holder:'borrower',lender:'lender',collateral:id,lendingVault:id,collateralVault:id,assetDecimals:7,collateralDecimals:7,shareDecimals:13,maturity:1900000000}],transactions:[]};
 const submissions=[];
+const previews=[];
 const app=createApp({state:fixture,action:async input=>submissions.push(input),
+ previewBorrow:async input=>{
+   previews.push(input);
+   if(input.principal==='0')throw Error('잘못된 원금');
+   return {market:id,ledger:124,maturity:'1900000000',p2:'1701234567'};
+ },
  prepareWalletOpen:async input=>{submissions.push(input);return {address:input.address,id:'draft',xdr:'unsigned',networkPassphrase:'Test SDF Network ; September 2015'};},
  submitWalletOpen:async input=>submissions.push(input),publicState:()=>fixture,snapshot:async()=>({market:id,ledger:123,readAt:new Date().toISOString(),values:{risk:{due:'909000000',ltv_bps:'9090',lltv_bps:9500,liquidatable:false},matured:false,cash:'1000000000',debt:'909000000',totalAssets:'1909000000',lenderShares:'1000000000000000',collateral:'1000000000',recorded:'1000000000',free:'0',holderCash:'900000000',holderCollateral:'0',lenderCash:'99000000000',due:'909000000',authorized:true,allocations:[{market:id,amount:'1000000000'}],position:{principal:'900000000',due:'909000000',opened:1}},errors:{}})}, {port:4322});
 await new Promise(r=>app.listen(4322,'127.0.0.1',r));
@@ -43,15 +49,27 @@ let browser;try{
      }
    };
  `}));
- page.on('dialog',dialog=>dialog.accept());
+ let confirmation='';
+ page.on('dialog',dialog=>{confirmation=dialog.message();return dialog.accept();});
  await page.locator('button[data-flow="4"]').click();
  await page.locator('#deposit-input').fill('50');
  await page.locator('#amount-input').fill('100');
  await page.locator('#principal').fill('80');
  await page.locator('#open-signer').selectOption('wallet');
+ if(await page.locator('#position-p2').innerText()!=='90.9 RCASH')throw Error('confirmed P2');
+ await page.locator('#preview-borrow').click();
+ await page.locator('#preview-p2').filter({hasText:'170.1234567 RCASH'}).waitFor();
+ if(submissions.length||await page.evaluate(()=>window.signCalls))throw Error('preview must not sign or submit');
+ await page.locator('#principal').fill('0');
+ if(await page.locator('#preview-p2').innerText()!=='—')throw Error('stale P2');
+ await page.locator('#preview-borrow').click();
+ await page.locator('#preview-status').filter({hasText:'잘못된 원금'}).waitFor();
+ await page.locator('#principal').fill('80');
  const response=page.waitForResponse(r=>r.url().endsWith('/api/open/submit'),{timeout:10000});
  await page.locator('#execute').click();await response;
  const [open,signed]=submissions;
+ if(previews.length!==3||!confirmation.includes('170.1234567 RCASH'))throw Error('missing refreshed preview in confirmation');
+ for(const k of ['market','deposit_amount','amount','principal'])if(previews.at(-1)[k]!==open[k])throw Error('preview inputs differ');
  if(submissions.length!==2||open.action!=='open'||open.deposit_amount!=='50'||open.amount!=='100'||open.principal!=='80'||signed.signedXdr!=='signed'||signed.id!=='draft')throw Error('wallet open submission');
  if(await page.evaluate(()=>window.signCalls)!==1)throw Error('expected one signTransaction');
  if(!(await page.locator('#signature-status').textContent()).includes('1회'))throw Error('signature display');

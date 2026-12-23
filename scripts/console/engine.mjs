@@ -13,7 +13,7 @@ const json = value => JSON.stringify(value, (_, v) => typeof v === 'bigint' ? v.
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const roles = ['issuer', 'borrower', 'lender', 'liquidator'];
 import {units} from './amounts.mjs';
-import {openArgs,verifySignedOpen} from './open.mjs';
+import {openArgs,previewFromEvents,verifySignedOpen} from './open.mjs';
 export {units} from './amounts.mjs';
 import {DEPLOYMENT_VERSION, SUPPORTED_VERSIONS, modules, deploymentOrder, bootstrapSettings, constructorConfigs, policyCalls} from './deployment.mjs';
 export function predictAddress(deployer,salt) {
@@ -62,17 +62,24 @@ export class Engine {
     }
     item.status='pending';await this.save();throw new Error('확정 대기 시간 초과. 거래를 재제출하지 말고 상태를 재조회하세요.');
   }
-  async buildTransaction(item,ops,soroban,signers) {
+  async unsignedTransaction(item,ops) {
     const account=await this.rpc.getAccount(this.state.accounts[item.actor]);
     let builder=new S.TransactionBuilder(account,{fee:'10000',networkPassphrase:PASS}).setTimeout(300);
     for(const op of ops)builder.addOperation(op);
-    let tx=builder.build();
+    return builder.build();
+  }
+  async simulate(item,tx) {
+    const sim=await this.rpc.simulateTransaction(tx,undefined,'record_allow_nonroot');
+    if(!S.rpc.Api.isSimulationSuccess(sim)) throw new Error(`시뮬레이션 실패: ${sim.error || '복구 또는 자원 확인 필요'}`);
+    if(item.open && (sim.result?.auth.length!==1 || sim.result.auth[0].credentials().switch().name!=='sorobanCredentialsSourceAccount'))
+      throw Error('개설은 보유자 계정의 단일 승인만 허용합니다.');
+    return sim;
+  }
+  async buildTransaction(item,ops,soroban,signers) {
+    let tx=await this.unsignedTransaction(item,ops);
     if(soroban) {
-      const sim=await this.rpc.simulateTransaction(tx,undefined,'record_allow_nonroot');
-      if(!S.rpc.Api.isSimulationSuccess(sim)) throw new Error(`시뮬레이션 실패: ${sim.error || '복구 또는 자원 확인 필요'}`);
+      const sim=await this.simulate(item,tx);
       item.simulation={minResourceFee:sim.minResourceFee,latestLedger:sim.latestLedger};
-      if(item.open && (sim.result?.auth.length!==1 || sim.result.auth[0].credentials().switch().name!=='sorobanCredentialsSourceAccount'))
-        throw Error('개설은 보유자 계정의 단일 승인만 허용합니다.');
       if(sim.result)for(let i=0;i<sim.result.auth.length;i++) {
         const entry=sim.result.auth[i];
         if(entry.credentials().switch().name==='sorobanCredentialsSourceAccount')continue;
@@ -294,15 +301,27 @@ export class Engine {
     }
     return this.state.transactions[0];
   }
-  // 지갑 서명 전에는 거래를 전송하지 않으며 서명 대상은 서버 메모리에만 유지함
-  async prepareWalletOpen(input) {
+  async openOperation(input) {
     if(!SUPPORTED_VERSIONS.includes(this.state.version))throw Error('지원하지 않는 배포 ABI입니다.');
     const m=this.state.markets.find(m=>m.id===input.market);
-    if(!m || input.address!==this.state.accounts[m.holder])throw Error('연결된 지갑과 마켓 보유자가 다릅니다.');
-    const args=openArgs(input,m,input.address);
+    if(!m)throw Error('시장을 선택하세요.');
+    const args=openArgs(input,m,this.state.accounts[m.holder]);
     const router=this.state.contracts.repo_router;
     const {spec}=await this.client(router);
     const operation=new S.Contract(router).call('open',...spec.funcArgsToScVals('open',args));
+    return {m,args,operation};
+  }
+  // 실제 개설과 같은 호출을 원장에 제출하지 않고 실행함. 초안과 거래 이력은 변경하지 않음
+  async previewBorrow(input) {
+    const {m,args,operation}=await this.openOperation(input);
+    const item={actor:m.holder,open:args};
+    const tx=await this.unsignedTransaction(item,[operation]);
+    return previewFromEvents(await this.simulate(item,tx),args);
+  }
+  // 지갑 서명 전에는 거래를 전송하지 않으며 서명 대상은 서버 메모리에만 유지함
+  async prepareWalletOpen(input) {
+    const {m,args,operation}=await this.openOperation(input);
+    if(!input.address || input.address!==args.holder)throw Error('연결된 지갑과 마켓 보유자가 다릅니다.');
     const item={id:randomBytes(12).toString('hex'),actor:m.holder,market:m.id,label:'Repo 개시 · 외부 지갑',
       open:{...args,signer:'wallet'},createdAt:new Date().toISOString(),before:await this.snapshot(m.id)};
     const tx=await this.buildTransaction(item,[operation],true,[]);

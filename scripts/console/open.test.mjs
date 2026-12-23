@@ -104,3 +104,56 @@ test('추가 승인이 필요한 시뮬레이션은 로컬 키로 대신 서명�
   await assert.rejects(e.prepareWalletOpen({...input,address:holder}),/단일 승인/);
   assert.equal(e.walletDraft,undefined);
 });
+
+function openingEvent({id=market,who=holder,p1=800000000n,p2=800266451n,maturity=1900000000n,ok=true}={}) {
+  const x=S.xdr;
+  const data=S.nativeToScVal({holder:who,p1,p2,maturity},{
+    type:{holder:['symbol','address'],p1:['symbol','i128'],p2:['symbol','i128'],maturity:['symbol','u64']}
+  });
+  return new x.DiagnosticEvent({inSuccessfulContractCall:ok,event:new x.ContractEvent({
+    ext:new x.ExtensionPoint(0),contractId:S.StrKey.decodeContract(id),type:x.ContractEventType.contract(),
+    body:new x.ContractEventBody(0,new x.ContractEventV0({topics:[x.ScVal.scvSymbol('position_opened')],data}))
+  })});
+}
+
+function previewEngine(events) {
+  const e=setup();
+  e.rpc={
+    getAccount:async address=>new S.Account(address,'10'),
+    simulateTransaction:async tx=>{
+      assert.equal(tx.source,holder);
+      assert.equal(tx.signatures.length,0);
+      assert.equal(tx.operations.length,1);
+      assert.equal(tx.operations[0].func.invokeContract().functionName().toString(),'open');
+      return {transactionData:{},latestLedger:123,events,
+        result:{auth:[{credentials:()=>S.xdr.SorobanCredentials.sorobanCredentialsSourceAccount()}]}};
+    }
+  };
+  return e;
+}
+
+test('예상 P2는 해당 마켓의 이벤트에서만 읽으며 지갑 초안과 거래 이력을 유지함',async()=>{
+  const e=previewEngine([openingEvent({id:router}),openingEvent({ok:false}),openingEvent()]);
+  e.walletDraft={id:'unchanged'};
+  assert.deepEqual(await e.previewBorrow(input),{
+    market,ledger:123,principal:800000000n,maturity:1900000000n,p2:800266451n
+  });
+  assert.equal(e.walletDraft.id,'unchanged');
+  assert.deepEqual(e.state.transactions,[]);
+});
+
+test('추가 차입 시 잠금량과 신규 예치량이 0이어도 전체 P2를 반환함',async()=>{
+  const e=previewEngine([openingEvent({p1:50000000n,p2:850278575n})]);
+  const quote=await e.previewBorrow({...input,amount:'0',deposit_amount:'0',principal:'5'});
+  assert.equal(quote.p2,850278575n);
+});
+
+test('이벤트 누락, 중복, 보유자·원금·만기 불일치 또는 RPC 실패 시 견적을 반환하지 않음',async()=>{
+  for(const events of [[],[openingEvent(),openingEvent()],[openingEvent({who:S.Keypair.random().publicKey()})],
+    [openingEvent({p1:1n})],[openingEvent({maturity:1n})],[openingEvent({p2:1n})]]){
+    await assert.rejects(previewEngine(events).previewBorrow(input),/상환액/);
+  }
+  const e=previewEngine([]);
+  e.rpc.simulateTransaction=async()=>({error:'Not eligible'});
+  await assert.rejects(e.previewBorrow(input),/시뮬레이션 실패/);
+});

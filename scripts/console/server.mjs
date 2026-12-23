@@ -26,6 +26,7 @@ export function createApp(engine,{port=4321,dist=resolve(ROOT,'apps/web/dist')}=
         if(preparing || job?.status==='running')return send(409,{error:'현재 거래가 끝난 뒤 실행하세요.'});
         if(!engine.state.ready)return send(409,{error:'npm run console:bootstrap으로 Testnet을 먼저 준비하세요.'});
         if(url.pathname!=='/api/recheck' && engine.state.transactions.some(t=>['submitting','pending'].includes(t.status)))return send(409,{error:'미확정 거래가 있습니다. 거래 해시를 재조회해 결과를 확인하세요.'});
+        if(url.pathname==='/api/open/preview')return send(200,await engine.previewBorrow(input));
         if(url.pathname==='/api/open/prepare') {
           preparing=true;
           try {return send(200,await engine.prepareWalletOpen(input));}
