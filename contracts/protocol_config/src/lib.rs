@@ -40,7 +40,7 @@ pub struct ConfigChanged {
 }
 #[contract]
 pub struct ProtocolConfig;
-// V1: 접근 시 TTL 연장. 미사용 키·코드의 주기적 연장과 복원은 storage_keeper.mjs가 담당
+// V1: 접근 시 TTL 연장. 미사용 키·코드의 주기적 연장과 복원은 radius-keepers storage가 담당
 fn admin(e: &Env) {
     let a: Address = e.storage().instance().get(&Key::Admin).unwrap();
     a.require_auth();

@@ -105,4 +105,9 @@ test-protocol-config:
 .PHONY: test-storage-keeper
 # TTL 유지 계약과 오프체인 복원·연장·실패 보고 흐름 검증
 test-storage-keeper: test-protocol-config
-	node --test scripts/storage_keeper.test.mjs
+	cargo test -p radius-keepers --locked --offline storage::
+
+.PHONY: test-keepers
+test-keepers: protocol-build
+	cargo test -p radius-keepers --locked --offline
+	cargo test -p radius-integration-tests --locked --offline --lib test::keepers

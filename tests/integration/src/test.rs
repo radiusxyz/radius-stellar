@@ -480,6 +480,8 @@ impl NavFeedMock {
 }
 
 // 각 산출물의 통합 테스트는 같은 원장 설정과 모의 가격 피드를 사용함
+#[path = "keepers.rs"]
+mod keepers;
 #[path = "liquidation/mod.rs"]
 mod liquidation;
 #[path = "market_pricing/mod.rs"]

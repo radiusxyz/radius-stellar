@@ -21,13 +21,8 @@ jobs:
       # The workspace excludes vendor/, so this checks only our crates. --all would also format vendor/ path dependencies.
       - name: Check formatting
         run: cargo fmt -- --check
-      # storage_keeper 테스트가 @stellar/stellar-sdk를 사용하므로 루트 npm 의존성을 설치함
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-      - name: Install script dependencies
-        run: npm ci
+      - name: Fetch locked dependencies for offline Rust tests
+        run: cargo fetch --locked
       - name: Validate oracle configuration
         run: |
           python3 -m unittest discover -s scripts/tests -v

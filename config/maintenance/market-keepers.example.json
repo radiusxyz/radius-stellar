@@ -1,0 +1,17 @@
+{
+  "source": "local-keeper",
+  "account": "REPLACE_WITH_LOCAL_KEEPER_G_ADDRESS",
+  "markets": [
+    {
+      "market": "REPLACE_WITH_LOCAL_MARKET_C_ADDRESS",
+      "fees": true,
+      "liquidation": {
+        "holder": "REPLACE_WITH_BORROWER_ADDRESS",
+        "recipient": "REPLACE_WITH_APPROVED_RECIPIENT_ADDRESS",
+        "max_cash": "90900000000",
+        "max_shares": "0",
+        "min_seized": "90000000000"
+      }
+    }
+  ]
+}

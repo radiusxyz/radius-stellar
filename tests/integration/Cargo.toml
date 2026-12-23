@@ -16,6 +16,8 @@ soroban-sdk = { workspace = true }
 radius-repo-types = { workspace = true }
 
 [dev-dependencies]
+radius-keepers = { path = "../../crates/keepers" }
+serde_json = "1"
 radius-nav-oracle = { workspace = true }
 radius-price-feed-adapter = { workspace = true }
 radius-market-registry = { workspace = true }

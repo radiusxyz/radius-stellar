@@ -21,10 +21,10 @@ CONTRACTS = ['nav_oracle', 'price_feed_adapter', 'market_registry', 'protocol_co
 TEST_SUITES = ['nav_oracle', 'price_feed_adapter', 'market_registry', 'protocol_config', 'repo_types', 'collateral_vault', 'collateral_vault_factory',
                'lending_vault', 'permission_adapter', 'participant_registry', 'fixed_price_adapter',
                'price_adapter', 'repo_router', 'repo_market', 'market_factory',
-               'integration_tests']
+               'keepers', 'integration_tests']
 # Where each suite's crate lives in the workspace.
 SUITE_DIRS = {name: f'contracts/{name}' for name in CONTRACTS} | {
-    'repo_types': 'crates/repo_types', 'price_adapter': 'contracts/price_adapter', 'integration_tests': 'tests/integration'}
+    'keepers': 'crates/keepers', 'repo_types': 'crates/repo_types', 'price_adapter': 'contracts/price_adapter', 'integration_tests': 'tests/integration'}
 
 def run(args, log, env):
     """명령을 실행하고 전체 로그를 저장한다. 실패하면 검증을 즉시 중단한다."""
@@ -83,12 +83,6 @@ def main():
     py = run(['python3', '-m', 'unittest', 'discover', '-s', 'scripts/tests', '-v'], out / 'python.log', env)
     count = re.search(r'Ran (\d+) tests', py)
     suites.append({'name': 'Python configuration', 'passed': int(count[1]) if count else 0, 'failed': 0})
-    # Keeper는 RPC/CLI 대역으로 복원·연장·실패 보고를 검증한다. 네트워크 실행은 아니다.
-    keeper = run(['node', '--test', '--test-reporter=tap', 'scripts/storage_keeper.test.mjs'], out / 'storage-keeper.log', env)
-    count = re.search(r'# pass (\d+)', keeper)
-    if not count or int(count[1]) == 0:
-        raise SystemExit('Storage Keeper: 실행된 테스트 결과가 없습니다.')
-    suites.append({'name': 'Storage Keeper (mock RPC/CLI)', 'passed': int(count[1]), 'failed': 0})
     # 5. 이번 검증에 대응하는 소스·의존성·설정 파일의 SHA-256을 기록한다.
     # 해시는 파일 내용의 식별값으로, 나중에 파일 변경 여부를 비교할 수 있다.
     # 기존 기준 해시와 비교해 합격 여부를 판정하는 과정은 아니다.
