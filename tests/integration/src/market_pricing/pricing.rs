@@ -464,3 +464,73 @@ fn nav_policy_snapshot_and_missing_configuration() {
         .try_create_market(&radius_repo_types::MarketRequest::from(&params))
         .is_err());
 }
+
+#[test]
+fn margin_uses_unrounded_price_ratio() {
+    use radius_price_adapter::{OracleAsset, PriceData};
+    let f = F::oracle();
+    f.open();
+    let feed = MockFeedClient::new(&f.e, &feed_of(&f));
+    for (price, below) in [(95_685_000, false), (95_684_000, true)] {
+        feed.set(
+            &OracleAsset::Stellar(f.coll.clone()),
+            &Some(PriceData {
+                price,
+                timestamp: f.e.ledger().timestamp(),
+            }),
+        );
+        let status = f.market().liquidation_status(&f.a);
+        assert_eq!(status.due, 9090);
+        assert_eq!(status.collateral_value, 9568);
+        assert_eq!(status.liquidatable, below);
+        let health = f.market().position_health(&f.a);
+        assert_eq!(health.status, status);
+        assert_eq!(health.borrow_ltv, 9200);
+        assert!(!health.below_borrow_limit);
+        let tenths = price / 1000;
+        assert_eq!(
+            health.borrow_health_bps.unwrap().to_u128(),
+            Some((tenths * 9200 / 90900) as u128)
+        );
+        assert_eq!(
+            health.liquidation_health_bps.unwrap().to_u128(),
+            Some((tenths * 9500 / 90900) as u128)
+        );
+    }
+}
+
+// 지분 발행량 100,000, 하위 현금 91,000. 채권 9,000 중 담보로 회수 가능한 부분만 평가함
+#[test]
+fn pledged_shares_limit_receivables_to_lower_collateral() {
+    let f = F::wasm();
+    f.open();
+    let mut terms = f.market().config().params;
+    terms.collateral = f.lv.clone();
+    terms.collateral_market = Some(f.m.clone());
+    terms.grace_period = 0;
+    terms.liquidation_ltv = 0;
+    terms.lender = f.third.clone();
+    terms.borrow_ltv = 9100;
+    let (market, vault) = f.create(&terms);
+    LendingClient::new(&f.e, &vault).deposit(&20000, &f.third, &f.third, &f.third);
+    f.share_vault(&f.b, &f.lv);
+    let shares = 10000 * SHARE_SCALE;
+    RepoRouterClient::new(&f.e, &f.router).open(
+        &f.b,
+        &market,
+        &shares,
+        &shares,
+        &8900,
+        &terms.maturity,
+    );
+    let upper = radius_repo_market::RepoMarketClient::new(&f.e, &market);
+    let initial = upper.liquidation_status(&f.b);
+    assert_eq!(initial.collateral_value, 10000);
+    assert!(!initial.liquidatable);
+    token::StellarAssetClient::new(&f.e, &f.coll).clawback(&f.cv, &9000);
+    let after = upper.liquidation_status(&f.b);
+    assert_eq!(after.collateral_value, 9200);
+    assert!(after.liquidatable);
+    assert!(!upper.check_position(&f.b));
+    assert_eq!(after.due, initial.due);
+}
