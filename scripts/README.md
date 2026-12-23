@@ -139,9 +139,14 @@ node scripts/check_repo_feeds.mjs --network testnet --pair USDC/USD --max-age 86
 
 `node scripts/check_repo_feeds.mjs --network mainnet --max-age 86400`은 WTGXX·USDM1 SAC를 SEP-40 피드에서 읽기 전용으로 확인합니다. Reflector는 `--provider reflector --dataset stellar_dex`로 선택합니다. 미지원·누락은 종료 코드 2이며 자동 고정가 대체는 없습니다. 조회 결과는 `out/oracles/`에서 확인합니다.
 
-## V1 저장소 Keeper
+## 운영 자동화와 Keeper
 
-`storage_keeper.mjs`는 등록한 코드·인스턴스·persistent 키의 TTL을 점검하고 `--execute`에서 복원·연장합니다. [설정 및 실행 안내](../config/maintenance/README.md)를 참고하세요. `make test-storage-keeper`로 단위·대역 테스트를 실행합니다. 실제 전체 키 목록·비용 계정·주기 실행·알림 연결은 별도 운영 작업입니다.
+[Rust Keeper 실행 안내](../crates/keepers/README.md) · [TTL 설정과 복원 절차](../config/maintenance/README.md)
+
+- `radius-keepers storage`는 지정한 RPC에서 코드·인스턴스·영구 키의 TTL을 검사함
+- `radius-keepers fee`와 `radius-keepers liquidation`은 Standalone 마켓의 보류 수수료와 청산 가능 포지션을 확인함
+- 세 작업 모두 조회 전용이 기본임. `--execute`로 거래 제출을 허용하며 `--watch 60`으로 60초 간격의 반복 실행을 설정함
+- `make test-keepers`로 Rust 단위 테스트와 마켓 WASM 통합 테스트를 실행함
 
 [현재 구현·호출 흐름](../docs/protocol-implementation.ko.html) · [과거 Notion 사용 설명서](https://app.notion.com/p/40f0727039a6812395fce0d9957973fb)
 

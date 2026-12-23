@@ -173,14 +173,23 @@ An exhausted allocation still requires full payment. The legacy market entry poi
 
 The standard build produces 13 protocol WASMs and a separate [legacy price adapter](contracts/price_adapter/) for regression tests. The [local NAV contract](mocks/local_nav/) is built separately for standalone deployments.
 
+## Keepers
+
+Build [the Rust keeper binary](crates/keepers/README.md) with `cargo build --locked -p radius-keepers`. Run one of three commands per process. All start in read-only mode. Use `--execute` to allow Stellar CLI submissions and `--watch SECONDS` to repeat a scan.
+
+| Command | Purpose | Network |
+|---|---|---|
+| `radius-keepers storage` | Check TTL, restore archived entries and extend storage | [Configured RPC and passphrase](config/maintenance/README.md) |
+| `radius-keepers fee` | Retry deferred fees after the recipient regains authorization | Standalone |
+| `radius-keepers liquidation` | Preview and settle eligible positions within configured limits | Standalone |
+
 ## Build and test
 
-Install Rust through rustup, Stellar CLI 30.0.1, Make, Python 3, Node.js 22.23.4 or newer and npm. The [toolchain file](rust-toolchain.toml) selects Rust 1.91.1 and the `wasm32v1-none` target.
+Install Rust through rustup, Stellar CLI 30.0.1, Make and Python 3. The console also requires Node.js 22.23.4 or newer and npm. The [toolchain file](rust-toolchain.toml) selects Rust 1.91.1 and the `wasm32v1-none` target.
 
 ```bash
 git clone https://github.com/radiusxyz/radius-stellar.git
 cd radius-stellar
-npm ci
 ```
 
 Each contract has its own Cargo manifest. Fetch the test dependencies on a fresh checkout because the test runner uses Cargo's offline mode.
@@ -192,6 +201,9 @@ make build
 
 ```bash
 make test
+
+# Optional console checks
+npm ci
 npm run console:test
 ```
 

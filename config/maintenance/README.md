@@ -1,11 +1,11 @@
-# V1 저장소 유지보수
+# Storage Keeper · 원장 데이터 유지보수
 
 `instance`·`persistent` 데이터를 보존하고, TTL 연장 및 아카이브 복원으로 사용 가능한 상태를 유지합니다. 무한 TTL이나 비용·장애와 무관한 영구 가용성을 보장하는 기능은 아닙니다.
 
 ## 구현된 기능
 
 - ProtocolConfig의 `keep_alive(asset)`: 등록된 자산 정책·단계별 LTV와 instance TTL 연장. 관리자 승인 없이 호출 가능하며 값·설정 버전은 변경하지 않습니다.
-- `scripts/storage_keeper.mjs`: RPC로 TTL 조회 → 필요한 항목만 CLI로 복원/연장 → RPC 재확인.
+- [Rust Storage Keeper](../../crates/keepers/src/storage.rs)는 RPC로 TTL을 조회하고, 필요한 항목만 Stellar CLI로 복원·연장한 뒤 RPC로 결과를 확인함
 - 계약 인스턴스, WASM 코드, 명시한 persistent 키를 각각 관리합니다. 같은 코드/키는 중복 처리하지 않습니다.
 - 일부 항목 실패 시 다른 항목을 계속 처리하고 종료 코드 1 및 JSON 보고서를 남깁니다.
 - 기본은 읽기 전용입니다. `--execute`에서만 트랜잭션과 비용이 발생합니다.
@@ -34,25 +34,27 @@ RPC에 없는 항목은 아카이브/삭제/오타를 조회만으로 구별할 
 
 ## 실행
 
-프로젝트 루트에서 실행합니다. Node 의존성(`npm ci`)과 Stellar CLI가 필요합니다.
+저장소 루트에서 [통합 Rust 바이너리](../../crates/keepers/README.md)를 빌드함. 기존 JSON 설정과 CLI 키 별칭을 유지하고 실행 명령을 교체함. 조회는 Rust로 직접 수행하며 실제 거래 제출에 Stellar CLI가 필요함
 
 ```sh
+cargo build --release --locked -p radius-keepers
+
 # 읽기 전용 점검. 복원/연장이 필요하면 종료 코드 1
-node scripts/storage_keeper.mjs config/maintenance/storage-keeper.json
+target/release/radius-keepers storage config/maintenance/storage-keeper.json
 
 # CLI에 등록된 전용 비용 지급 계정의 별칭만 지정. 관리자 키는 필요하지 않음
 export KEEPER_SOURCE=storage-keeper
-node scripts/storage_keeper.mjs config/maintenance/storage-keeper.json --execute
+target/release/radius-keepers storage config/maintenance/storage-keeper.json --execute
 ```
 
 실제 배포 주소·키 목록·비용 지급 계정이 아직 설정되지 않았으므로 저장소 변경만으로 운영 Keeper가 시작되지는 않습니다. 위 명령의 성공과 잔액을 확인한 뒤 상시 실행 서버에서 주기 실행을 설정합니다. 네트워크 최대 TTL은 배포 대상의 현재 설정으로 확인합니다.
 
 ## 주기 실행과 장애 대응
 
-예: cron에서 6시간마다 실행합니다. 아래 경로와 계정 별칭을 실제 값으로 바꾸고, cron의 PATH에 `node`와 `stellar` 경로를 포함해야 합니다. 이 파일은 스케줄을 자동 설치하지 않습니다.
+6시간마다 실행하려면 아래 cron 예시 또는 `--execute --watch 21600` 중 하나를 사용함. cron의 PATH에 `stellar` 경로가 필요함. 설정은 시작 시 읽으며 조치가 필요하거나 실패하면 반복을 중단함
 
 ```cron
-0 */6 * * * cd /ABSOLUTE/PATH/radius-stellar && KEEPER_SOURCE=storage-keeper /ABSOLUTE/PATH/node scripts/storage_keeper.mjs config/maintenance/storage-keeper.json --execute >> /ABSOLUTE/PATH/storage-keeper.log 2>&1
+0 */6 * * * cd /ABSOLUTE/PATH/radius-stellar && KEEPER_SOURCE=storage-keeper target/release/radius-keepers storage config/maintenance/storage-keeper.json --execute >> /ABSOLUTE/PATH/storage-keeper.log 2>&1
 ```
 
 - 설정 파일 옆 `.status.json`의 `ok`, `checked_at`을 감시합니다. 실패뿐 아니라 보고서 갱신이 주기 이상 중단된 경우도 운영 알림 대상으로 연결합니다. 외부 알림 서비스 연결은 별도입니다.
@@ -68,4 +70,4 @@ make test-storage-keeper
 make protocol-test
 ```
 
-Rust 테스트는 TTL보다 긴 기간 동안 반복 유지 호출 후 값·버전이 보존되는지 검사합니다. 실제 WASM 테스트도 같은 유지 경로를 실행합니다. Node 테스트는 RPC/CLI 대역으로 복원 순서·연장·재검증·일부 실패·네트워크 불일치를 검사합니다. **공개 네트워크에서 실제 아카이브를 만든 뒤 복원하는 운영 검증은 아직 실행하지 않았습니다.**
+Rust 테스트는 TTL보다 긴 기간 동안 반복 유지 호출 후 값·버전이 보존되는지 검사합니다. 실제 WASM 테스트도 같은 유지 경로를 실행합니다. [Rust Keeper 테스트](../../crates/keepers/src/storage/tests.rs)는 RPC·CLI 대역으로 복원 순서, 연장, 재검증, 일부 실패와 네트워크 불일치를 검사함 **공개 네트워크에서 실제 아카이브를 만든 뒤 복원하는 운영 검증은 아직 실행하지 않았습니다.**
