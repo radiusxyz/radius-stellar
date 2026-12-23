@@ -1,6 +1,6 @@
 # RepoMarket
 
-P1·P2, 현재 발생 채무와 만기 이후 전액 상환을 관리합니다. Vault에 지급·정산을 요청하며 담보 청산 실행은 보류합니다.
+P1·P2, 현재 발생 채무와 만기 이후 전액 상환을 관리합니다. 담보 청산은 등록된 RepoRouter를 거쳐 실행함
 
 [구현 구조 HTML](../../docs/protocol-implementation.ko.html) · [전체 검증](../../out/protocol-verification/protocol-validation.json)
 
@@ -11,7 +11,7 @@ P1·P2, 현재 발생 채무와 만기 이후 전액 상환을 관리합니다. 
 - `check_position(holder)`
 - `check_account_status(holder)` — 채무가 없으면 가격 조회 없이 통과
 - `check_margin(holder)`
-- `liquidate(holder, liquidator, recipient, amount, claimant)`
+- `position_health(holder)`, `preview_liquidation(request)`, `settle_direct(request)`
 - `debtOf(account), position(account)`
 - `isMatured()` — 현재 시각이 만기 이상인지 조회
 - `navAboveFloor()` — 저장된 기초 NAV 정책의 현재 충족 여부 조회
@@ -50,7 +50,7 @@ make protocol-test
 - `liquidation_status(holder)`는 P2, 현재 할당의 현금 가치, LTV와 LLTV, 청산 대상 여부를 반환함
 - 판정은 `P2 × 10,000 > 담보 가치 × liquidation_ltv`를 사용함. 동률은 초과에 포함하지 않으며 표시용 LTV만 1bp 단위로 올림함
 - 채무가 없으면 대상에서 제외함. 채무가 있는데 할당량이 0이면 LTV는 정의되지 않고 청산 대상이 됨. 양수 할당의 가격을 확인할 수 없으면 판정을 보류함
-- `liquidate`, `settle_exhausted`는 `LiquidationNotSupported`로 거절하며 자산을 이동하지 않습니다. Ethereum의 현재 청산 precheck는 빈 stub이며 별도 부도 상태를 추가할 근거로 사용하지 않습니다.
+- [직접 청산](../../tests/integration/src/liquidation/README.md)은 Router 승인과 청산자 승인을 함께 검사함. 기존 `liquidate` 및 `settle_exhausted` 호출은 계속 거절함
 - MarketParams에 `liquidation_ltv`·`grace_period`, MarketTerms에 `lender_priority_period`·`liquidation_discount_bps` 추가, MarketConfig.controller와 Position.default_at 제거로 ABI·저장 구조가 변경되었습니다. 기존 배포를 자동 업그레이드하지 않고 새 계약을 배포해야 합니다.
 
 ## 공개 마켓의 차입자 고정
@@ -82,10 +82,10 @@ LV 총자산 평가는 자체 원금·가중 개시 시각으로 현재 발생 �
 
 ## 상환(Repay)
 
-`repay(account, payer) -> i128`: 누구나 만기 이후 account의 잔여 약정 채무 전액을 payer 자금으로 납부합니다.
+Ethereum [repo-market v0.0.2](https://github.com/radiusxyz/repo-market/blob/v0.0.2/src/market/Market.sol#L325-L335)와 동일하게 만기 정각부터 전액 상환만 허용함. `repay(account, payer)`는 납부자 승인으로 약정액 P2를 정산하며 제3자도 납부할 수 있음
 
 - **Ethereum과 차이**: 현재 비교 기준 `07dd265`의 `repay(account)`는 `_msgSender()`로 납부자를 확인합니다. Stellar는 `payer` 주소를 명시하고 `payer.require_auth()`로 승인합니다. 차입자 account의 승인은 필요 없습니다.
-- 압류 진행 중에는 `SeizureInProgress`로 거부합니다. 현재 청산 실행은 미지원이며 향후 청산 경로에서 압류 상태의 시작·종료를 연결해야 합니다.
+- 상환과 청산은 먼저 성공한 거래가 포지션을 삭제하므로 두 번째 거래는 채무를 다시 정산할 수 없음
 - 만기 이전은 `NotMatured`, 채무가 없으면 `NoDebt`로 거부합니다.
 - 금액 인자가 없고 부분 상환은 지원하지 않습니다.
 - Registry 자격·NAV 검사를 하지 않습니다. 단, 현금 토큰 자체의 송금 제한은 우회하지 않습니다.
@@ -101,8 +101,7 @@ LV 총자산 평가는 자체 원금·가중 개시 시각으로 현재 발생 �
 ## Future TODO
 
 
-- [ ] 청산 구현 시 압류 상태의 시작·종료 및 상환 차단을 실제 청산 경로와 연결.
-- [ ] `repay_accrued` / `repay_accrued_at`: 조기 상환의 이자 할인·대여자 합의·시각 고정 정책 설계. 현재 공개 API에서 제외합니다.
+- [ ] 중도 상환 도입 여부는 향후 검토함. 도입 시 대여자 공동 승인과 발생 이자 정산 기준 시각을 결정함. 현재 만기 전에는 공동 승인 여부와 관계없이 상환을 거절함
 
 ## 건전성 경계
 

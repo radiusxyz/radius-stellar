@@ -98,7 +98,7 @@ The [creation request](crates/repo_types/src/lib.rs) has eleven fields. `MarketF
 
 ### Borrow limit and NAV
 
-A draw succeeds only if the **debt due at maturity** is strictly below the borrow limit. The market compares integer amounts in the lending asset's smallest unit, with LTV in basis points.
+A draw succeeds only if the **debt due at maturity** is strictly below the borrow limit. The market keeps the price ratio through the comparison, with LTV in basis points.
 
 ```text
 debt_due × 10,000 < quoted_collateral_value × borrow_ltv_bps
@@ -106,7 +106,7 @@ debt_due × 10,000 < quoted_collateral_value × borrow_ltv_bps
 
 For example, the local adapter values 1,000 mock WTGXX at 1,000 mock USDC. At 92% LTV, the limit is 920 USDC. A 900 USDC draw at 6% APR for 30 days on ACT/360 owes 904.50 USDC at maturity and passes this check. A debt of exactly 920 USDC fails.
 
-- **Valuation.** The default adapter converts listed base assets at 1:1 after adjusting for decimals. For pledged lending shares it calls the immediately lower vault's `convert_to_assets`.
+- **Valuation.** The default adapter converts listed base assets at 1:1 after adjusting for decimals. For pledged shares, the market adds available cash to the smaller of the lower market’s net accrued receivable and collateral value. It applies the vault’s virtual asset and share offsets before valuing the pledged fraction.
 - **NAV floor.** Cash deposits, share mints and every draw require a positive NAV at or above the configured floor. A missing or stale feed blocks entry. The local deployment uses `LocalNav`. The Testnet console expects a compatible on-chain USD feed.
 - **Source changes.** The owner can propose a source, wait for the configured delay, approve it and activate it. All markets using that `NavOracle` then read the new source while retaining their own floor.
 
@@ -148,9 +148,13 @@ A wallet marked Approved in WisdomTree Connect does not establish either on-chai
 - A failed market evaluation returns an unavailable entry in the router report. Retry with `assess_vault` after prices recover or if the vault was already synced. An empty report from `sync_and_assess` means no new allocation loss triggered a check.
 - The [two-market test](tests/integration/src/vault_connector/clawback.rs) covers separate thresholds, debt preservation and full collateral loss.
 
-**Liquidation execution remains unavailable.** A collateral shortfall can block another draw. The borrower can still add collateral through `RepoRouter.top_up`. If maturity passes without repayment, the debt remains outstanding and the pledged shares stay locked.
+**Direct liquidation runs through the router.** The administrator can set a base collateral LLTV cap. The lender chooses a fixed threshold within that cap and the discount limit. New re-pledge markets must inherit the threshold and meet the current cap. Existing markets retain their terms.
 
-`liquidation_threshold(holder)` returns the market’s LLTV. `liquidate` and `settle_exhausted` return `LiquidationNotSupported`. The [liquidation roadmap](https://github.com/radiusxyz/radius-stellar/issues/67) tracks margin breaches, overdue loans and the planned Fission integration boundary.
+1. Read `RepoMarket.position_health(holder)` for both limits and health factors. Use `RepoRouter.preview_liquidation(market, request)` to estimate payment and seizure.
+2. The liquidator authorizes `RepoRouter.liquidate(market, request)` with a recipient, maximum cash, maximum shares and minimum collateral receipt. The router verifies the market and the market recalculates the quote. Margin breaches bypass lender priority. For nonpayment, the lender can act after the grace period and eligible third parties after the priority period.
+3. Withdraw available lower-vault cash first. Cover the balance with current-market shares and cash. Transfer collateral only up to the allocation, release the remainder and close the position atomically. A failed fee transfer becomes a deferred fee.
+
+An exhausted allocation still requires full payment. The legacy market entry points `liquidate` and `settle_exhausted` remain disabled. See the [local settlement tests and accounting examples](tests/integration/src/liquidation/README.md). These changes require a fresh deployment.
 
 ## Contracts
 
@@ -288,6 +292,7 @@ profile=profiles/stellar-testnet.yaml
 
 ## Documentation
 
+- [Interactive implementation status and transaction flows](docs/visualizations/radius-stellar-browser.html#status) (Korean, open locally)
 - [Implementation report](docs/protocol-implementation.ko.html) · [Technical architecture](docs/repo-infra-on-stellar-technical-architecture.ko.html) · [Stellar asset concepts](docs/stellar-sac-concepts.ko.html) (Korean, open locally)
 - [Vault authorization](docs/vault-authorization.md) · [Deployment and maintenance scripts](scripts/README.md)
 - [Original design and processing flows](https://carpal-coin-287.notion.site/Stellar-v0-0-1-4210727039a6806084a8e902dfc6b1a8) · [Deployment walkthrough](https://app.notion.com/p/40f0727039a6812395fce0d9957973fb) · [Maturity and liquidation roadmap](https://github.com/radiusxyz/radius-stellar/issues/63)

@@ -76,3 +76,10 @@ make protocol-test
 6. 이미 잔액을 동기화했거나 가격이 복구된 경우 `assess_vault(holder, collateral)`로 현재 할당 전체를 다시 평가함
 
 [두 대여자의 LLTV 비교](../../tests/integration/src/vault_connector/clawback.rs#L57) · [10개 마켓 평가](../../tests/integration/src/vault_connector/limits.rs#L7)
+
+## 직접 청산
+
+- `preview_liquidation(market, request)`로 가격·자격·납부액을 조회함
+- `liquidate(market, request)`에서 청산자 승인을 받고 등록 주소와 납부 조건을 다시 확인함
+- 신규 차입 중지와 독립적으로 실행함. 청산은 단일 호출이며 기존 `batch`에 추가하지 않음
+- [서명 한도, 환산식 및 검증 결과](../../tests/integration/src/liquidation/README.md)
