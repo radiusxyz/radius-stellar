@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | `make build` / `make protocol-build` | `build_protocol.sh`: 현재 프로토콜 WASM을 `artifacts/`에 빌드 | 없음 |
 | `bash scripts/DEPLOY_LOCAL.sh` | Sandbox가 시작한 로컬 원장에서 Stellar CLI로 계정·모의 자산·계약·정책을 설정하고 v2 `state.json`을 저장함 | 로컬 전용 |
+| `bash scripts/DEPLOY_TESTNET.sh` | Sandbox가 전달한 배포자 키로 Testnet에 모의 자산·계약·정책을 배포하고 v2 `state.json`을 저장함 | Testnet |
 | `make test` / `make protocol-test` | `verify_protocol.py`: 빌드·테스트·증빙 JSON·HTML 생성 | 없음 |
 | `make protocol-report` | `render_protocol_html.py`: 마지막 증빙으로 HTML 재생성 | 없음 |
 | `python3 scripts/oracle_profiles.py validate --network testnet` | Testnet 오라클 카탈로그 설정 검사 | 없음 |
@@ -22,6 +23,14 @@
 - Sandbox는 `STELLAR_SANDBOX_NETWORK=stellar-local`, `STELLAR_LOCAL_RUNTIME`과 배포 결과의 절대 경로 `STELLAR_LOCAL_STATE_PATH`를 전달함
 - 스크립트는 `http://127.0.0.1:8000/rpc`의 독립 원장을 확인하고 `scripts/local_nav`를 빌드함. 기존 계정과 호환되는 개발용 키로 USDC·USDM1·WTGXX를 발행하고 계약 초기화와 정책 등록을 수행함
 - `steps.json`에 각 거래 진행 상태를 기록함. 중단 후 같은 프로필에서 `start`를 다시 실행하면 이전 거래를 확인하고 이어서 진행함. 완료 시 Sandbox가 `state.json`의 주소를 읽어 배포를 검증함
+
+## Sandbox Testnet 배포
+
+- `repo-market-sandbox`에서 `--profile profiles/stellar-testnet.yaml deploy`를 실행하면 Sandbox가 `DEPLOY_TESTNET.sh`를 호출하고 공개 주소록을 `deployments/stellar-testnet.json`에 기록함
+- 배포 단계와 정책은 로컬과 같으며 `deploy_steps.sh`를 함께 사용함. 배포자가 USDC·USDM1·WTGXX 모의 자산을 발행함
+- Sandbox는 `STELLAR_DEPLOYER_KEY`, `STELLAR_DEPLOYMENT_STATE_PATH`, `STELLAR_TESTNET_RPC_URL`을 전달함. 비밀키는 환경 변수로만 받고 출력과 `state.json`에 남기지 않음
+- 중단 후 다시 실행하면 이어서 진행함. 계약 WASM이 바뀌면 새 주소에 배포하고 자산은 그대로 사용함
+- `--fund G...`는 해당 계정에 모의 자산을 각 10,000씩 보내고 WTGXX 담보 사용을 승인함. 지갑에 세 자산의 신뢰선이 먼저 있어야 함
 
 ## 현재 만기 정책과 배포 전환
 
@@ -153,7 +162,7 @@ node scripts/check_repo_feeds.mjs --network testnet --pair USDC/USD --max-age 86
 ## Stellar Testnet assets
 
 - `config/assets/repo-wisdomtree-sandbox.json`에서 Circle USDC와 프런트엔드의 USDM1을 현금 자산으로, WisdomTree Sandbox WTGXX를 담보로 사용함
-- 기존 `out/wtgxx-sandbox-kyc/deployment/state.json`과 동일한 경로를 sandbox의 `chain.state_path` 및 frontend의 `STELLAR_TESTNET_STATE_PATH`로 지정함
+- 이 배포를 프론트에서 조회하려면 `out/wtgxx-sandbox-kyc/deployment/state.json` 경로를 frontend의 `STELLAR_TESTNET_STATE_PATH`로 지정함
 - 프런트엔드의 `STELLAR_TESTNET_USDM1_ISSUER`를 자산 프로필의 `usdm1.issuer`와 일치시킴
 - 배포 명령은 기존 KYC 배포를 보유한 환경에서만 사용함. 신규 환경은 검증할 Testnet 주소록을 먼저 준비함
 
