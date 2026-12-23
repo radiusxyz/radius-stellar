@@ -2257,7 +2257,7 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
   // T2의 상태는 각 검증 기준에만 적용함. GitHub 이슈의 상태와 별도로 관리함
   const t2Milestones={
     3:{66:'만기 전액 상환',68:'금리 정밀도',72:'대리인 권한',79:'차입 마감',80:'NAV와 자격 정책',81:'보류 수수료',82:'잔여 자산 회수',83:'USDM1 환산',84:'만기 조회·검증'},
-    4:{67:'청산 계획',85:'LLTV·기한',86:'가격·청구권',87:'실행 권한',88:'현금 정산',89:'재담보 정산',90:'Fission',91:'손실·수수료',92:'Testnet 청산'}
+    4:{67:'청산 계획',85:'LLTV·기한',86:'가격·청구권',87:'실행 권한',88:'현금 정산',89:'재담보 정산',91:'손실·수수료',92:'Testnet 청산'}
   }
   const t2Labels={ok:'확인',partial:'부분 확인',diff:'설계 차이',todo:'남은 작업'}
   const t2Groups=[
@@ -2544,7 +2544,7 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
     const numbers=Object.keys(t2Milestones[v]).map(Number)
     const linked=numbers.filter(n=>t2Cases.some(row=>row[3].includes(n)))
     return '<div><strong>'+t2Milestone(v)+(v===3?'　만기·가격·정책':'　청산·손실·Testnet')+'</strong><div class="t1-links">'+linked.map(t2Issue).join('')+'</div></div>'
-  }).join('')+'<div><b>별도 범위</b>　'+t2Issue(89)+'는 트랜치 3으로 분리함. '+t2Issue(90)+'은 이번 작업에서 제외함</div>'
+  }).join('')+'<div><b>별도 범위</b>　'+t2Issue(89)+'는 트랜치 3으로 분리함</div>'
   function setTranche(second){
     if(second&&t2Panel.hidden)showT2Stage(t1Scene||'loan')
     if(!second&&firstTranche.hidden)showTranche(t2Filter)
