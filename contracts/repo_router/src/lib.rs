@@ -71,7 +71,13 @@ fn batch_config(e: &Env, market: &Address, holder: &Address) -> (MarketConfig, A
         e,
         c.market_factory == factory
             && c.params.collateral == record.collateral
-            && c.router == e.current_contract_address(),
+            && c.router == e.current_contract_address()
+            && c.registry == addr(e, Key::Registry)
+            && c.vault_factory == addr(e, Key::VaultFactory)
+            && c.lending_vault == record.lending_vault
+            && c.params.asset == record.cash
+            && c.depth == record.depth
+            && c.params.maturity == record.maturity,
         Error::UnknownMarket,
     );
     let v = VaultFactoryClient::new(e, &addr(e, Key::VaultFactory))
@@ -133,8 +139,15 @@ fn assess(e: &Env, holder: &Address, vault: &Address) -> Map<Address, Option<Liq
 
 #[contract]
 pub struct RepoRouter;
+
+// 개설 중지와 무관하게 등록된 마켓만 정산함. 납부자 서명에 마켓과 모든 한도를 포함함
 #[contractimpl]
 impl RepoRouter {
+    pub fn liquidate(e: Env, market: Address, request: LiquidationRequest) -> LiquidationQuote {
+        request.liquidator.require_auth();
+        batch_config(&e, &market, &request.holder);
+        MarketClient::new(&e, &market).settle_direct(&request)
+    }
     // 호출할 MarketFactory·Registry·VaultFactory 주소를 고정한다.
     pub fn __constructor(e: Env, factory: Address, registry: Address, vault_factory: Address) {
         e.storage().instance().set(&Key::Factory, &factory);
@@ -143,6 +156,15 @@ impl RepoRouter {
             .instance()
             .set(&Key::VaultFactory, &vault_factory);
         bump(&e);
+    }
+    // 청산과 상환은 신규 차입 중지와 분리하여 마켓·볼트 연결만 검사함
+    pub fn preview_liquidation(
+        e: Env,
+        market: Address,
+        request: LiquidationRequest,
+    ) -> LiquidationQuote {
+        batch_config(&e, &market, &request.holder);
+        MarketClient::new(&e, &market).preview_liquidation(&request)
     }
     pub fn router_links(e: Env) -> RouterLinks {
         RouterLinks {

@@ -602,6 +602,24 @@ impl CollateralVault {
             );
         }
     }
+    // 하위 LV의 현금은 현재 마켓 LV로 직접 수령함. 소각한 지분은 해당 마켓 할당에서만 차감함
+    pub fn collect_lower(env: Env, market: Address, recipient: Address, cash: i128, spent: i128) {
+        positive(&env, cash);
+        positive(&env, spent);
+        market_auth(&env, &market);
+        let owner = env.current_contract_address();
+        if Self::asset_config(env.clone()).kind != AssetKind::LendingShare || recipient == owner {
+            panic_with_error!(&env, Error::InvalidRecipient);
+        }
+        let state = debit_allocation(env.clone(), market.clone(), spent);
+        let lv = LowerVaultClient::new(&env, &Self::asset(env.clone()));
+        if lv.withdraw(&cash, &recipient, &owner, &owner) != spent {
+            panic_with_error!(&env, Error::TransferMismatch);
+        }
+        check_total(&env, state.total);
+        write(&env, &state);
+        movement(&env, "lower_cash", Some(market), Some(recipient), spent);
+    }
     // 해당 시장의 승인으로 그 배정분 한도에서 수령자에게 실제 토큰을 전송한다. 다른 시장 담보는 건드리지 않는다.
     pub fn seize(env: Env, market: Address, recipient: Address, amount: i128) {
         positive(&env, amount);
@@ -616,33 +634,43 @@ impl CollateralVault {
         {
             panic_with_error!(&env, Error::InvalidRecipient);
         }
-        let (mut state, _, _) = sync(&env);
-        let i = market_index(&state, &market)
-            .unwrap_or_else(|| panic_with_error!(&env, Error::InsufficientAllocation));
-        let mut a = state.allocations.get(i).unwrap();
-        let burned = shares(&env, &state, amount, true);
-        if burned > a.amount {
-            panic_with_error!(&env, Error::InsufficientAllocation);
-        }
-        a.amount -= burned;
-        if a.amount == 0 {
-            state.allocations.remove(i);
-        } else {
-            state.allocations.set(i, a);
-        }
-        state.total -= amount;
-        state.supply -= burned;
-        ShareBurned {
-            owner: Self::owner(env.clone()),
-            assets: amount,
-            shares: burned,
-        }
-        .publish(&env);
+        let state = debit_allocation(env.clone(), market.clone(), amount);
         transfer_out(&env, &recipient, amount);
         check_total(&env, state.total);
         write(&env, &state);
         movement(&env, "seized", Some(market), Some(recipient), amount);
     }
+}
+
+#[contractclient(name = "LowerVaultClient")]
+pub trait LowerVault {
+    fn withdraw(e: Env, amount: i128, receiver: Address, owner: Address, operator: Address)
+        -> i128;
+}
+fn debit_allocation(env: Env, market: Address, amount: i128) -> Accounting {
+    let (mut state, _, _) = sync(&env);
+    let i = market_index(&state, &market)
+        .unwrap_or_else(|| panic_with_error!(&env, Error::InsufficientAllocation));
+    let mut a = state.allocations.get(i).unwrap();
+    let burned = shares(&env, &state, amount, true);
+    if burned > a.amount {
+        panic_with_error!(&env, Error::InsufficientAllocation);
+    }
+    a.amount -= burned;
+    if a.amount == 0 {
+        state.allocations.remove(i);
+    } else {
+        state.allocations.set(i, a);
+    }
+    state.total -= amount;
+    state.supply -= burned;
+    ShareBurned {
+        owner: CollateralVault::owner(env.clone()),
+        assets: amount,
+        shares: burned,
+    }
+    .publish(&env);
+    state
 }
 
 #[cfg(test)]

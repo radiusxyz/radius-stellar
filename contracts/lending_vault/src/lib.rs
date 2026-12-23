@@ -1,5 +1,8 @@
 #![no_std]
-use radius_repo_types::{LendingTerms, NavClient, NavPolicy, TTL_EXTEND, TTL_THRESHOLD};
+use radius_repo_types::{
+    LendingTerms, LiquidationQuote, LiquidationRequest, NavClient, NavPolicy, TTL_EXTEND,
+    TTL_THRESHOLD,
+};
 
 // 시장별 현금을 보관하고 대여자의 청구권을 지분 토큰으로 표현한다.
 // 지분 가격은 내부 현금 + 현재 발생 채무 - 미정산 이자 수수료로 계산한다. 직접 기부는 장부에 포함하지 않는다.
@@ -71,7 +74,7 @@ struct Accrual {
     principal: i128,
     principal_times_start: U256,
 }
-const VIRTUAL_SHARES: i128 = 1_000_000;
+use radius_repo_types::VIRTUAL_SHARES;
 
 #[contractevent]
 pub struct DebtChanged {
@@ -516,6 +519,40 @@ impl LendingVault {
             panic_with_error!(&e, Error::TransferMismatch)
         }
     }
+    // 전액 정산 직후의 순자산으로 지분 납부액을 계산함. 담보 볼트에 잠긴 지분은 지갑 잔고에 포함되지 않음
+    pub fn preview_liquidation_payment(
+        e: Env,
+        payer: Address,
+        amount: i128,
+        max_shares: i128,
+    ) -> (i128, i128) {
+        nonnegative(&e, amount);
+        nonnegative(&e, max_shares);
+        if amount == 0 || max_shares == 0 {
+            return (0, 0);
+        }
+        let principal = accrual(&e, &Key::Accrual).principal;
+        let due = debt(&e);
+        let fee = ratio(
+            &e,
+            due - principal,
+            Self::terms(e.clone()).fee_bps as i128,
+            10000,
+            false,
+        );
+        let net = add(&e, cash(&e), due - fee);
+        let shares = add(&e, TotalSupply::total_supply(&e), VIRTUAL_SHARES);
+        let pay = amount.min(net);
+        let burn = ratio(&e, pay, shares, add(&e, net, 1), true)
+            .min(max_shares)
+            .min(Base::balance(&e, &payer));
+        let value = ratio(&e, burn, add(&e, net, 1), shares, false).min(pay);
+        if value == 0 {
+            (0, 0)
+        } else {
+            (burn, value)
+        }
+    }
     // 만기 전액 상환만 수납한다. Market 역호출 없이 해당 원금·가중시각을 전체 장부에서 제거한다.
     pub fn settle(e: Env, holder: Address, payer: Address, paid: i128, remaining: i128) {
         addr(&e, Key::Market).require_auth();
@@ -531,20 +568,6 @@ impl LendingVault {
         {
             panic_with_error!(&e, Error::InvalidSettlement)
         }
-        let key = Key::HolderAccrual(holder.clone());
-        let position = accrual(&e, &key);
-        let mut total = accrual(&e, &Key::Accrual);
-        if total.principal < position.principal
-            || total.principal_times_start < position.principal_times_start
-        {
-            panic_with_error!(&e, Error::AccountingMismatch);
-        }
-        total.principal -= position.principal;
-        total.principal_times_start = total
-            .principal_times_start
-            .sub(&position.principal_times_start);
-        let next_cash = add(&e, cash(&e), paid);
-        let _ = add(&e, add(&e, next_cash, debt(&e) - old), 1);
         payer.require_auth();
         let before = actual_cash(&e);
         token::Client::new(&e, &Vault::query_asset(&e)).transfer(
@@ -555,10 +578,78 @@ impl LendingVault {
         if actual_cash(&e) != add(&e, before, paid) {
             panic_with_error!(&e, Error::TransferMismatch)
         }
-        set_cash(&e, next_cash);
-        set_accrual(&e, &Key::Accrual, &total);
+        Self::close_debt(&e, holder, old, paid);
+    }
+
+    // 전용 마켓만 호출할 수 있음. 기존 settle의 만기 검사와 분리함
+    pub fn settle_direct(
+        e: Env,
+        request: LiquidationRequest,
+        quote: LiquidationQuote,
+        prior_cash: i128,
+    ) {
+        addr(&e, Key::Market).require_auth();
+        let payer = &request.liquidator;
+        let old = Self::position_due(e.clone(), request.holder.clone());
+        if old <= 0
+            || old != debt(&e)
+            || quote.due != old
+            || quote.lower_cash < 0
+            || quote.lower_cash > old
+            || quote.cash < 0
+            || quote.cash > request.max_cash
+            || *payer == e.current_contract_address()
+            || actual_cash(&e) != add(&e, prior_cash, quote.lower_cash)
+        {
+            panic_with_error!(&e, Error::InvalidSettlement);
+        }
+        let rest = old - quote.lower_cash;
+        let (burn, credit) =
+            Self::preview_liquidation_payment(e.clone(), payer.clone(), rest, request.max_shares);
+        if (burn, credit) != (quote.shares_burned, quote.share_payment)
+            || quote.cash != rest - credit
+        {
+            panic_with_error!(&e, Error::AccountingMismatch);
+        }
+        if burn > 0 {
+            // OZ burn이 동일한 호출 범위에서 지분 소유자 승인을 직접 요구함
+            TotalSupply::burn(&e, payer, burn);
+        } else {
+            payer.require_auth();
+        }
+        if quote.cash > 0 {
+            token::Client::new(&e, &Vault::query_asset(&e)).transfer(
+                payer,
+                &e.current_contract_address(),
+                &quote.cash,
+            );
+        }
+        let received = old - credit;
+        if actual_cash(&e) != add(&e, prior_cash, received) {
+            panic_with_error!(&e, Error::TransferMismatch);
+        }
+        Self::close_debt(&e, request.holder, old, received);
+    }
+
+    fn close_debt(e: &Env, holder: Address, old: i128, paid: i128) {
+        let key = Key::HolderAccrual(holder.clone());
+        let position = accrual(e, &key);
+        let mut total = accrual(e, &Key::Accrual);
+        if total.principal < position.principal
+            || total.principal_times_start < position.principal_times_start
+        {
+            panic_with_error!(e, Error::AccountingMismatch);
+        }
+        total.principal -= position.principal;
+        total.principal_times_start = total
+            .principal_times_start
+            .sub(&position.principal_times_start);
+        let next_cash = add(e, cash(&e), paid);
+        let _ = add(e, add(e, next_cash, debt(&e) - old), 1);
+        set_cash(e, next_cash);
+        set_accrual(e, &Key::Accrual, &total);
         e.storage().persistent().remove(&key);
-        put_debt(&e, &holder, old, 0, paid);
+        put_debt(e, &holder, old, 0, paid);
     }
     // 고정 Market이 계산한 상환 수수료를 대여자 현금에서 떼어 전송한다. Market을 재호출하지 않는다.
     // 수령자 trustline 해제 등으로 전송이 실패해도 상환을 막지 않도록 수수료를 보류 장부로 옮긴다.

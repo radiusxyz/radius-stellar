@@ -11,7 +11,8 @@ test('고정 어댑터 WASM의 배포 인자와 외부 인터페이스는 고정
  const spec=await S.contract.Spec.fromWasm(await readFile(new URL('../../artifacts/radius_fixed_price_adapter.wasm',import.meta.url)));
  const factory=S.Keypair.random().publicKey(),asset=S.Keypair.random().publicKey();
  assert.equal(spec.funcArgsToScVals('__constructor',{config:{factory,assets:[asset]}}).length,1);
- assert.deepEqual(spec.funcs().map(f=>f.name().toString()).sort(),['__constructor','amount_for_value','config','quote']);
+ assert.deepEqual(spec.funcs().map(f=>f.name().toString()).sort(),['__constructor','amount_for_value','base_ratio','config','quote']);
+ assert.equal(spec.funcArgsToScVals('base_ratio',{asset,cash:factory}).length,2);
 });
 test('수량은 부동소수점 손실 없이 최소 단위로 변환한다',()=>{assert.equal(units('90.9'),909000000n);assert.equal(units('0.0000001'),1n);for(const x of ['0','-1','NaN','1e3','0.00000001',' 1'])assert.throws(()=>units(x));});
 test('예상 주소는 소유자와 salt에 따라 결정적이다',()=>{const a=S.Keypair.random().publicKey(),b=S.Keypair.random().publicKey(),salt=Buffer.alloc(32,1);assert.equal(predictAddress(a,salt),predictAddress(a,salt));assert.notEqual(predictAddress(a,salt),predictAddress(b,salt));assert.ok(S.StrKey.isValidContract(predictAddress(a,salt)));});

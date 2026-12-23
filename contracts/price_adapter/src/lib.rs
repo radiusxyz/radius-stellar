@@ -322,6 +322,24 @@ impl PriceAdapter {
         config(&e)
     }
     // 담보 수량을 현금 자산의 최소 단위로 환산한다. 지분은 기초 현금으로 먼저 환산한다.
+    // 기초 SAC와 현금 SAC의 소수 자릿수는 모두 7자리임
+    pub fn base_ratio(e: Env, asset: Address, cash: Address) -> (i128, i128) {
+        let c = config(&e);
+        check(
+            &e,
+            asset.executable() == Some(Executable::StellarAsset)
+                && cash.executable() == Some(Executable::StellarAsset),
+            Error::InvalidConfig,
+        );
+        let from = price(&e, &c, &asset);
+        let to = if asset == cash {
+            from
+        } else {
+            price(&e, &c, &cash)
+        };
+        (from, to)
+    }
+
     pub fn quote(e: Env, asset: Address, cash: Address, amount: i128) -> i128 {
         require(
             &e,

@@ -182,6 +182,22 @@ impl MarketTerms {
     }
 }
 
+// 7자리 현금과 13자리 지분의 가상 유동성. 대여 볼트와 담보 평가가 같은 값을 사용함
+pub const VIRTUAL_SHARES: i128 = 1_000_000;
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PositionHealth {
+    pub status: LiquidationStatus,
+    pub value_num: U256,
+    pub value_den: U256,
+    pub borrow_ltv: u32,
+    pub below_borrow_limit: bool,
+    // 담보 가치 × 한도(bps) ÷ P2. 10,000이 경계이며 표시용으로만 내림함
+    pub borrow_health_bps: Option<U256>,
+    pub liquidation_health_bps: Option<U256>,
+}
+
 // 개별 마켓의 P2 기준 평가. 무담보 상태의 비율은 정의되지 않음
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -453,6 +469,7 @@ pub trait VaultFactory {
 }
 #[contractclient(name = "CollateralClient")]
 pub trait Collateral {
+    fn collect_lower(e: Env, market: Address, recipient: Address, cash: i128, spent: i128);
     // 이 담보 볼트에 고정된 소유자 주소를 반환한다.
     fn owner(e: Env) -> Address;
     // 이 담보 볼트가 보관하는 토큰 컨트랙트 주소를 반환한다.
@@ -471,6 +488,22 @@ pub trait Collateral {
 }
 #[contractclient(name = "LendingClient")]
 pub trait Lending {
+    fn settle_direct(
+        e: Env,
+        request: LiquidationRequest,
+        quote: LiquidationQuote,
+        prior_cash: i128,
+    );
+    fn position_due(e: Env, holder: Address) -> i128;
+    fn preview_liquidation_payment(
+        e: Env,
+        payer: Address,
+        amount: i128,
+        max_shares: i128,
+    ) -> (i128, i128);
+    fn total_supply(e: Env) -> i128;
+    fn total_assets(e: Env) -> i128;
+    fn outstanding(e: Env) -> i128;
     fn terms(e: Env) -> LendingTerms;
     #[allow(non_snake_case)]
     fn totalBorrows(e: Env) -> i128;
@@ -500,8 +533,42 @@ pub trait Lending {
     fn withdraw(e: Env, assets: i128, receiver: Address, owner: Address, operator: Address)
         -> i128;
 }
+// 금액은 현금·담보·지분 각각의 최소 단위임
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LiquidationRequest {
+    pub holder: Address,
+    pub liquidator: Address,
+    pub recipient: Address,
+    pub max_cash: i128,
+    pub max_shares: i128,
+    pub min_seized: i128,
+}
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Trigger {
+    Margin,
+    Maturity,
+}
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LiquidationQuote {
+    pub trigger: Trigger,
+    pub due: i128,
+    pub lower_cash: i128,
+    pub lower_shares: i128,
+    pub shares_burned: i128,
+    pub share_payment: i128,
+    pub cash: i128,
+    pub seized: i128,
+    pub fee: i128,
+}
+
 #[contractclient(name = "MarketClient")]
 pub trait Market {
+    fn settle_direct(e: Env, request: LiquidationRequest) -> LiquidationQuote;
+    fn preview_liquidation(e: Env, request: LiquidationRequest) -> LiquidationQuote;
+    fn borrower(e: Env) -> Option<Address>;
     // 배포 시 고정한 설정을 조회한다.
     fn config(e: Env) -> MarketConfig;
     // 보유자의 원금·만기 채무·개시 시각을 조회한다.
@@ -522,6 +589,7 @@ pub trait Market {
     // 실제 담보 잔고를 동기화한 뒤 부족 여부를 이벤트로 알린다.
     fn check_margin(e: Env, holder: Address);
     fn liquidation_status(e: Env, holder: Address) -> LiquidationStatus;
+    fn position_health(e: Env, holder: Address) -> PositionHealth;
     // 대여자가 미상환 채무를 만기 청산할 수 있는 시각
     fn liquidation_opens_at(e: Env) -> u64;
     // 누구나 미상환 채무를 만기 청산할 수 있는 시각
@@ -531,6 +599,8 @@ pub trait Market {
 }
 #[contractclient(name = "AdapterClient")]
 pub trait Adapter {
+    // SAC 두 자산의 최소 단위 간 환율. 한 번 읽은 가격을 표시와 경계 판정에 함께 사용함
+    fn base_ratio(e: Env, asset: Address, cash: Address) -> (i128, i128);
     // 담보 수량을 현금 자산의 최소 단위로 환산한다. 지분은 기초 현금으로 먼저 환산한다.
     fn quote(e: Env, asset: Address, cash: Address, amount: i128) -> i128;
     // 현금 가치에 대응하는 담보 수량을 내림 계산한다. 지분도 같은 가치 상한을 검사한다.

@@ -73,6 +73,18 @@ impl FixedPriceAdapter {
         config(&e)
     }
 
+    // 기초 SAC와 현금 SAC의 소수 자릿수는 모두 7자리임
+    pub fn base_ratio(e: Env, asset: Address, cash: Address) -> (i128, i128) {
+        let c = config(&e);
+        require(
+            &e,
+            kind(&e, &c, &asset) == AssetKind::BaseSac,
+            Error::UnsupportedAsset,
+        );
+        exchange(&e, &c, &asset, &cash, 1);
+        (1, 1)
+    }
+
     pub fn quote(e: Env, asset: Address, cash: Address, amount: i128) -> i128 {
         require(&e, amount >= 0, Error::InvalidAmount);
         let c = config(&e);

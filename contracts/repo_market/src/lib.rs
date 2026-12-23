@@ -1,8 +1,10 @@
 #![no_std]
 
 // 시장별 Repo 포지션을 관리한다. 만기 전에는 차입하고 만기부터 원금+약정 이자(P2)를 전액 상환한다.
-// Router가 개시를 요청하고, Market이 현금 볼트 정산과 담보 볼트 해제를 연결한다. 청산은 추후 구현한다.
+// Router가 개시를 요청하고, Market이 현금 볼트 정산과 담보 볼트 해제를 연결한다. 직접 청산은 고정 Router를 통해서만 실행함
 
+mod liquidation;
+mod valuation;
 use radius_repo_types::*;
 use soroban_sdk::{contract, contractevent, contractimpl, contracttype, Address, Env, U256};
 #[contracttype]
@@ -10,7 +12,7 @@ use soroban_sdk::{contract, contractevent, contractimpl, contracttype, Address, 
 enum Key {
     Config,
     FirstBorrower,
-    // Future 청산 경로는 압류 시작/종료 시 이 상태를 관리해야 한다.
+    // 기존 상환 경로의 압류 검사 키를 유지함
     Seizing,
     Position(Address),
     PrincipalTimesStart(Address),
@@ -54,13 +56,19 @@ pub struct MarginDeficit {
 pub struct MarginCleared {
     pub holder: Address,
 }
-// 향후 청산 정산을 위한 이벤트 타입. 현재 미지원 경로에서는 발행하지 않는다.
+// 전액 정산 금액과 지급 수단별 기여액을 구분함
 #[contractevent]
 pub struct Liquidated {
     pub holder: Address,
     pub liquidator: Address,
     pub recipient: Address,
     pub paid: i128,
+    pub trigger: Trigger,
+    pub lower_cash: i128,
+    pub burned: i128,
+    pub share_payment: i128,
+    pub cash: i128,
+    pub fee: i128,
     pub seized: i128,
     pub discount: u32,
     pub loss: i128,
@@ -317,19 +325,11 @@ impl RepoMarket {
         }
         let amount = CollateralClient::new(&e, &vault(&e, &c, &holder))
             .allocation(&e.current_contract_address());
-        let val = AdapterClient::new(&e, &c.params.adapter).quote(
-            &c.params.collateral,
-            &c.params.asset,
-            &amount,
-        );
-        if val <= 0 {
+        if amount <= 0 {
             return false;
         }
-        // Ethereum과 같은 교차 곱 비교. LTV 내림 손실과 i128 곱셈 오버플로를 피한다.
-        let liability = U256::from_u128(&e, p.due as u128).mul(&U256::from_u128(&e, 10000));
-        let capacity =
-            U256::from_u128(&e, val as u128).mul(&U256::from_u128(&e, c.params.borrow_ltv as u128));
-        liability < capacity
+        let value = valuation::valuation(&e, &c, amount);
+        value.compare(&e, p.due, c.params.borrow_ltv).is_lt()
     }
     // Router 최종 검사: 채무가 없으면 가격 조회 없이 통과한다.
     pub fn check_account_status(e: Env, holder: Address) -> bool {
@@ -380,6 +380,61 @@ impl RepoMarket {
         );
         let lv = LendingClient::new(&e, &c.lending_vault);
         lv.settle(&account, &payer, &paid, &0);
+        Self::close(e, c, account, payer, paid, fee, None);
+        paid
+    }
+    // 청산자의 한도는 서명에 포함되며 실행 시점의 조건과 가격을 다시 계산함
+    pub fn settle_direct(e: Env, request: LiquidationRequest) -> LiquidationQuote {
+        let c = cfg(&e);
+        c.router.require_auth();
+        request.liquidator.require_auth();
+        let q = liquidation::quote(&e, &c, &request);
+        let cv = CollateralClient::new(&e, &vault(&e, &c, &request.holder));
+        let market = e.current_contract_address();
+        let before = soroban_sdk::token::Client::new(&e, &c.params.asset).balance(&c.lending_vault);
+        if q.lower_cash > 0 {
+            cv.collect_lower(&market, &c.lending_vault, &q.lower_cash, &q.lower_shares);
+        }
+        LendingClient::new(&e, &c.lending_vault).settle_direct(&request, &q, &before);
+        if q.seized > 0 {
+            cv.seize(&market, &request.recipient, &q.seized);
+        }
+        let event = Liquidated {
+            holder: request.holder.clone(),
+            liquidator: request.liquidator.clone(),
+            recipient: request.recipient,
+            paid: q.due,
+            trigger: q.trigger.clone(),
+            lower_cash: q.lower_cash,
+            burned: q.shares_burned,
+            share_payment: q.share_payment,
+            cash: q.cash,
+            fee: q.fee,
+            seized: q.seized,
+            discount: c.params.liquidation_discount_bps,
+            loss: 0,
+        };
+        Self::close(
+            e,
+            c,
+            request.holder,
+            request.liquidator,
+            q.due,
+            q.fee,
+            Some(event),
+        );
+        q
+    }
+    fn close(
+        e: Env,
+        c: MarketConfig,
+        account: Address,
+        payer: Address,
+        paid: i128,
+        fee: i128,
+        liquidation: Option<Liquidated>,
+    ) {
+        let lv = LendingClient::new(&e, &c.lending_vault);
         let fee_sent = fee > 0 && {
             let recipient = c
                 .protocol_policy
@@ -398,12 +453,16 @@ impl RepoMarket {
             .persistent()
             .remove(&Key::LastDraw(account.clone()));
         CollateralClient::new(&e, &vault(&e, &c, &account)).unlock(&e.current_contract_address());
-        Repaid {
-            holder: account.clone(),
-            payer,
-            amount: paid,
+        if let Some(event) = liquidation {
+            event.publish(&e);
+        } else {
+            Repaid {
+                holder: account.clone(),
+                payer,
+                amount: paid,
+            }
+            .publish(&e);
         }
-        .publish(&e);
         // 수납·포지션 삭제·잠금 해제가 모두 성공한 뒤 상환 이벤트 다음에 발행한다.
         PositionClosed { account }.publish(&e);
         if fee > 0 {
@@ -422,7 +481,6 @@ impl RepoMarket {
                 .publish(&e);
             }
         }
-        paid
     }
     // 보류된 프로토콜 수수료를 고정 수령자에게 전송한다. 수령처가 고정이므로 누구나 호출할 수 있다.
     pub fn collect_fees(e: Env) -> i128 {
@@ -449,7 +507,11 @@ impl RepoMarket {
     pub fn public_liquidation_opens_at(e: Env) -> u64 {
         cfg(&e).params.public_liquidation_opens_at().unwrap()
     }
-    // 기존 호출 형식을 유지함. 임계값은 마켓 생성 시 고정되고 보유자에 따라 달라지지 않음
+    // 청산 사유와 납부 한도를 자산 이동 없이 조회함
+    pub fn preview_liquidation(e: Env, request: LiquidationRequest) -> LiquidationQuote {
+        liquidation::quote(&e, &cfg(&e), &request)
+    }
+
     pub fn liquidation_threshold(e: Env, holder: Address) -> u32 {
         let _ = holder;
         cfg(&e).params.liquidation_ltv
@@ -457,50 +519,38 @@ impl RepoMarket {
 
     // 차입 검사와 같은 P2·현금 단위를 사용함. 판정만 수행하고 청산이나 채무 변경은 하지 않음
     pub fn liquidation_status(e: Env, holder: Address) -> LiquidationStatus {
+        Self::position_health(e, holder).status
+    }
+    pub fn position_health(e: Env, holder: Address) -> PositionHealth {
         let c = cfg(&e);
         let due = read(&e, &holder).map_or(0, |p| p.due);
         let limit = c.params.liquidation_ltv;
-        if due == 0 {
-            return LiquidationStatus {
+        let borrow = c.params.borrow_ltv;
+        let amount = if due == 0 {
+            0
+        } else {
+            CollateralClient::new(&e, &vault(&e, &c, &holder))
+                .allocation(&e.current_contract_address())
+        };
+        let value = valuation::valuation(&e, &c, amount);
+        let (value_num, value_den) = value.ratio(&e);
+        PositionHealth {
+            value_num,
+            value_den,
+            borrow_ltv: borrow,
+            below_borrow_limit: due == 0 || value.compare(&e, due, borrow).is_lt(),
+            borrow_health_bps: value.health(&e, due, borrow),
+            liquidation_health_bps: value.health(&e, due, limit),
+            status: LiquidationStatus {
                 due,
-                collateral_value: 0,
-                ltv_bps: None,
+                collateral_value: value.floor(&e),
+                ltv_bps: (!value.is_zero(&e)).then(|| value.displayed(&e, due)),
                 lltv_bps: limit,
-                liquidatable: false,
-            };
-        }
-        let amount = CollateralClient::new(&e, &vault(&e, &c, &holder))
-            .allocation(&e.current_contract_address());
-        if amount == 0 {
-            return LiquidationStatus {
-                due,
-                collateral_value: 0,
-                ltv_bps: None,
-                lltv_bps: limit,
-                liquidatable: true,
-            };
-        }
-        let value = AdapterClient::new(&e, &c.params.adapter).quote(
-            &c.params.collateral,
-            &c.params.asset,
-            &amount,
-        );
-        require(&e, value > 0, Error::PriceUnavailable);
-        let debt = U256::from_u128(&e, due as u128).mul(&U256::from_u128(&e, 10_000));
-        let collateral = U256::from_u128(&e, value as u128);
-        // 화면용 bps는 올림. 경계 판정에는 반올림 전 교차 곱을 사용함
-        let displayed = debt
-            .add(&U256::from_u128(&e, (value - 1) as u128))
-            .div(&collateral);
-        LiquidationStatus {
-            due,
-            collateral_value: value,
-            ltv_bps: Some(displayed),
-            lltv_bps: limit,
-            liquidatable: debt > collateral.mul(&U256::from_u128(&e, limit as u128)),
+                liquidatable: due > 0 && value.compare(&e, due, limit).is_gt(),
+            },
         }
     }
-    // 할인·우선 청산·손실 정산 정책 확정 전에는 자산을 이동하지 않음
+    // 기존 공개 청산 및 임의 상각 경로는 계속 차단함
     pub fn liquidate(
         e: Env,
         holder: Address,
