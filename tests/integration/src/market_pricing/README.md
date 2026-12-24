@@ -107,3 +107,8 @@ cargo test --locked --offline -p radius-integration-tests --lib testnet_terms_re
 ```sh
 cargo test --locked -p radius-integration-tests --lib usdc_wtgxx
 ```
+
+### 만기 경계와 정산 검증 · #63
+
+- [마켓 생성·최초 차입 최소액·만기 전후 1초 검사](maturity_matrix.rs)
+- [공개 Testnet 모의 자산 거래와 잔액 대조 결과](../../../../config/maintenance/maturity-testnet.ko.md)
