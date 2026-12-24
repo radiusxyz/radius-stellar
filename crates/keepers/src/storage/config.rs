@@ -13,6 +13,7 @@ pub(super) struct Config {
     pub threshold: u32,
     pub extend_to: u32,
     contracts: Vec<Contract>,
+    pub discovery: Option<super::discovery::Discovery>,
 }
 #[derive(Deserialize)]
 struct Contract {
@@ -29,22 +30,27 @@ struct Contract {
 struct Collateral {
     asset: String,
     depths: Vec<u32>,
+    #[serde(default)]
+    nav: bool,
+    #[serde(default)]
+    lltv_cap: bool,
 }
 
+#[derive(Clone)]
 pub(super) struct Target {
     pub label: String,
     pub key: String,
     pub args: Vec<String>,
 }
 
-fn contract(id: &str) -> Result<ScAddress> {
+pub(super) fn contract(id: &str) -> Result<ScAddress> {
     match id.parse::<ScAddress>() {
         Ok(a @ ScAddress::Contract(_)) => Ok(a),
         _ => Err("계약 C 주소 확인 필요".into()),
     }
 }
 
-fn policy(tag: &str, asset: &str, depth: Option<u32>) -> Result<ScVal> {
+pub(super) fn policy(tag: &str, asset: &str, depth: Option<u32>) -> Result<ScVal> {
     let tag = ScSymbol(tag.try_into().map_err(|_| "정책 이름 오류")?);
     let mut parts = vec![ScVal::Symbol(tag), ScVal::Address(contract(asset)?)];
     if let Some(n) = depth {
@@ -58,13 +64,13 @@ fn policy(tag: &str, asset: &str, depth: Option<u32>) -> Result<ScVal> {
     ))))
 }
 
-fn limits() -> Limits {
+pub(super) fn limits() -> Limits {
     Limits {
         depth: 64,
         len: 1024 * 1024,
     }
 }
-fn encode(v: &impl WriteXdr) -> Result<String> {
+pub(super) fn encode(v: &impl WriteXdr) -> Result<String> {
     v.to_xdr_base64(limits())
         .map_err(|_| "XDR 인코딩 오류".into())
 }
@@ -80,51 +86,20 @@ impl Config {
         if self.threshold == 0 || self.threshold >= self.extend_to {
             return Err("0 < threshold < extend_to 조건 확인 필요".into());
         }
+        if let Some(d) = &self.discovery {
+            d.validate()?;
+        }
         let mut targets = Vec::new();
         let mut seen = HashSet::new();
-        let mut add = |label: String, key: LedgerKey, args: Vec<String>| -> Result<()> {
-            let key = encode(&key)?;
-            if seen.insert(key.clone()) {
-                targets.push(Target { label, key, args })
-            }
-            Ok(())
-        };
         for c in &self.contracts {
             let id = &c.id;
-            let address = contract(id)?;
-            let data = |key| {
-                LedgerKey::ContractData(LedgerKeyContractData {
-                    contract: address.clone(),
-                    key,
-                    durability: ContractDataDurability::Persistent,
-                })
-            };
             let mut hash = [0; 32];
             hex::decode_to_slice(&c.wasm_hash, &mut hash).map_err(|_| "WASM 해시 오류")?;
-            add(
-                format!("{id}:code"),
-                LedgerKey::ContractCode(LedgerKeyContractCode { hash: Hash(hash) }),
-                vec!["--wasm-hash".into(), c.wasm_hash.clone()],
-            )?;
-            add(
-                format!("{id}:instance"),
-                data(ScVal::LedgerKeyContractInstance),
-                vec!["--id".into(), id.clone()],
-            )?;
-            let mut persistent = |key: ScVal| -> Result<()> {
-                let xdr = encode(&key)?;
-                add(
-                    format!("{id}:key:{xdr}"),
-                    data(key),
-                    vec![
-                        "--id".into(),
-                        id.clone(),
-                        "--key-xdr".into(),
-                        xdr,
-                        "--durability".into(),
-                        "persistent".into(),
-                    ],
-                )
+            targets.push(Target::code(id, Hash(hash))?);
+            targets.push(Target::data(id, ScVal::LedgerKeyContractInstance)?);
+            let mut persistent = |key| -> Result<()> {
+                targets.push(Target::data(id, key)?);
+                Ok(())
             };
             for raw in &c.keys_xdr {
                 persistent(
@@ -137,11 +112,57 @@ impl Config {
             }
             for p in &c.collateral_assets {
                 persistent(policy("Collateral", &p.asset, None)?)?;
+                if p.nav {
+                    persistent(policy("Nav", &p.asset, None)?)?;
+                }
+                // 명시된 상한이 없는 배포는 할인율에서 계산하므로 저장 키가 없음
+                if p.lltv_cap {
+                    persistent(policy("LltvCap", &p.asset, None)?)?;
+                }
                 for &depth in &p.depths {
                     persistent(policy("Ltv", &p.asset, Some(depth))?)?
                 }
             }
         }
+        targets.retain(|t| seen.insert(t.key.clone()));
         Ok(targets)
+    }
+}
+
+impl Target {
+    pub fn code(id: &str, hash: Hash) -> Result<Self> {
+        let args = vec!["--wasm-hash".into(), hex::encode(hash.0)];
+        let key = encode(&LedgerKey::ContractCode(LedgerKeyContractCode { hash }))?;
+        Ok(Self {
+            label: format!("{id}:code"),
+            key,
+            args,
+        })
+    }
+
+    pub fn data(id: &str, value: ScVal) -> Result<Self> {
+        let mut args = vec!["--id".into(), id.to_owned()];
+        let name = if value == ScVal::LedgerKeyContractInstance {
+            "instance".into()
+        } else {
+            let xdr = encode(&value)?;
+            args.extend([
+                "--key-xdr".into(),
+                xdr.clone(),
+                "--durability".into(),
+                "persistent".into(),
+            ]);
+            format!("key:{xdr}")
+        };
+        let key = encode(&LedgerKey::ContractData(LedgerKeyContractData {
+            contract: contract(id)?,
+            key: value,
+            durability: ContractDataDurability::Persistent,
+        }))?;
+        Ok(Self {
+            label: format!("{id}:{name}"),
+            key,
+            args,
+        })
     }
 }

@@ -184,3 +184,20 @@ fn lock_rejects_overlap_and_releases_after_scan() {
     drop(guard);
     assert!(Lock::acquire(path).is_ok());
 }
+
+#[test]
+fn nav_and_explicit_lltv_are_opt_in_policy_keys() {
+    let mut v = settings();
+    let p = &mut v["contracts"][0]["collateral_assets"][0];
+    p["nav"] = json!(true);
+    p["lltv_cap"] = json!(true);
+    let c: Config = serde_json::from_value(v).unwrap();
+    let targets = c.inventory().unwrap();
+    assert_eq!(targets.len(), 9);
+    for name in ["LltvCap", "Nav"] {
+        let val = super::config::policy(name, ASSET, None).unwrap();
+        assert!(targets
+            .iter()
+            .any(|t| t.key == Target::data(CONTRACT, val.clone()).unwrap().key));
+    }
+}

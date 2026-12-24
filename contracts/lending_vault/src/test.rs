@@ -785,6 +785,17 @@ fn keep_alive_retains_all_accounting_keys_and_settlement_removes_holder_keys() {
     f.open();
     f.e.ledger()
         .set_sequence_number(f.e.ledger().sequence() + 450_001);
+    // 대여자 지분과 차입자 채권은 서로 다른 주소에 귀속됨
+    use stellar_tokens::fungible::{
+        total_supply::storage::TotalSupplyStorageKey, FungibleStorageKey,
+    };
+    f.c().keep_alive(&f.l);
+    f.e.as_contract(&f.v, || {
+        let entries = f.e.storage().persistent();
+        assert!(entries.get_ttl(&FungibleStorageKey::Balance(f.l.clone())) > 490_000);
+        assert!(entries.get_ttl(&TotalSupplyStorageKey::TotalSupply) > 490_000);
+        assert!(!entries.has(&FungibleStorageKey::Balance(f.b.clone())));
+    });
     f.c().keep_alive(&f.b);
     f.e.as_contract(&f.v, || {
         for key in [

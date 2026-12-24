@@ -127,6 +127,13 @@ fn claim(e: &Env, c: &MarketConfig, who: &Address) -> bool {
 // 각 차입 원금 × 실행 시각의 합. 추가 차입 전 기간의 이자를 새 원금에 부과하지 않는다.
 fn weighted_start(e: &Env, holder: &Address, p: &Position) -> U256 {
     // 이자 가중합과 마지막 차입 시각은 함께 보존해야 과거 시각 상환을 막을 수 있다.
+    let k = touch_draw_keys(e, holder);
+    e.storage().persistent().get(&k).unwrap_or_else(|| {
+        U256::from_u128(e, p.principal as u128).mul(&U256::from_u128(e, p.opened as u128))
+    })
+}
+// 차입 시각과 원금 가중합은 포지션과 함께 유지하되 없는 항목을 새로 만들지 않음
+fn touch_draw_keys(e: &Env, holder: &Address) -> Key {
     let last = Key::LastDraw(holder.clone());
     if e.storage().persistent().has(&last) {
         e.storage()
@@ -139,9 +146,7 @@ fn weighted_start(e: &Env, holder: &Address, p: &Position) -> U256 {
             .persistent()
             .extend_ttl(&k, TTL_THRESHOLD, TTL_EXTEND);
     }
-    e.storage().persistent().get(&k).unwrap_or_else(|| {
-        U256::from_u128(e, p.principal as u128).mul(&U256::from_u128(e, p.opened as u128))
-    })
+    k
 }
 // 원금·시간 가중합으로 전체 이자를 한 번만 올림한다.
 fn draw_debt(e: &Env, c: &MarketConfig, principal: i128, ps: &U256, at: u64) -> i128 {
@@ -568,7 +573,9 @@ impl RepoMarket {
     }
     // 저장 상태를 읽어 TTL을 연장한다. 자산 이동이나 포지션 개시는 하지 않는다.
     pub fn keep_alive(e: Env, holder: Address) {
-        let _ = read(&e, &holder);
+        if read(&e, &holder).is_some() {
+            touch_draw_keys(&e, &holder);
+        }
     }
 }
 

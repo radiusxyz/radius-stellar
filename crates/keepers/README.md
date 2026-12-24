@@ -10,6 +10,9 @@
 
 ## Storage 설정
 
+- [자동 탐색 코드](src/storage/discovery.rs)가 매 점검마다 Registry와 신규 이벤트를 대조하고 점검 대상을 갱신함. `discovery`를 생략하면 명시한 목록만 사용함
+- [2026-12-24 모의 Testnet 조회 기록](../../config/maintenance/storage-testnet.ko.md)에서 마켓 6개, 대여 볼트 6개, 담보 볼트 1개를 확인함
+
 - [저장소 설정 예시](../../config/maintenance/storage-keeper.example.json)의 주소와 WASM 해시를 실제 배포 값으로 교체함. [저장소 운영 안내](../../config/maintenance/README.md)에 등록 키 및 실패 시 대응 절차가 있음
 - RPC 주소와 네트워크는 해당 JSON으로 지정함. `state.json`은 필요하지 않음. 기존 설정과 `KEEPER_SOURCE` 별칭을 그대로 사용할 수 있음
 - 조회 결과를 설정 파일 옆 `.status.json`에 기록함. 점검 중 조치할 항목이 있거나 작업 실패 시 종료 코드 1로 종료됨. 이 경우 `--watch`도 종료하므로 보고서를 확인한 뒤 다시 시작함

@@ -1,5 +1,6 @@
 //! 관리 대상 전체를 검증한 후에만 RPC를 조회하고, 명시적으로 요청할 때만 거래를 제출함
 mod config;
+mod discovery;
 mod network;
 #[cfg(test)]
 mod tests;
@@ -20,6 +21,9 @@ enum Action {
 trait Backend {
     fn passphrase(&self) -> Result<String>;
     fn remaining(&self, target: &Target) -> Result<Option<i64>>;
+    fn scan(&self, targets: &[Target]) -> Result<Vec<Result<Option<i64>>>> {
+        Ok(targets.iter().map(|t| self.remaining(t)).collect())
+    }
     fn submit(&self, action: Action, target: &Target) -> Result<()>;
 }
 
@@ -70,7 +74,48 @@ impl Storage {
             None
         };
         let backend = Network::new(&self.config, source)?;
-        let report = maintain(&backend, &self.config, &self.targets, self.execute)?;
+        let mut targets = self.targets.clone();
+        let mut discovery_report = Value::Null;
+        if let Some(d) = &self.config.discovery {
+            if backend.passphrase()? != self.config.network_passphrase {
+                return Err("RPC 네트워크와 설정 불일치".into());
+            }
+            let checkpoint = format!("{}.discovery.json", self.path);
+            let mut history = match fs::read(&checkpoint) {
+                Ok(raw) => {
+                    let (net, previous, h): (String, discovery::Discovery, discovery::History) =
+                        serde_json::from_slice(&raw).map_err(|_| "탐색 기록 형식 오류")?;
+                    if net != self.config.network_passphrase
+                        || previous.market_registry != d.market_registry
+                        || previous.market_factory != d.market_factory
+                        || previous.vault_factory != d.vault_factory
+                        || previous.from_ledger != d.from_ledger
+                    {
+                        return Err("탐색 기록의 네트워크 또는 설정 불일치".into());
+                    }
+                    h
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => discovery::History::default(),
+                Err(e) => return Err(e.to_string()),
+            };
+            discovery_report = discovery::discover(&backend, d, &mut history, &mut targets)?;
+            let tmp = format!("{checkpoint}.tmp");
+            let raw = serde_json::to_vec_pretty(&(&self.config.network_passphrase, d, &history))
+                .map_err(|e| e.to_string())?;
+            fs::write(&tmp, raw)
+                .and_then(|_| fs::rename(&tmp, &checkpoint))
+                .map_err(|e| e.to_string())?;
+        }
+        let mut report = maintain(&backend, &self.config, &targets, self.execute)?;
+        if !discovery_report.is_null() {
+            if discovery_report["review_missing"]
+                .as_array()
+                .is_some_and(|v| !v.is_empty())
+            {
+                report["ok"] = json!(false);
+            }
+            report["discovery"] = discovery_report;
+        }
         let path = format!("{}.status.json", self.path);
         let tmp = format!("{path}.tmp");
         fs::write(&tmp, format!("{report:#}\n"))
@@ -89,9 +134,10 @@ fn maintain(b: &impl Backend, c: &Config, targets: &[Target], execute: bool) -> 
         return Err("RPC 네트워크와 설정 불일치".into());
     }
     let mut results = Vec::new();
-    for t in targets {
-        let mut row =
-            check(b, t, c.threshold, execute).unwrap_or_else(|_| json!({"status":"failed"}));
+    for (t, initial) in targets.iter().zip(b.scan(targets)?) {
+        let mut row = initial
+            .and_then(|ttl| check(b, t, c.threshold, execute, ttl))
+            .unwrap_or_else(|_| json!({"status":"failed"}));
         row["target"] = json!(t.label);
         results.push(row);
     }
@@ -106,8 +152,13 @@ fn maintain(b: &impl Backend, c: &Config, targets: &[Target], execute: bool) -> 
     )
 }
 
-fn check(b: &impl Backend, t: &Target, threshold: u32, execute: bool) -> Result<Value> {
-    let ttl = b.remaining(t)?;
+fn check(
+    b: &impl Backend,
+    t: &Target,
+    threshold: u32,
+    execute: bool,
+    ttl: Option<i64>,
+) -> Result<Value> {
     if ttl.is_some_and(|n| n > i64::from(threshold)) {
         return Ok(json!({"status":"healthy","ttl":ttl}));
     }

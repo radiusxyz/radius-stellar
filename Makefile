@@ -105,6 +105,8 @@ test-protocol-config:
 .PHONY: test-storage-keeper
 # TTL 유지 계약과 오프체인 복원·연장·실패 보고 흐름 검증
 test-storage-keeper: test-protocol-config
+	cargo test -p radius-repo-market -p radius-lending-vault --locked --offline keep_alive
+	cargo test -p radius-permission-adapter --locked --offline storage_retention_does_not_extend_kyc_validity
 	cargo test -p radius-keepers --locked --offline storage::
 
 .PHONY: test-keepers

@@ -265,3 +265,101 @@ fn liquidation_keeper_reports_revocation_after_quote() {
     assert_eq!(f.market().position(&f.a).unwrap().due, 9090);
     assert_eq!(CollateralClient::new(&f.e, &f.cv).allocation(&f.m), 10000);
 }
+
+// 동일한 만기 장부를 두 번 정산함. 두 번째는 SDK 호스트에서 모든 TTL을 지난 뒤
+// 첫 접근으로 영속 항목을 복원함. 실제 Testnet 복원 거래 증거는 별도 문서에 기록함
+#[test]
+fn archived_maturity_and_deferred_fee_match_live_redemption() {
+    fn settle(expire: bool) -> [i128; 8] {
+        let f = F::wasm();
+        let e = &f.e;
+        radius_protocol_config::ProtocolConfigClient::new(e, &f.protocol_config)
+            .set_fee(&1000, &Some(f.third.clone()));
+        let terms = f.market().config().params;
+        let (market, lv) = f.create(&terms);
+        let m = radius_repo_market::RepoMarketClient::new(e, &market);
+        let v = radius_lending_vault::LendingVaultClient::new(e, &lv);
+        let router = RepoRouterClient::new(e, &f.router);
+        let cv = CollateralClient::new(e, &f.cv);
+        let cash = token::Client::new(e, &f.cash);
+        let sac = token::StellarAssetClient::new(e, &f.cash);
+        let shares = v.deposit(&20000, &f.b, &f.b, &f.b);
+        assert_eq!((v.decimals(), shares), (13, 20000 * SHARE_SCALE));
+        router.open(&f.a, &market, &10000, &10000, &9000, &terms.maturity);
+        // 외부에서 직접 보낸 현금은 복원 후에도 환매 재원에 포함되지 않아야 함
+        cash.transfer(&f.a, &lv, &7);
+        sac.set_authorized(&f.third, &false);
+        e.ledger().set_timestamp(terms.maturity);
+        let idle = || {
+            let snapshot = e.to_ledger_snapshot();
+            let last = snapshot
+                .ledger_entries
+                .iter()
+                .filter_map(|(_, (_, ttl))| *ttl)
+                .max()
+                .unwrap();
+            assert!(last >= e.ledger().sequence());
+            e.ledger().set_sequence_number(last + 1);
+            e.ledger().set_timestamp(e.ledger().timestamp() + 180 * DAY);
+            e.cost_estimate().budget().reset_unlimited();
+        };
+        let books = || {
+            [
+                m.position(&f.a).unwrap().due,
+                v.outstanding(),
+                v.position_due(&f.a),
+                v.available_cash(),
+                cash.balance(&lv),
+                v.accruedFees(),
+                v.balance(&f.b),
+                v.total_supply(),
+                cv.allocation(&market),
+                v.preview_redeem(&shares),
+            ]
+        };
+        let before = books();
+        if expire {
+            idle();
+        }
+        assert_eq!(books(), before);
+        assert_eq!(
+            (before[0], before[3], before[4], before[5], before[8]),
+            (9090, 11000, 11007, 9, 10000)
+        );
+        assert_eq!(m.repay(&f.a, &f.a), 9090);
+        assert_eq!((v.outstanding(), cv.allocation(&market)), (0, 0));
+        let pending = || {
+            [
+                v.deferred_fees(),
+                v.available_cash(),
+                cash.balance(&lv),
+                v.balance(&f.b),
+                v.preview_redeem(&shares),
+            ]
+        };
+        let deferred = pending();
+        if expire {
+            idle();
+        }
+        assert_eq!(pending(), deferred);
+        assert_eq!((deferred[0], deferred[1], deferred[2]), (9, 20081, 20097));
+        router.withdraw(&f.a, &market, &10000);
+        sac.set_authorized(&f.third, &true);
+        assert_eq!(m.collect_fees(), 9);
+        assert_eq!(m.collect_fees(), 0);
+        let paid = v.redeem(&shares, &f.b, &f.b, &f.b);
+        assert_eq!(paid, deferred[4]);
+        assert_eq!((v.total_supply(), v.deferred_fees()), (0, 0));
+        [
+            paid,
+            cash.balance(&lv),
+            cash.balance(&f.a),
+            cash.balance(&f.b),
+            cash.balance(&f.third),
+            token::Client::new(e, &f.coll).balance(&f.a),
+            v.available_cash(),
+            v.outstanding(),
+        ]
+    }
+    assert_eq!(settle(false), settle(true));
+}

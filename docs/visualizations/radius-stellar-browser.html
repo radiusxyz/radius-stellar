@@ -52,7 +52,8 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
   </div>
   <div class="rs-tabs">
   <div class="viz-controls" role="group" aria-label="설계도 선택">
-    <button type="button" class="btn" data-scene="loan" aria-pressed="true">거래 구조</button>
+    <button type="button" class="btn" data-scene="stellar" aria-pressed="true" aria-controls="stellar-panel">Stellar의 특성</button>
+    <button type="button" class="btn" data-scene="loan" aria-pressed="false">거래 구조</button>
     <button type="button" class="btn" data-scene="create" aria-pressed="false">계약 생성</button>
     <button type="button" class="btn" data-scene="rules" aria-pressed="false">자격·평가</button>
     <button type="button" class="btn" data-scene="settle" aria-pressed="false">만기 상환</button>
@@ -63,6 +64,77 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
     <button type="button" class="btn" data-scene="compare" aria-pressed="false">Anvil과 Stellar 비교</button>
   </div>
   </div>
+  <section class="sg" id="stellar-panel" hidden aria-labelledby="sg-title">
+    <div class="rs-caption">STELLAR　/　TESTNET</div>
+    <h3 id="sg-title">계정에서 자산을 발행하고, 컨트랙트에서 사용하는 과정</h3>
+    <p class="sg-lead">Radius의 모의 WTGXX를 예로 들면, 발행자는 자산을 만들고 차입자는 이를 수령함. Vault는 별도 주소로 담보를 보유함</p>
+    <section>
+      <h4><small>01</small> Testnet 계정과 발행자</h4>
+      <ol class="sg-route">
+        <li><small>KEYPAIR</small><b>키 쌍 생성</b>지갑이나 CLI가 공개 주소(G…)와 서명용 비밀키를 만듦</li>
+        <li><small>FRIENDBOT</small><b>계정에 테스트 XLM 지급</b>공개 주소로 요청함. XLM은 계정 유지에 필요한 준비금과 거래 수수료에 쓰임</li>
+        <li><small>ISSUER</small><b>발행 계정 지정</b>모의 배포에서는 Deployer의 G 주소와 자산 코드 WTGXX를 묶어 자산을 식별함</li>
+        <li><small>PAYMENT</small><b>발행자가 전송</b>수령자가 신뢰선을 만들고 필요한 승인을 받으면 발행자가 서명한 지급 거래로 잔액이 생김</li>
+      </ol>
+      <div class="sg-note"><b>누가 발행자가 되나?</b> 별도 발행자 등록 절차는 없음. 자산에 지정된 G 계정이 발행자임. Friendbot은 테스트 XLM을 공급하며 WTGXX 발행과 보유 승인은 발행자가 관리함</div>
+      <div class="sg-pair">
+        <div><small>MOCK　/　Radius</small><b>WTGXX + GAJN…BPQP</b>모의 배포의 발행 계정으로 수령 승인과 철회를 시험함. 같은 계정이 다른 코드로 모의 USDC도 발행할 수 있음
+          <a href="https://horizon-testnet.stellar.org/transactions/e434ff186ba178a73d82c04f5476a6846efc6dd778a31e41b314c916581f537e/operations" target="_blank" rel="noopener">모의 USDC 100개 · WTGXX 20개 지급 기록 ↗</a></div>
+        <div><small>SANDBOX　/　WisdomTree</small><b>WTGXX + GDWX…BBNB</b>자산 코드가 같아도 발행자가 달라 별도의 잔액과 SAC 주소를 가짐. Radius가 모의 자산에 부여한 권한은 여기에 적용되지 않음
+          </div>
+      </div>
+    </section>
+    <section>
+      <h4><small>02</small> 지갑에서 담보 볼트로 이동</h4>
+      <p>Stellar Asset Contract(SAC)는 컨트랙트가 기존 Stellar 자산의 잔액과 승인을 읽고 전송할 수 있게 하는 표준 인터페이스임. 같은 네트워크에서 자산 코드와 발행자가 정해지면 SAC 주소도 결정됨</p>
+      <ol class="sg-route">
+        <li><small>G… · BORROWER</small><b>지갑 보유</b>수령자가 changeTrust로 코드와 발행자를 지정함. 승인이 필요한 자산은 신뢰선 승인까지 받아야 함</li>
+        <li><small>C… · SAC</small><b>WTGXX 전송</b>지갑과 볼트의 보유 자격을 각각 검사함. 허용된 전송은 지갑 잔액을 줄이고 볼트 잔액을 늘림</li>
+        <li><small>C… · VAULT</small><b>담보 보유</b>볼트 잔액은 SAC의 계약 데이터에 기록됨. 발행자 승인이 필요하면 SAC 관리자가 볼트 C 주소도 승인해야 함</li>
+        <li><small>RADIUS · MARKET</small><b>마켓별 할당</b>같은 볼트 안에서 거래별 담보 수량을 잠금. 차입자의 KYC/KYB 기록은 별도 확인함</li>
+      </ol>
+      <p class="sg-note">여기서 승인은 <b>자산 보유 자격</b>을 뜻함. 지갑의 서명 권한이나 토큰을 대신 지출할 한도와 구분함. SAC의 최초 관리자는 발행자이며 관리 권한은 이전할 수 있음</p>
+      <details><summary>현재 배포 스크립트와 발행자 승인 시험의 차이</summary>
+        <p><a href="../../scripts/DEPLOY_TESTNET.sh">DEPLOY_TESTNET.sh</a>의 <code>--fund</code>는 Horizon에서 모의 USDC·USDM1·WTGXX 신뢰선을 모두 확인한 뒤 자산을 지급하고 차입자 승인 기록을 설정함. 세 자산을 모두 요구하는 조건은 이 스크립트에만 해당함</p>
+        <p>별도 모의 승인 시험에서는 발행 계정에 승인 필수·철회 가능 플래그를 설정함. 지갑과 볼트 각각에 대해 보유 승인을 철회하거나 복원할 수 있음. 외부 발행자의 KYC/KYB 절차는 별도 검증 대상임</p>
+      </details>
+    </section>
+    <section>
+      <h4><small>03</small> 거래를 제출하고 결과를 확인하는 경로</h4>
+      <ol class="sg-route">
+        <li><small>SDK · WALLET</small><b>호출 준비</b>앱이 컨트랙트 주소와 함수, 인자를 지정해 거래를 구성함</li>
+        <li><small>STELLAR RPC</small><b>시뮬레이션과 제출</b>simulateTransaction으로 자원과 권한을 확인함. 지갑이 서명한 뒤 sendTransaction으로 제출함</li>
+        <li><small>STELLAR CORE</small><b>원장 확정</b>검증 노드가 거래 집합에 합의하고 원장에 적용함. 컨트랙트의 Wasm 코드가 실행됨</li>
+        <li><small>RPC · HORIZON</small><b>결과 대조</b>RPC로 실행 결과와 계약 데이터를 읽고, Horizon으로 계정 잔액·신뢰선·지급 이력을 확인함</li>
+      </ol>
+      <div class="sg-pair">
+        <div><b>Stellar RPC로 확인할 값</b>거래 성공 여부, 컨트랙트 설정, 저장 수명, SAC의 볼트 잔액과 승인 상태. CollateralVault.sync_balance()는 실행 중 SAC에서 실제 잔액을 직접 읽음</div>
+        <div><b>Horizon으로 확인할 값</b>G 주소의 XLM 잔액, 자산별 발행자와 신뢰선 승인, 과거 거래와 작업 내역. Radius가 조회에 사용하는 HTTP API이며 합의는 Core가 담당함</div>
+      </div>
+      <p class="sg-note">공개 Testnet에서는 SDF의 RPC와 Horizon을 사용함. 자체 Standalone에서는 독립 원장을 실행하고 Local Adapter가 화면에 필요한 일부 조회를 제공함. <a href="#compare">Anvil과 Stellar 비교 →</a></p>
+    </section>
+    <section>
+      <h4><small>04</small> 저장 수명과 거래 만기는 별도로 관리함</h4>
+      <p>TTL(Time To Live)은 컨트랙트 코드와 데이터를 활성 원장에서 사용할 수 있는 남은 원장 수임. 자산 잔액의 소수점이나 Repo의 약정 기간과는 무관함</p>
+      <div class="sg-pair sg-three">
+        <div><small>INSTANCE</small><b>컨트랙트 인스턴스</b>마켓의 고정 조건 등 작은 설정이 인스턴스 수명을 공유함. 만료 시 보관 후 복원 가능함</div>
+        <div><small>PERSISTENT</small><b>개별 영속 데이터</b>포지션·담보 할당·승인 기록 등 각 키에 별도 TTL이 있음. 만료 시 보관 후 복원 가능함</div>
+        <div><small>TEMPORARY</small><b>임시 데이터</b>단기 캐시처럼 사라져도 되는 값에 사용함. 만료 시 삭제되며 복원할 수 없음</div>
+      </div>
+      <p class="sg-note">실행 코드(Wasm)도 별도 TTL을 가짐. 여러 마켓이 같은 코드를 공유해도 각 인스턴스와 개별 키의 수명은 따로 관리함. 일반 G 계정과 신뢰선에는 이 컨트랙트 TTL이 적용되지 않음</p>
+      <p>보관된 항목은 거래 시뮬레이션에서 복원 목록을 준비해 실행 시 함께 복원하거나, 별도 복원 거래로 되살릴 수 있음. Testnet 초기화로 지워진 상태는 복원 대상에서 제외됨</p>
+      <div class="sg-links"><a href="#keeper" data-storage-link>Storage Keeper에서 TTL 동작 보기 →</a><a href="#loan">거래 구조 보기 →</a></div>
+    </section>
+    <footer class="sg-links"><b>Stellar 공식 문서</b>
+      <a href="https://developers.stellar.org/docs/learn/fundamentals/networks">Friendbot과 네트워크 ↗</a>
+      <a href="https://developers.stellar.org/docs/tokens/how-to-issue-an-asset">자산 발행 ↗</a>
+      <a href="https://developers.stellar.org/docs/tokens/anatomy-of-an-asset">SAC와 신뢰선 ↗</a>
+      <a href="https://developers.stellar.org/docs/tokens/control-asset-access">보유 승인 ↗</a>
+      <a href="https://developers.stellar.org/docs/data/apis/rpc">RPC ↗</a>
+      <a href="https://developers.stellar.org/docs/data/apis/horizon">Horizon ↗</a>
+      <a href="https://developers.stellar.org/docs/build/guides/storage/choosing-the-right-storage">저장 수명과 복원 ↗</a>
+    </footer>
+  </section>
   <section class="t1" id="implementation-panel" aria-label="구현 현황" hidden>
     <div class="tranche-nav" role="group" aria-label="산출물 로드맵">
       <button type="button" data-tranche="1" aria-pressed="true" aria-controls="t1-original">트랜치 1 · MVP</button>
@@ -239,14 +311,102 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
     </section>
     <section class="rs-keeper" id="keeper-panel" hidden aria-labelledby="kp-title">
       <div class="rs-caption">KEEPER　/　OFF-CHAIN AUTOMATION</div>
-      <h3 id="kp-title">Keeper의 세 가지 역할과 실행 조건</h3>
-      <p class="kp-intro">하나의 Rust 실행 파일에서 storage, fee, liquidation 중 한 작업을 선택함. Keeper는 컨트랙트 밖에서 Stellar RPC로 원장을 조회함. 기본은 조회 전용이며 <code>--execute</code>로 실행한 경우에만 조건에 맞는 거래를 제출함. 아래 역할을 선택하면 실행 순서가 바뀜</p>
+      <h3 id="kp-title">Keeper는 원장을 모니터링하고, 설정에 따라 거래를 제출함</h3>
+      <p class="kp-intro">예를 들어 수수료 수령자의 승인이 복원돼도 컨트랙트가 스스로 재지급을 시작하지 않음. 운영자가 실행한 Keeper가 승인 상태를 다시 읽고, 실행 모드에서 지급을 요청함. 실제 지급 여부는 컨트랙트가 결정함</p>
+      <p class="kp-scope"><b>컨트랙트 밖에서 실행되는 Rust 프로그램</b>　역할별로 실행함. Storage는 Registry와 이벤트로 점검 대상을 자동 갱신할 수 있음. 세 역할을 동시에 운영하려면 각각 실행함</p>
       <div class="kp-choices" role="group" aria-label="Keeper 역할과 시퀀스 선택">
-        <button type="button" data-keeper="storage" aria-pressed="true" aria-controls="kp-info"><small>01　Rust</small><b>Storage Keeper</b>계약과 데이터의 저장 수명 관리</button>
-        <button type="button" data-keeper="fee" aria-pressed="false" aria-controls="kp-info"><small>02　Rust</small><b>Fee Keeper</b>보류된 프로토콜 수수료 재지급</button>
-        <button type="button" data-keeper="liquidation" aria-pressed="false" aria-controls="kp-info"><small>03　Rust</small><b>Liquidation Keeper</b>청산 가능 포지션 조회와 정산</button>
+        <button type="button" data-keeper="storage" aria-pressed="true" aria-controls="kp-info"><small>01　Rust</small><b>Storage Keeper</b>남은 저장 수명 확인 → 복원·연장</button>
+        <button type="button" data-keeper="fee" aria-pressed="false" aria-controls="kp-info"><small>02　Rust</small><b>Fee Keeper</b>미지급액·수령 승인 확인 → 재지급 요청</button>
+        <button type="button" data-keeper="liquidation" aria-pressed="false" aria-controls="kp-info"><small>03　Rust</small><b>Liquidation Keeper</b>미상환 채무·청산 조건 확인 → 정산 요청</button>
+      </div>
+      <div class="kp-options" role="group" aria-label="Keeper 실행 옵션 예시">
+        <b>동작 미리보기</b>
+        <label><input type="checkbox" id="kp-watch" aria-controls="kp-info"> 반복 조회 <code id="kp-period">--watch 21600</code></label>
+        <label><input type="checkbox" id="kp-execute" aria-controls="kp-info"> 조건 충족 시 거래 제출 <code>--execute</code></label>
+        <span>설명과 그림만 변경됨 · 실제 서명이나 전송 없음</span>
       </div>
       <div id="kp-info" aria-live="polite"></div>
+      <section class="sg" id="storage-ttl" aria-labelledby="ttl-title">
+        <h4 id="ttl-title">Radius Stellar · Storage Keeper 관리 구조</h4>
+        <p>어떤 마켓이 생겼는지부터 확인하고, 현재 거래 상태에 필요한 데이터만 골라 남은 수명을 점검함. 자동 탐색은 설정 파일의 <code>discovery</code>로 켬</p>
+        <ol class="sg-route">
+          <li><small>01 · STELLAR RPC</small><b>신규 이벤트 조회</b>마지막으로 처리한 원장 다음부터 마켓 생성·볼트 배포·지분 이동·승인 변경을 읽음</li>
+          <li><small>02 · REGISTRY</small><b>등록 관계 확인</b>매번 마켓 전체 목록을 읽음. 마켓과 대여 볼트, 담보 볼트와 소유자·자산이 양방향으로 일치해야 함</li>
+          <li><small>03 · RUST KEEPER</small><b>점검 목록 갱신</b>발견한 항목과 운영자가 등록한 키를 합침. 여러 마켓이 쓰는 Wasm과 같은 볼트는 한 번씩만 점검함</li>
+          <li><small>04 · LEDGER</small><b>수명 확인과 유지</b>최대 200개씩 조회함. 실행 모드에서만 필요한 복원·연장 거래를 제출하고 결과를 재확인함</li>
+        </ol>
+        <div class="sg-pair sg-three">
+          <div><small>WASM　/　13개</small><b>실행 코드</b>인스턴스가 참조하는 코드의 해시로 구분함. 신규 코드가 배포되어도 기존 마켓의 코드가 자동으로 교체되지는 않음</div>
+          <div><small>INSTANCE　/　13개</small><b>계약별 설정</b>독립된 마켓과 볼트의 설정을 유지함. 만기 도달과 상환으로 인스턴스가 자동 삭제되지는 않음</div>
+          <div><small>PERSISTENT　/　27개</small><b>장부와 등록 기록</b>현금·채무·이자, 지분, 담보 할당, KYC 승인과 가격 정책을 개별 키로 확인함</div>
+        </div>
+        <p class="sg-note"><b>2026-12-24 · 모의 Testnet에서 실행함</b>　신규 마켓 1개와 볼트 2개에서 미상환 포지션을 포함한 53개 항목을 점검함. 실제 TTL 연장 17건과 별도 구버전 마켓의 보관 항목 18개 복원에 성공함. <a href="../../config/maintenance/storage-testnet.ko.md">검증 기록 ↗</a></p>
+        <div class="sg-pair sg-three">
+          <div><b>① 최신 배포 · 차입 중</b><p>모의 WTGXX 10개를 담보로 USDC 8개를 빌림. 연장 전후 P2는 8.0011108, 대여 지분은 10.0000000000000으로 같음</p></div>
+          <div><b>② 구버전 · 만기 경과</b><p>11월 거래의 원장 항목 18개를 복원함. P2 80.0001587, 담보 100, 전 지분 환매 예상액 100.0001586이 복원 전후 일치함</p></div>
+          <div><b>③ 정기 점검 · 6시간</b><p>macOS 로그인 시와 03·09·15·21시 05분에 실행함. 잔여 원장 수가 100,000 이하이면 500,000을 목표로 연장함</p></div>
+        </div>
+        <h4>상환 전후에 무엇을 관리할까?</h4>
+        <div class="sg-links" role="group" aria-label="거래 단계에 따른 관리 대상 예시">
+          <button type="button" data-ttl-phase="open" aria-pressed="true">차입 중</button>
+          <button type="button" data-ttl-phase="overdue" aria-pressed="false">만기 미상환</button>
+          <button type="button" data-ttl-phase="repaid" aria-pressed="false">상환 이후</button>
+        </div>
+        <div class="sg-note" aria-live="polite" id="ttl-phase-result"></div>
+        <details><summary>계약별 저장 키와 관리 범위</summary>
+          <p><b>RepoMarket</b>　채무가 있으면 Position, PrincipalTimesStart, LastDraw를 관리함. 추가 차입 전 원금·시간 가중합과 마지막 차입 시각이 포함됨</p>
+          <p><b>LendingVault</b>　Cash·Debt·Accrual을 유지하고 미상환 시 Position·HolderAccrual을 함께 관리함. 발행된 지분의 총공급량과 보유자별 13자리 잔액, 보류 수수료도 조회함</p>
+          <p><b>CollateralVault</b>　Accounting 키 하나에 자유 지분·총량·마켓별 할당이 함께 저장됨. 한 마켓의 상환이 다른 마켓의 점검을 끝내지 않음</p>
+          <p><b>ProtocolConfig · PermissionAdapter</b>　상한을 직접 설정한 LLTV와 NAV 정책, 참여자별 승인 기록을 관리함. TTL 연장으로 KYC 만료 시각이 갱신되지는 않음</p>
+          <p><b>Temporary 제외</b>　대리인이 지분을 쓸 수 있는 한도인 Allowance는 자동 연장하지 않음</p>
+        </details>
+        <p>영속 데이터는 보관 후에도 복원할 수 있음. 활성 상태로 계속 유지하려면 수명이 짧아질 때마다 연장 거래가 필요함. Keeper를 한 번 실행해도 만료 원장 번호는 유한함</p>
+        <div class="sg-pair">
+          <div><small>ON-CHAIN</small><b>컨트랙트를 사용할 때</b>컨트랙트가 호출 경로에서 지정한 키의 TTL을 연장함. 예를 들어 승인 기록을 읽으면 해당 기록의 수명을 확인함. 호출되지 않는 동안 스스로 실행되지는 않음</div>
+          <div><small>OFF-CHAIN</small><b>거래가 뜸할 때</b>Rust Keeper가 수동 목록과 자동 탐색 결과를 함께 사용함. 실행 계정이 XLM으로 비용을 부담하며, 주기 실행과 실패 알림은 별도 설정함</div>
+        </div>
+        <div class="sg-box">
+          <small>TESTNET　/　2026-12-24 조회 기록</small>
+          <b>91.99% 마켓과 LendingVault의 인스턴스 수명</b>
+          <div class="sg-math"><span>마지막 활성 원장<strong>6,533,500</strong></span>−<span>조회 당시 원장<strong>6,412,894</strong></span>=<span>남은 원장 수<strong>120,606</strong></span></div>
+          <p>두 인스턴스 모두 예시 기준 100,000보다 20,606개 더 남아 연장 대상에서 제외됨. <a href="https://horizon-testnet.stellar.org/transactions/a8f866c9a9f2044b742c9423bdd1d928f61931edb746754f69f3ab758a133e7c">마켓 생성 거래 ↗</a></p>
+          <p>RPC의 getLedgerEntries로 조회한 시점의 값임. Wasm 코드와 개별 포지션 키는 따로 조회해야 함</p>
+        </div>
+        <h4>남은 원장 수에 따라 어떤 동작을 할까?</h4>
+        <p>아래 사례와 위의 ‘조건 충족 시 거래 제출’을 선택해 결과를 비교할 수 있음. 이 화면은 설명용이며 네트워크에 거래를 제출하지 않음</p>
+        <div class="sg-links" role="group" aria-label="저장 수명 사례 선택">
+          <button type="button" data-ttl="120606" aria-pressed="true">120,606 · 여유</button>
+          <button type="button" data-ttl="100000" aria-pressed="false">100,000 · 기준 도달</button>
+          <button type="button" data-ttl="80000" aria-pressed="false">80,000 · 연장 필요</button>
+          <button type="button" data-ttl="missing" aria-pressed="false">필수 키 미조회</button>
+        </div>
+        <div class="sg-note" aria-live="polite" id="ttl-result"></div>
+        <ol class="sg-route">
+          <li><small>01 · RPC</small><b>잔여 TTL 조회</b>마지막 활성 원장에서 최신 원장을 뺌. 기준을 초과하면 해당 항목의 거래를 생략함</li>
+          <li><small>02 · RESTORE</small><b>필수 키 미조회 시 복원 시도</b>확정된 목록의 필수 항목에 적용함. 선택 키가 보관 시점 이후 보이지 않으면 검토 대상으로 보고함</li>
+          <li><small>03 · EXTEND</small><b>목표 500,000개</b>잔여 수명이 100,000개 이하이거나 복원에 성공한 항목을 연장함. 목표는 연장 후 남길 원장 수임</li>
+          <li><small>04 · VERIFY</small><b>결과 재조회</b>남은 수명이 기준을 초과하는지 다시 확인함. 실패가 있으면 보고서를 남기고 종료함</li>
+        </ol>
+        <p>프로젝트 예시 설정에서 원장 간격을 5초로 가정하면 100,000개는 약 5.8일, 500,000개는 약 28.9일임. 실제 간격에 따라 달라지며 네트워크의 최대 TTL을 따라야 함</p>
+        <details open><summary>저장 수명, 차입 자격, Repo 만기의 차이</summary>
+          <p><b>저장 수명</b>　키가 활성 원장에 남는 기간임. 연장해도 저장된 값은 그대로 유지됨</p>
+          <p><b>차입 자격</b>　PermissionAdapter는 원장 시각이 valid_until보다 이른지 확인함. 예를 들어 30일 승인은 데이터를 연장해도 31일째에 만료됨. Testnet 배포 스크립트의 --fund는 모의 승인에 u64 최댓값을 넣어 사실상 무기한으로 설정함. 이 승인도 철회할 수 있음</p>
+          <p><b>Repo 만기</b>　마켓의 maturity로 정해짐. TTL 연장이나 복원으로 만기와 약정 상환액 P2가 바뀌지 않음. 상환한 마켓의 인스턴스가 즉시 삭제되지도 않음</p>
+        </details>
+        <details><summary>운영 목록과 #16의 검증 범위</summary>
+          <p><b>등록 대상</b>　마켓·볼트·Factory 연결, 현금·채무·발생 이자·13자리 지분, 보류 수수료, 담보 할당, KYC 승인 기록을 점검함. 이벤트 보관 기간 밖의 기록과 사용자 정의 키는 별도로 등록해야 함. 탐색에 필요한 등록 정보가 누락되면 거래 제출 전에 중단함.</p>
+          <p><b>운영 중</b>　이 Mac의 launchd가 전용 테스트 계정으로 Storage Keeper를 실행함. 실패하면 1분, 2분 뒤 다시 점검함. 로그아웃·전원 종료 중에는 실행되지 않음. 화면의 <code>--watch 21600</code>은 별도 실행 예시임</p>
+          <p><b>검증 범위</b>　Testnet 복원 거래는 지분이 7자리인 이전 계약에 수행함. 13자리 지분과 보류 수수료는 최신 WASM에서 TTL 경과 후 상환·인출·환매를 대조함. 최신 배포에서 같은 조건의 실제 복원 후 정산은 #16에 남겨 둠</p>
+        </details>
+        <div class="sg-links"><a href="#stellar">Stellar 저장 유형과 발행 구조 →</a><a href="../../config/maintenance/storage-keeper.example.json">설정 예시 ↗</a><a href="../../contracts/permission_adapter/src/lib.rs">승인 만료 검사 ↗</a><a href="https://github.com/radiusxyz/repo-market-stellar/issues/16">운영 검증 #16 ↗</a></div>
+      </section>
+      <details class="kp-ops">
+        <summary>운영 시 확인할 사항 · 반복 중단과 알림</summary>
+        <p>기본은 한 번 조회한 뒤 종료함. <code>--watch 60</code>을 지정하면 점검이 정상적으로 끝난 뒤 60초를 기다렸다가 다시 조회함. 프로그램이 종료되면 모니터링도 중단됨</p>
+        <p>Storage는 조회 전용 모드에서 복원·연장이 필요하면 보고서를 남기고 종료 코드 1로 멈춤. Fee와 Liquidation은 수령 승인이나 청산 시점을 기다리는 동안 반복할 수 있음. 처리 오류가 있으면 해당 회차를 마친 뒤 종료 코드 1로 멈춤</p>
+        <p>결과는 터미널에 JSON으로 출력함. Storage는 설정 파일 옆에 <code>.status.json</code>도 저장함. 외부 알림과 프로세스 재시작은 운영 환경에서 별도로 설정해야 함</p>
+        <a href="../../crates/keepers/src/main.rs" target="_blank" rel="noopener noreferrer">실행 옵션 및 반복 처리 코드 ↗</a>
+      </details>
     </section>
     <section class="rs-compare" hidden aria-label="마켓별 계약 구조 비교">
       <h3>마켓을 만들 때와 처음 차입할 때, 계약 수는 어떻게 달라질까?</h3>
@@ -693,9 +853,60 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
     #radius-stellar-map .rs-sheet>svg[aria-labelledby]:has(+ .rs-life:not([hidden])){height:430px!important}
   }
   #radius-stellar-map .release-ops{grid-column:1/-1}
+  #radius-stellar-map .sg{min-width:0;overflow-wrap:anywhere;font-size:14px;line-height:1.65}
+  #radius-stellar-map .sg[hidden]{display:none}
+  #radius-stellar-map .sg p{line-height:1.65;color:var(--rs-detail);margin:7px 0}
+  #radius-stellar-map .sg h4{margin:0 0 8px;font-size:clamp(17px,2cqw,21px);letter-spacing:-.035em;line-height:1.4}
+  .sg>section,#storage-ttl,.sg>footer{border-top:1px solid var(--rs-border);padding:20px 0 10px;margin-top:12px}
+  #radius-stellar-map .sg small{display:block;font:700 12px/1.5 ui-monospace,monospace;letter-spacing:.04em;color:var(--rs-accent)}
+  #radius-stellar-map .sg h4 small{display:inline-block;padding-right:12px;font-size:15px}
+  .sg-route,.sg-pair,.sg-math{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:27px;margin:15px 0;padding:0;list-style:none}
+  .sg-route li,.sg-pair>div,.sg-box{position:relative;padding:15px 16px;border-radius:10px;background:var(--rs-faint);break-inside:avoid;color:var(--rs-detail)}
+  .sg-route li{border-top:3px solid var(--rs-accent)}
+  .sg-route li:last-child{border-color:var(--rs-share);background:color-mix(in srgb,var(--rs-share) 8%,var(--background))}
+  .sg-route li+li:before{content:'→';position:absolute;left:-27px;width:27px;text-align:center;top:calc(50% - 17px);font-size:20px;color:var(--rs-accent)}
+  .sg :is(.sg-route,.sg-pair,.sg-box) b{display:block;font-size:16px;color:var(--foreground);margin:3px 0 5px}
+  .sg-pair{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .sg-three{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .sg-pair a{display:block;margin-top:7px}
+  #radius-stellar-map .sg a{color:var(--rs-accent);font-weight:600;text-underline-offset:3px}
+  #radius-stellar-map .sg .sg-note{margin:12px 0;padding:12px 16px;border-left:3px solid var(--rs-accent);background:var(--rs-row);color:var(--foreground)}
+  .sg details{background:var(--rs-faint);border-radius:8px;margin:9px 0;padding:11px 15px}
+  .sg summary{cursor:pointer;font-weight:650}
+  .sg-links{display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;margin-top:12px}
+  #radius-stellar-map .sg-links button{border:1px solid var(--rs-border);border-radius:8px;font-weight:600;padding:8px 12px;font-size:13px}
+  #radius-stellar-map .sg-links button[aria-pressed=true]{background:var(--rs-row);border-color:var(--rs-accent);color:var(--rs-accent)}
+  .sg-box{margin:14px 0 22px;border:1px solid var(--rs-border);background:var(--background)}
+  .sg-math{grid-template-columns:1fr auto 1fr auto 1fr;align-items:center;text-align:center;font-weight:600;font-size:13px;gap:8px}
+  .sg-math span{padding:12px 4px;background:var(--rs-faint);border-radius:8px}
+  .sg-math strong{display:block;font-size:clamp(17px,2.3cqw,26px);font-variant-numeric:tabular-nums;color:var(--foreground)}
+  .sg-math span:last-child{background:var(--rs-row)}
+  .sg-math span:last-child strong{color:var(--rs-accent)}
+  @container rs (max-width:800px){
+    .sg-route,.sg-three{grid-template-columns:1fr}
+    .sg-route li+li:before{content:'↓';left:calc(50% - 13px);top:-33px}
+  }
+  @container rs (max-width:590px){
+    .sg-pair,.sg-math{grid-template-columns:1fr}
+    .sg-math{gap:2px}
+    .sg-math span{display:flex;align-items:center;justify-content:space-between;padding:9px 12px;gap:5px}
+  }
   #radius-stellar-map .rs-keeper{overflow-wrap:anywhere;padding:4px 0 0}
   #radius-stellar-map .rs-keeper :is(.kp-intro,.kp-outcomes p,.kp-flow p){line-height:1.6;color:var(--rs-detail)}
-  #radius-stellar-map .rs-keeper .kp-intro{font-size:14px;margin:8px 0 16px}
+  #radius-stellar-map .rs-keeper .kp-intro{font-size:14px;margin:8px 0}
+  #radius-stellar-map .rs-keeper :is(.kp-scope,.kp-options,.kp-mode,.kp-ops){font-size:13px;line-height:1.6}
+  #radius-stellar-map .kp-scope{margin-bottom:16px;color:var(--rs-detail)}
+  #radius-stellar-map .kp-scope b{color:var(--foreground)}
+  #radius-stellar-map .kp-options{display:flex;align-items:center;flex-wrap:wrap;gap:6px 20px;margin-top:16px}
+  #radius-stellar-map .kp-options label{display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px;cursor:pointer;min-height:32px}
+  #radius-stellar-map .kp-options input{margin:0;accent-color:var(--rs-accent);width:16px;height:16px;cursor:pointer}
+  #radius-stellar-map .kp-options span{font-size:12px;color:var(--rs-detail)}
+  #radius-stellar-map .kp-mode{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;border-bottom:1px solid var(--rs-border);margin-bottom:14px;padding-bottom:12px}
+  #radius-stellar-map .kp-mode b,#radius-stellar-map .kp-ops a{color:var(--rs-accent)}
+  #radius-stellar-map .kp-mode code{margin-left:auto;font-size:12px}
+  #radius-stellar-map .kp-ops{margin-top:10px;padding:10px 14px;border-radius:9px;background:var(--rs-faint)}
+  #radius-stellar-map .kp-ops summary{cursor:pointer;font-weight:650}
+  #radius-stellar-map .kp-ops p{margin:8px 0;color:var(--rs-detail)}
   #radius-stellar-map :is(.kp-choices,.kp-flow,.kp-outcomes){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
   #radius-stellar-map .kp-choices button{border:1px solid var(--rs-border);border-radius:12px;text-align:left;padding:14px 16px;font-size:13px;color:var(--rs-detail);line-height:1.55}
   #radius-stellar-map .kp-choices b{display:block;color:var(--foreground);font-size:18px;margin:2px 0}
@@ -717,6 +928,8 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
   @container rs (max-width:720px){
     #radius-stellar-map :is(.kp-choices,.kp-flow,.kp-outcomes){grid-template-columns:1fr}
     #radius-stellar-map .kp-choices{gap:6px}
+    #radius-stellar-map .kp-options{display:grid;gap:4px}
+    #radius-stellar-map .kp-mode code{width:100%}
     #radius-stellar-map .kp-choices button{padding:9px 12px}
     #radius-stellar-map .kp-choices b{font-size:15px;margin:0}
     #radius-stellar-map .kp-choices small{float:right;font-size:10px}
@@ -953,6 +1166,7 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
   const keys = [...root.querySelectorAll('[data-key]')]
   const live = root.querySelector('#rs-active')
   const screens = {
+    stellar:['Stellar의 특성',[],'Testnet 계정과 저장 수명'],
     keeper:['Keeper · 역할과 실행 조건',[],'저장 수명 관리, 수수료 재지급, 직접 청산'],
     status:['구현 현황',[],'트랜치 1과 트랜치 2의 검증 결과와 마일스톤별 작업'],
     local:['Standalone 원장과 Local Adapter',[],'실제 로컬 원장에서 계정과 거래를 조회하고 NAV를 공급하는 방법'],
@@ -1078,6 +1292,7 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
     filter:graph('filter'),scale:graph('scale'),sac:coins(-10,13,amber,5)+coins(14,21,amber,3)+check(18,-16,green)
   }
   const instructions = {
+    stellar:'Stellar의 특성',
     keeper:'Keeper의 역할과 실행 순서',
     status:'구현 현황',
     local:'Stellar Local 조회 구조와 NAV 공급 방법',
@@ -1548,23 +1763,30 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
   const keeperButtons=[...keeperPanel.querySelectorAll('[data-keeper]')]
   const keeperRoles={
     storage:{
-      heading:'저장 수명(TTL)이 얼마 남지 않았을 때',
+      heading:'Storage Keeper · 점검 대상과 실행 순서',
+      monitor:['잔여 수명 보고','남은 원장 수가 기준 이하면 extend_required, 키가 조회되지 않으면 restore_required_or_missing을 기록함'],
+      example:'기준이 100,000이고 남은 원장 수가 80,000이면 연장 필요로 보고함. 원장 수명은 그대로이며 점검은 종료 코드 1로 끝남',
       stages:[
-        ['대상 등록','설정 파일에 WASM 코드, 계약 인스턴스, 보존할 영구 데이터 키를 지정함'],
+        ['대상 등록','Registry와 이벤트로 새 마켓과 볼트를 확인하고 설정한 키 목록에 합침'],
         ['남은 원장 수 계산','getLedgerEntries로 만료 원장 번호에서 최신 원장 번호를 뺀 값을 구하고 threshold와 비교함'],
         ['복원·연장 후 재조회','항목이 없으면 복원을 먼저 시도함. 남은 수명이 짧거나 복원한 항목은 연장 후 TTL을 다시 확인함']
       ],
       hold:'남은 수명이 기준을 넘으면 거래를 생략함. 누락된 키를 복원하지 못하면 실패로 기록하고 다음 항목을 확인함',
       success:'계약과 데이터의 보존 기간을 늘림. Repo 만기, 이자율, 채무, KYC 유효기간은 바뀌지 않음',
-      runtime:'Rust · radius-keepers storage는 설정 파일의 RPC와 네트워크를 대조함. --watch로 반복할 수 있으며 점검 결과는 .status.json에 기록함',
-      links:[['crates/keepers/src/storage.rs','실행 코드'],['config/maintenance/README.md','TTL 설정'],['crates/keepers/src/storage/tests.rs','테스트 9건']],
+      runtime:'설정한 네트워크의 RPC를 사용함. 수명 연장에는 운영 계정의 서명이 필요하며 예치나 상환은 수행하지 않음',
+      links:[['crates/keepers/src/storage.rs','실행 코드'],['config/maintenance/README.md','TTL 설정'],['crates/keepers/src/storage/discovery.rs','자동 등록'],['crates/keepers/src/storage/discovery/tests.rs','탐색 테스트']],
       title:'Storage Keeper · 저장 수명 연장과 검증',
-      note:'예시는 등록한 영구 데이터가 보관된 경우임. 응답에 키가 없어도 실제로 복원할 수 있는지는 거래 결과로 확인함',
+      note:'예시는 등록한 영속 데이터가 보관된 경우임. 응답에 키가 없어도 실제로 복원할 수 있는지는 거래 결과로 확인함',
       lanes:['keeper','stellarCli','keeperRpc','ledgerData'],
-      steps:[
-        '조회  /  기본 모드에서는 여기까지 진행함',
+      reads:[
+        '자동 탐색  /  discovery 설정 시 실행',
+        ['keeper','keeperRpc','신규 이벤트와 등록 목록 요청','getEvents · getLedgerEntries','call','자동 탐색'],
+        ['keeperRpc','keeper','마켓·볼트 연결과 지분 보유자 대조','Registry · Factory','deploy','등록 확인'],
+        '조회  /  등록한 저장 항목의 수명 확인',
         ['keeper','keeperRpc','등록한 키 조회','getLedgerEntries','call','키 목록'],
         ['keeperRpc','keeper','잔여 TTL 또는 미조회 확인','liveUntilLedgerSeq','deploy','조회 결과'],
+      ],
+      writes:[
         '실행  /  --execute를 지정한 경우에만 필요한 거래를 제출함',
         ['keeper','stellarCli','누락된 항목 복원 요청','restore','call','복원 요청'],
         ['stellarCli','keeperRpc','복원 거래 제출','restore','call','서명 거래'],
@@ -1577,6 +1799,8 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
     },
     fee:{
       heading:'상환은 끝났지만 수수료를 보내지 못했을 때',
+      monitor:['재지급 가능 여부 보고','보류액이 없으면 no_fees, 수령 승인이 없으면 frozen, 지급할 수 있으면 ready를 출력함'],
+      example:'수령 승인이 복원되면 ready로 표시함. 보류 수수료는 그대로 남고 대여자의 환매 가능액도 유지됨',
       stages:[
         ['보류액 확인','등록된 마켓의 LendingVault에서 deferred_fees()를 조회함. 보류액은 대여자의 환매 가능 자산에서 제외됨'],
         ['수령 자격 확인','마켓 생성 시 고정된 수수료 수령자가 현금 자산을 받을 수 있는지 SAC의 authorized()로 조회함'],
@@ -1584,16 +1808,18 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
       ],
       hold:'보류액이 0이거나 수령자 승인이 없으면 제출하지 않음. 전송 실패 시 보류액이 유지됨',
       success:'테스트 최소 단위로 상환액 9,090 중 9를 보류함. 승인 복원 후 9를 지급하고 보류액은 0이 됨. 대여자 몫 9,081은 그대로임',
-      runtime:'Rust · Standalone 전용. --watch 60으로 실행하면 60초 간격으로 다시 조회함. 수령 주소를 교체하지 않음',
+      runtime:'로컬 Standalone 전용임. 수령 자격을 변경하거나 수령 주소를 교체할 수 없음',
       links:[['crates/keepers/src/fee.rs','Rust 코드'],['crates/keepers/README.md','실행 방법'],['tests/integration/src/keepers.rs','WASM 테스트']],
       title:'Fee Keeper · 수령 승인 복원 후 재지급',
       note:'차입자의 상환과 담보 잠금 해제는 이미 끝난 상태임. 누구나 재지급을 요청할 수 있고, 자금은 마켓에 고정된 주소로만 이동함',
       lanes:['keeper','market','lv','cashSac','fee'],
-      steps:[
+      reads:[
         '조회  /  Stellar RPC를 통해 보류액과 수령 자격을 확인함',
         ['keeper','market','볼트와 수령 주소 확인','config','call','고정 설정'],
         ['keeper','lv','보류 수수료 확인','deferred_fees','call','보류액 9'],
         ['keeper','cashSac','수령자 보유 승인 확인','authorized','call','승인 복원'],
+      ],
+      writes:[
         '실행  /  --execute · 수령 승인이 복원된 경우',
         ['keeper','market','보류 수수료 전송 요청','collect_fees','call','재지급 요청'],
         ['market','lv','고정 수령자에게 지급 지시','claim_deferred_fee','call','전액 지급'],
@@ -1603,6 +1829,8 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
     },
     liquidation:{
       heading:'담보가 부족하거나 만기 후에도 채무가 남았을 때',
+      monitor:['청산 가능 여부 보고','채무가 없으면 no_position, 청산 시점이나 권한을 기다리면 waiting, 조건과 한도가 맞으면 ready와 견적을 출력함'],
+      example:'대여자 우선 기간에 제3자가 조회하면 waiting을 표시함. 이후 청산 가능한 견적이 나와도 현금·지분·담보는 이동하지 않음',
       stages:[
         ['대상 확인','설정한 마켓의 등록 정보와 차입자를 대조하고 미상환 포지션이 있는지 확인함'],
         ['청산 견적 검증','RepoRouter.preview_liquidation()으로 사유와 권한을 확인함. 하위 현금, 지분 납부액, 현금 납부액의 합이 P2와 일치해야 함'],
@@ -1610,16 +1838,18 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
       ],
       hold:'청산 조건이 충족되지 않거나 대여자 우선 기간 중 제3자이면 대기함. 가격 조회 실패나 한도 불일치 시 제출하지 않음',
       success:'테스트에서 청산자가 지분으로 1,000, 현금으로 8,090을 납부해 채무 9,090을 정산함. 지정 수령자는 담보 9,000을 받음',
-      runtime:'Rust · Standalone 전용. --watch로 주기 조회하며 청산자 계정이 납부함. 승인 철회로 실행이 실패하면 자산 이전과 채무 정산이 함께 취소됨',
+      runtime:'로컬 Standalone 전용임. 청산자가 납부하며 실행 시 승인이 철회되면 자산 이전과 채무 정산이 함께 취소됨',
       links:[['crates/keepers/src/liquidation.rs','Rust 코드'],['config/maintenance/market-keepers.example.json','한도 설정'],['tests/integration/src/keepers.rs','WASM 테스트']],
       title:'Liquidation Keeper · 담보 부족에 따른 혼합 정산',
       note:'청산 사유와 유예·우선 기간은 컨트랙트가 원장 기준으로 판정함. 아래 금액은 로컬 테스트의 최소 단위이며 지분 납부액은 현금 환산값임',
       lanes:['keeper','router','market','lv','cv','kpRecipient'],
-      steps:[
+      reads:[
         '조회  /  설정된 차입자와 납부 한도를 대조함',
         ['keeper','market','미상환 채무 확인','position','call','P2 9,090'],
         ['keeper','router','청산 가능 여부와 수량 조회','preview_liquidation','call','견적 요청'],
         ['router','keeper','정산 조건 반환','LiquidationQuote','deploy','담보 9,000'],
+      ],
+      writes:[
         '실행  /  --execute · 청산자 서명과 최신 조건 재검사',
         ['keeper','router','청산자가 한도에 서명','liquidate','call','청산 요청'],
         ['router','market','견적과 자격 다시 검사','settle_direct','call','정산 요청'],
@@ -1630,21 +1860,70 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
       ]
     }
   }
+  const keeperWatch=keeperPanel.querySelector('#kp-watch')
+  const keeperExecute=keeperPanel.querySelector('#kp-execute')
+  const ttlPanel=keeperPanel.querySelector('#storage-ttl')
+  const ttlCases=[...ttlPanel.querySelectorAll('[data-ttl]')]
+  const phaseText={
+    open:'차입 중에는 마켓의 포지션·추가 차입 시각과 대여 볼트의 채권·이자 기록을 함께 유지함. 담보 볼트의 할당도 계속 확인함',
+    overdue:'만기가 지나도 채무가 남아 있으면 같은 키를 계속 점검함. Storage Keeper는 청산을 실행하거나 만기 시각을 바꾸지 않음',
+    repaid:'채무가 0이면 다음 점검에서 차입자 채권 키를 제외함. 등록 기록과 볼트 장부는 유지하고 지분·보류 수수료는 해당 키가 존재할 때 계속 점검함'
+  }
+  const phases=[...ttlPanel.querySelectorAll('[data-ttl-phase]')]
+  function selectPhase(phase){
+    phases.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.ttlPhase===phase)))
+    ttlPanel.querySelector('#ttl-phase-result').textContent=phaseText[phase]
+  }
+  phases.forEach(b=>b.onclick=()=>selectPhase(b.dataset.ttlPhase))
+  selectPhase('open')
+  let ttlSample='120606'
+  function previewTtl(){
+    const execute=keeperExecute.checked
+    let result
+    if(ttlSample==='missing'){
+      result=execute?'복원 시도 → 성공 시 연장 → TTL 재조회. 삭제나 키 오류로 복원할 수 없으면 실패로 기록함':'restore_required_or_missing · 키를 찾지 못함. 보관 여부 확인이 필요하며 복원 거래는 제출하지 않음'
+    }else if(Number(ttlSample)<=100000){
+      result=execute?'연장 요청 → 500,000개 목표 → 재조회. 100,000개 초과를 확인해야 maintained로 기록함':'extend_required · 연장 필요. 조회 전용이므로 만료 원장 번호는 유지됨'
+    }else{
+      result='healthy · 기준보다 많이 남아 거래를 생략함'
+    }
+    ttlPanel.querySelector('#ttl-result').textContent=(execute?'실행 모드 예시　':'조회 모드 예시　')+result
+    ttlCases.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.ttl===ttlSample)))
+  }
+  ttlCases.forEach(b=>b.onclick=()=>{ttlSample=b.dataset.ttl;previewTtl()})
   let keeperKind='storage'
+  function keeperSequence(){
+    const role=keeperRoles[keeperKind]
+    if(keeperExecute.checked)return {...role,steps:[...role.reads,...role.writes]}
+    const lanes=role.lanes.filter(id=>role.reads.some(step=>Array.isArray(step)&&(step[0]===id||step[1]===id)))
+    return {title:role.title.split(' · ')[0]+' · 모니터링',note:'조회 결과를 출력하고 이번 점검을 마침. 거래 제출 옵션을 선택하면 후속 처리 순서도 볼 수 있음',lanes,steps:role.reads}
+  }
   function selectKeeper(kind){
     keeperKind=kind
+    ttlPanel.hidden=kind!=='storage'
+    if(kind==='storage')previewTtl()
     const data=keeperRoles[kind]
     keeperButtons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.keeper===kind)))
-    const flow=data.stages.map(([title,body],i)=>'<li><small>'+['01　조회','02　판단','03　실행'][i]+'</small><b>'+esc(title)+'</b><p>'+esc(body)+'</p></li>').join('')
+    const execute=keeperExecute.checked,watch=keeperWatch.checked
+    const stages=execute?data.stages:[...data.stages.slice(0,2),data.monitor]
+    const flow=stages.map(([title,body],i)=>'<li><small>'+['01　모니터링','02　조건 확인',execute?'03　거래 제출':'03　결과 출력'][i]+'</small><b>'+esc(title)+'</b><p>'+esc(body)+'</p></li>').join('')
     const links=data.links.map(([path,label])=>'<a href="../../'+path+'" target="_blank" rel="noopener noreferrer">'+esc(label)+' ↗</a>').join('')
-    keeperPanel.querySelector('#kp-info').innerHTML='<h4>'+esc(data.heading)+'</h4><ol class="kp-flow">'+flow+'</ol>'+
-      '<div class="kp-outcomes"><div><b>대기·실패 조건</b><p>'+esc(data.hold)+'</p></div><div><b>처리 결과</b><p>'+esc(data.success)+'</p></div></div>'+
+    const interval=kind==='storage'?21600:60
+    keeperPanel.querySelector('#kp-period').textContent='--watch '+interval
+    const mode=(execute?'조회 후 조건부 실행':'조회 전용')+' · '+(watch?(kind==='storage'?'점검 성공 후 6시간 대기 및 반복':'점검 성공 후 60초 대기 및 반복'):'한 번 점검')
+    const command='radius-keepers '+kind+(kind==='storage'?' storage.json':' policy.json')+(execute?' --execute':'')+(watch?' --watch '+interval:'')
+    keeperPanel.querySelector('#kp-info').innerHTML='<div class="kp-mode"><b>'+esc(mode)+'</b><code>'+esc(command)+'</code></div>'+
+      '<h4>'+esc(data.heading)+'</h4><ol class="kp-flow">'+flow+'</ol>'+
+      '<div class="kp-outcomes"><div><b>대기·실패 조건</b><p>'+esc(data.hold)+'</p></div><div><b>'+(execute?'실행 결과 예시':'모니터링 예시')+'</b><p>'+esc(execute?data.success:data.example)+'</p></div></div>'+
       '<div class="kp-foot">'+esc(data.runtime)+'<br>'+links+'</div>'
   }
-  keeperButtons.forEach(b=>b.onclick=()=>{
-    selectKeeper(b.dataset.keeper)
+  function previewKeeper(kind){
+    selectKeeper(kind)
     drawSequence('keeper')
-  })
+  }
+  keeperButtons.forEach(b=>b.onclick=()=>previewKeeper(b.dataset.keeper))
+  keeperExecute.onchange=()=>previewKeeper(keeperKind)
+  keeperWatch.onchange=()=>selectKeeper(keeperKind)
   selectKeeper(keeperKind)
   const localPanel=root.querySelector('.rs-local')
   const navPanel=root.querySelector('.rs-nav')
@@ -1655,6 +1934,7 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
     if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return
     event.preventDefault()
     const tab=controls.find(button=>button.dataset.scene===link.hash.slice(1))
+    if(link.hasAttribute('data-storage-link'))selectKeeper('storage')
     if(tab)tab.click()
     else {
       update(link.hash.slice(1))
@@ -1745,7 +2025,7 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
     if(row)focusStep(selectedStep===+row.dataset.n?-1:+row.dataset.n)
   })
   function drawSequence(key){
-    const flow=key==='keeper'?keeperRoles[keeperKind]:flows[key]
+    const flow=key==='keeper'?keeperSequence():flows[key]
     sequence.querySelector('h3').textContent=flow.title
     sequence.querySelector('.rs-note').textContent=flow.note
     let n=0
@@ -2041,7 +2321,7 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
        '발행자 승인 후 기존 요청과 미확정 거래를 확인하고 공식 Sandbox 경로에서 테스트 수량을 요청함. 12월 22일 조회 잔액은 0 WTGXX였음',
        '성공 거래의 수령 주소와 금액을 확인함. 같은 단위로 환산한 Horizon과 SAC의 잔액 증가분이 수령량과 일치함. 볼트 예치와 별도로 검증함'],
       [16,'운영 검증','만기 전후 원장 데이터 수명 유지와 복원',
-       '저장 항목별 수명(TTL) 연장 기준, 실행 주기, 비용 한도와 장애 알림을 정함. 장기 미사용으로 보관 처리된 항목을 복원하고 만기 상환과 환매를 진행함',
+       '새 Testnet 배포에서 TTL 17건을 연장하고 6시간 점검을 등록함. 11월 거래의 보관 항목 18개를 복원함. 남은 검증은 최신 13자리 지분과 보류 수수료가 있는 Testnet 포지션을 복원하고 상환·환매하는 것임',
        '복원 전후 P2·현금·지분·보류 수수료·담보 할당·환매액이 일치함. 저장 수명을 늘려도 KYC 유효기간은 바뀌지 않음'],
       [63,'최종 검증','최종 배포본에서 만기 전후 경계값 재검증',
        '마켓 생성 조건과 최초 차입 최소액의 경계값을 확인함. 만기 1초 전·정각·1초 후에 예치, 차입, 상환, 인출 및 환매를 다시 시험함',
@@ -2270,18 +2550,18 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
 
   const keeperStatus=`
     <section class="t1-group keeper-status" aria-labelledby="keeper-title">
-      <h4><small>08</small><strong id="keeper-title">Keeper · 운영 자동화</strong><span>구현 3건 · 로컬 검증</span></h4>
+      <h4><small>08</small><strong id="keeper-title">Keeper · 모니터링과 조건부 실행</strong><span>Storage · Testnet 연장 및 복원 확인</span></h4>
+      <p>운영자가 실행하는 Rust 프로그램이 등록된 대상의 상태를 조회함. 기본은 1회 조회이며 <code>--watch 60</code>은 반복 조회만 켬. 거래 제출에는 <code>--execute</code>와 서명 계정이 필요함</p>
       <table aria-labelledby="keeper-title">
-        <thead><tr><th scope="col">Keeper</th><th scope="col">역할</th><th scope="col">구현 상태</th></tr></thead>
+        <thead><tr><th scope="col">Keeper</th><th scope="col">모니터링 대상</th><th scope="col">실행 조건과 동작</th><th scope="col">상태</th></tr></thead>
         <tbody>
-          <tr><th scope="row"><a href="../../crates/keepers/src/storage.rs" target="_blank" rel="noopener noreferrer">Storage Keeper</a></th><td>컨트랙트 코드·인스턴스·등록 데이터의 TTL 연장 및 보관 항목 복원</td><td class="ready">✓ 구현</td></tr>
-          <tr><th scope="row"><a href="../../crates/keepers/README.md" target="_blank" rel="noopener noreferrer">Fee Keeper</a></th><td>보류 수수료 조회 및 수령 자격 복원 후 collect_fees() 재시도</td><td class="ready">✓ 구현</td></tr>
-          <tr><th scope="row"><a href="../../crates/keepers/README.md" target="_blank" rel="noopener noreferrer">Liquidation Keeper</a></th><td>청산 가능 포지션 감지 및 조건 재확인 후 청산 실행</td><td class="ready">✓ 구현</td></tr>
+          <tr><th scope="row"><a href="../../crates/keepers/src/storage.rs" target="_blank" rel="noopener noreferrer">Storage</a></th><td>코드·계약·데이터의 남은 저장 수명</td><td>설정 예시에서 잔여 100,000개 이하이면 500,000개까지 연장함. 미조회 시 복원을 먼저 시도함</td><td class="ready">✓ 구현</td></tr>
+          <tr><th scope="row"><a href="../../crates/keepers/src/fee.rs" target="_blank" rel="noopener noreferrer">Fee</a></th><td>보류 수수료와 수령자의 현금 SAC 승인</td><td>보류액이 있고 수령자가 승인되면 고정 주소로 지급을 요청함</td><td class="ready">✓ 구현</td></tr>
+          <tr><th scope="row"><a href="../../crates/keepers/src/liquidation.rs" target="_blank" rel="noopener noreferrer">Liquidation</a></th><td>미상환 채무·청산 시점·권한·견적</td><td>청산이 가능하고 납부·수령 한도를 충족하면 정산을 요청함</td><td class="ready">✓ 구현</td></tr>
         </tbody>
       </table>
-      <button type="button" class="kp-open">Keeper별 역할과 시퀀스 보기 →</button>
-      <p>세 Keeper 모두 radius-keepers Rust 바이너리로 실행함. 세 작업 모두 기본은 조회 전용이며 --execute를 지정해야 거래를 제출함</p>
-      <p>Storage는 설정한 RPC를 사용함. Fee와 Liquidation은 Standalone 전용임. --watch 60으로 60초 간격으로 반복할 수 있음. <a href="../../tests/integration/src/keepers.rs" target="_blank" rel="noopener noreferrer">WASM 통합 테스트 4건</a>을 통과함. 실제 노드 서명과 Testnet 검증은 별도임</p>
+      <button type="button" class="kp-open">Storage Keeper · TTL 및 복원 절차 보기 →</button>
+      <p>Storage는 모의 Testnet에서 TTL 연장과 보관 항목 복원을 확인함. Fee와 Liquidation은 Standalone 전용임. <a href="../../tests/integration/src/keepers.rs">WASM 통합 테스트 5건</a> · <a href="../../config/maintenance/storage-testnet.ko.md">원장 검증 기록</a></p>
     </section>`
   function drawTranche(){
     releaseSwitch.hidden=t1Scene!=='loan'
@@ -2748,14 +3028,16 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
     root.querySelector('.wt-sandbox').hidden=key!=='loan'
     root.querySelector('.rs-sheet .chain-jump').hidden=key!=='chain'
     const status=key==='status'
-    root.classList.toggle('is-status',status)
+    const stellar=key==='stellar'
+    root.querySelector('#stellar-panel').hidden=!stellar
+    root.classList.toggle('is-status',status||stellar)
     panelT1.hidden=!status
     controls.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.scene===key)))
-    if(status){
-      if(!t1Scene)showTranche('loan')
+    if(status||stellar){
+      if(status&&!t1Scene)showTranche('loan')
       current=key
       previousWidth=w
-      live.textContent=screens.status[0]
+      live.textContent=screens[key][0]
       return
     }
     keeperPanel.hidden=key!=='keeper'
@@ -2775,10 +3057,10 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
     image.innerHTML=scene.art
     live.textContent=scene.title
   }
-  const restore = s => update(location.hash.slice(1) || s?.privateContent?.view || 'loan',true)
+  const restore = s => update(location.hash.slice(1) || s?.privateContent?.view || 'stellar',true)
   controls.forEach(b=>b.addEventListener('click',()=>{
     const inSequence=current!=='status'&&sequence.getBoundingClientRect().top<100
-    const switchingStatus=current==='status'||b.dataset.scene==='status'
+    const switchingStatus=[current,b.dataset.scene].some(k=>k==='status'||k==='stellar')
     update(b.dataset.scene)
     if(switchingStatus)root.scrollIntoView({block:'start'})
     else if(inSequence)sequence.scrollIntoView({block:'start'})
@@ -2789,7 +3071,7 @@ body{margin:0 auto;max-width:1180px;padding:clamp(14px,3vw,42px);color:var(--for
     }).catch(()=>{})
   }))
   root.addEventListener('click',e=>{
-    if(e.target.closest('.kp-open')){root.querySelector('[data-scene=keeper]').click();return}
+    if(e.target.closest('.kp-open')){selectKeeper('storage');root.querySelector('[data-scene=keeper]').click();return}
     if(!e.target.closest('.chain-jump'))return
     setTranche(false)
     showTranche('chain')

@@ -392,6 +392,12 @@ fn keep_alive_extends_only_the_requested_position_and_instance() {
                 .get_ttl(&Key::Position(f.holder.clone())),
             500000
         );
+        for key in [
+            Key::LastDraw(f.holder.clone()),
+            Key::PrincipalTimesStart(f.holder.clone()),
+        ] {
+            assert_eq!(f.e.storage().persistent().get_ttl(&key), 500_000);
+        }
         assert_eq!(f.e.storage().instance().get_ttl(), 500000);
         assert_eq!(
             f.e.storage().persistent().get_ttl(&Key::Position(other)),

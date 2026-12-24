@@ -1,0 +1,706 @@
+{
+  "network": "Test SDF Network ; September 2015",
+  "mock": true,
+  "accounts": {
+    "issuer": "GAJNHEFRUJV34ENTEOMMVPBTCG4S32F6RZIL2NAXS2JAYBJEXPBIBPQP",
+    "lender": "GBJX56LD6QQKACUMDBBUFLCLYLGYFCG4MOZI4S22AYPJZCHFXQ6OT6G2",
+    "borrower": "GBRPCAMKT4PS7Q4N2HLHGJSBHLXLEF5XUI4R5MYEO6DCLGVRYSV4WONI"
+  },
+  "payer": "GCMEOYFB5DOGBYDXSZXDHFACOXGKYREDFS6TAZEHCMWS5N435FCPEQAD",
+  "market": {
+    "name": "ttl",
+    "id": "CD4YXSTDHU36D7QLQ467XTL23VWS2ZJNLXS3YE4A4TEREQQRZ6QYAYLJ",
+    "vault": "CBNK5EOLNYTELE627YIC5F3VRZIABJFNSJLQF6MYZUBQ5GICNXYDROPN",
+    "maturity": 1798178453,
+    "position": {
+      "due": "80011108",
+      "opened": "1798092079",
+      "principal": "80000000"
+    }
+  },
+  "permissionAdapter": "CCAXLC335J6Q6OS3VSYXTVKLNWHZZPEXTEX2DUVH5UURQYPFYMUCZNND",
+  "collateralVault": "CBFBMZUVUDOPJAUYQQNQOTL37S65A637KLTCFMQUL3C3JLBBIY3CNHSY",
+  "config": {
+    "rpc_url": "https://soroban-testnet.stellar.org",
+    "network_passphrase": "Test SDF Network ; September 2015",
+    "threshold": 100000,
+    "extend_to": 500000,
+    "contracts": [
+      {
+        "id": "CBNZTBUKLLNLZ2WONKE6KGFFYNVK55GAIVKH3QYF52VHHDYIWCUSRSOM",
+        "wasm_hash": "f68a0bf398822d78777b67d99a14aa11f905e1711c4c7c02ca5ef138ff3460f0"
+      },
+      {
+        "id": "CAP3X54PPZ4IPZYLOLB6W52FZ4DRSWCVOPMSMEWWVERTKKRGAPPIA3EJ",
+        "wasm_hash": "3b25680edaf2587d6d99edd06e518d1ecce10eccda9bd67b9d5483867c9ee1de",
+        "lending_assets": [
+          "CDBGPNKC2W323XADF52AKZKC4IRUZNGWCRVINHX6OBOO7IUYYGRIN6N2",
+          "CDDFZKIJ5EH6SSQSMNMQEMMKC6G23D7BOBQKJ2UT4NVO3BVNLUBK2IID"
+        ],
+        "collateral_assets": [
+          {
+            "asset": "CCEAD7KXYGJF57X26YSQKITQJBBHGD3UCCUNHTPJN6WTZDWK3CNDP7JY",
+            "depths": [
+              1,
+              2,
+              3
+            ],
+            "nav": true
+          }
+        ]
+      },
+      {
+        "id": "CCAXLC335J6Q6OS3VSYXTVKLNWHZZPEXTEX2DUVH5UURQYPFYMUCZNND",
+        "wasm_hash": "f5a970a42a780ea264eb61db8a00e7e08ffad16c650b63928a11a3da156f811f"
+      },
+      {
+        "id": "CBDS5HZMO5IO7GMEI4T6TWNVE6NTDPZPL7D4HP2QEA5E5SRAV7H5PQMG",
+        "wasm_hash": "b2d45571fa8050381f05eccf8801853149e4da3b680655b718fcb26176ecf6b5"
+      },
+      {
+        "id": "CD4PG5HPAQBVWDTIQ6G3EOCKFN3QATO3WZPYN5GZFPIM3SCO73PSWSZZ",
+        "wasm_hash": "8b2f62f9463c6ca5de2836d2d3f22309859a08394e2ee4846bb7dcf0c865a0c3"
+      },
+      {
+        "id": "CBJDRSX7Y5M5VODLJLQWOOYTV4HWCL22452UWQK3WMTJGUYAM5EKFILQ",
+        "wasm_hash": "4a0b8a2e69fd08043f83d5b1fc4dbd113cc673c81a8ca31b3bbe343c776cc83c"
+      },
+      {
+        "id": "CB77KZLQOG5OVZADOXRJ2AKFKS2Z6R6GJF7ZHKBKTCLSTAH4L74PLLEV",
+        "wasm_hash": "c6b30c46dc693607917de1ab7193619e80b7b50d980b37657eaebb3d7a6ac8bf"
+      },
+      {
+        "id": "CDO7JLWSCFBPBTIYP4STMGYGMADJIDGPUG4PH37VMDTO3OET4EE54OTD",
+        "wasm_hash": "4096e13831dcee52102ce814b29c9d823807716fd986d4b86e3db68a8092386e"
+      },
+      {
+        "id": "CCP2EIONQNUGW6BUJQVQM4JXLQOMNEH63RDDF6MHB6X5S6J62BVXHGHY",
+        "wasm_hash": "3527a190ca914b2273b963961eadac19ab9f4a54ad6c8f798b7a04e336afe1ff"
+      },
+      {
+        "id": "CDCHNCEYQDOAN7DYVWUN7GYTJKZPBLALBMBD7PBOV4KV5EWVK43FR5GC",
+        "wasm_hash": "f0d4c1617423f99dfec172d72d7f498cb1b2e1410eb5247f085a11c58ee8a259"
+      }
+    ],
+    "discovery": {
+      "market_registry": "CBNZTBUKLLNLZ2WONKE6KGFFYNVK55GAIVKH3QYF52VHHDYIWCUSRSOM",
+      "market_factory": "CDCHNCEYQDOAN7DYVWUN7GYTJKZPBLALBMBD7PBOV4KV5EWVK43FR5GC",
+      "vault_factory": "CB77KZLQOG5OVZADOXRJ2AKFKS2Z6R6GJF7ZHKBKTCLSTAH4L74PLLEV",
+      "from_ledger": 6413634,
+      "max_markets": 12,
+      "max_targets": 300
+    }
+  },
+  "wasm": {
+    "repo_market": "39320596dcde199c4bbcffbffd3845aff160594ca464e26c162097a9c652d428",
+    "lending_vault": "c139387e288ebf0a48914cdef28c0c1d2410105f800efa3a026039f2726aebca",
+    "collateral_vault": "2653bdd16ed3881fd5a3161784f061aa37013cb2c7b7983261fb34360fd8e350"
+  },
+  "deployment": {
+    "upload-lending_vault": "688a6459bc7803b680a792ba229752304833a1b56439a872cb33237d03dec7e0",
+    "upload-repo_market": "c49fd4e707173430691557639a5c7620b9e2b6f33fb41a486287a73c8c31fc59",
+    "upload-local_nav": "f2b27579879e7dce82e85b41b6b26284f00eb760247cb961a6f81b7ae917ee34",
+    "deploy-market_registry": "de5a471b2036134ff076342cd734cbae65a23a9940407a9ca328aa5c9afe8849",
+    "deploy-protocol_config": "1684327da6315f482e9b7f58283f704896e46540cadbe985153755c690d8cc80",
+    "deploy-permission_adapter": "a6149a932e2260239dcb45be49ec0a3ca415fe965b5364ba5f55038c68e17991",
+    "deploy-participant_registry": "67c4cbfb90e05c5cd275c749466b4fe64287f0602e7a0b26a2b9a216c1c064b2",
+    "deploy-repo_router": "2fd93b830e2cc68698480ede71423632e2f1a5fe3677eeb24bfbadec81e575b1",
+    "deploy-fixed_price_adapter": "47e88fc36fe4b3ecc331792be8232b7cb9ee28985732687b9b9929f97c3beef2",
+    "deploy-collateral_vault_factory": "fa044a257e9215ccadb099b38630ba8f5b6c9205cff868a802a09d133a08d53f",
+    "deploy-local_nav": "03b5d103d6d5c1902196ac7797861d39a310ed18fa0af55c40878ed18fa55e31",
+    "deploy-nav_oracle": "fd1b4ca5afd261778a13dd3341d5aa99e17b9af2b2a7b325f0a4fc982c5e0762",
+    "deploy-market_factory": "4dc4bcb6be42550a552807ef3c9874e7a5b13a3d6a708e82a50f972d28c73089",
+    "policy-max-term": "80ebff51b9d67d79bd44e37fbfae3a93eaac68e967efd7466c7d2831eeb3fbe7",
+    "policy-max-apr": "67da4a158334dc11846ae4db896b95b07f29f95186690d02dc5f02c3fb9676c2",
+    "policy-grace": "a6aa389e1ad901e82f709b36e70ba3e19a818a40d24527dde6fcc2300e173b94",
+    "policy-lender-priority": "b1194dca30dbe7f0560c0540c720b96fa8ddcc22fff1a8c6bf8a2f7ecaa24f49",
+    "policy-lending": "fb147dd90241659337f86c87e108fd380e8e27d46e025c76b1c693d4b084ae65",
+    "policy-lending-usdm1": "c1834146df7f52d7261a647d2114708b8c8d93e2a0d6ded0366ccf83335c10ea",
+    "policy-collateral": "aae6fc38631b65431ab5da37bd83055e3a7191add3fc7fed6aff293dcd7f8994",
+    "policy-nav": "9ece5ec3aed734ca3bb1bc973a68bc496b8c9a93f2f362eabad98cab63be24bc",
+    "policy-ltv-1": "124a866bd54a83473f3550a895713f6178c544e8435ec413cdcc8e349adb84f0",
+    "policy-ltv-2": "3f69050b3356b01d42146e4e49f4d14163e0c8e65c099782aed6a1800aca0391",
+    "policy-ltv-3": "f50833c7d716a6da50fdd696761b22af0a161f32feb14fac03141888316a980f",
+    "approve-factory": "d594450a243e2e7d52884ec1824de1fee727e77578d9fa58de918940356fda65"
+  },
+  "transactions": [
+    {
+      "label": "create-vault",
+      "hash": "ecf41cb9e365e64e7eb6b650636c1b294630bac13e54648007e8772c6cd03b98",
+      "ledger": 6413677,
+      "status": "success"
+    },
+    {
+      "label": "approve-vault",
+      "hash": "3d65654cc4f303dc2e022b0963b5ac7fc6805cbd6ba2818c23c5bb1eaf2a59e9",
+      "ledger": 6413678,
+      "status": "success"
+    },
+    {
+      "label": "mock-eligibility",
+      "hash": "559ded9aa0c71dacdb224c2c0e4d09b4729ea00d6761b74c735bbd04f0c9522f",
+      "ledger": 6413679,
+      "status": "success"
+    },
+    {
+      "label": "ttl-create",
+      "hash": "85b012b6794d4ab180f91627508a4d14484f0eafaa41d178834042d75e655ee8",
+      "ledger": 6413680,
+      "status": "success"
+    },
+    {
+      "label": "ttl-approve-cash",
+      "hash": "52d6b59f5027079cef11b06ea2fa340c891faf31ef28c15c0f000bebb9d64b24",
+      "ledger": 6413682,
+      "status": "success"
+    },
+    {
+      "label": "ttl-deposit",
+      "hash": "d5b0feecac7f74515e040e4b8eb063854b31f7fd060225a118258cb1fce07a26",
+      "ledger": 6413683,
+      "status": "success"
+    },
+    {
+      "label": "ttl-open",
+      "hash": "fc7c3f8a379b9044bc18c9568b96423420d04ff3b95d3e277330d759ec49551d",
+      "ledger": 6413684,
+      "status": "success"
+    },
+    {
+      "label": "keep-CD4YXSTDHU36D7QLQ467XTL23VWS2ZJNLXS3YE4A4TEREQQRZ6QYAYLJ-GBRPCAMKT4PS7Q4N2HLHGJSBHLXLEF5XUI4R5MYEO6DCLGVRYSV4WONI",
+      "hash": "612e24b58528985934fac9617cc51d39efe9de97b4f5753b0fd474f767a250de",
+      "ledger": 6413685,
+      "status": "success"
+    },
+    {
+      "label": "keep-CBNK5EOLNYTELE627YIC5F3VRZIABJFNSJLQF6MYZUBQ5GICNXYDROPN-GBRPCAMKT4PS7Q4N2HLHGJSBHLXLEF5XUI4R5MYEO6DCLGVRYSV4WONI",
+      "hash": "5730357937cd190908b758091b6076f4ca907b9d02133efe2804fadb6445f772",
+      "ledger": 6413686,
+      "status": "success"
+    },
+    {
+      "label": "keep-CBNK5EOLNYTELE627YIC5F3VRZIABJFNSJLQF6MYZUBQ5GICNXYDROPN-GBJX56LD6QQKACUMDBBUFLCLYLGYFCG4MOZI4S22AYPJZCHFXQ6OT6G2",
+      "hash": "4591cda21fbc86a32967e7036e233fc149ee705125865dca2054abfc52056525",
+      "ledger": 6413687,
+      "status": "success"
+    }
+  ],
+  "scan": {
+    "collateral_vaults": 1,
+    "end_exclusive": 6413687,
+    "lending_vaults": 1,
+    "market_events": 1,
+    "markets": 1,
+    "open_positions": 1,
+    "optional_missing": 2,
+    "review_missing": [],
+    "start_ledger": 6413634,
+    "targets": 53
+  },
+  "preExtension": {
+    "ledger": 6413686,
+    "keys": {
+      "repo_market.Position": {
+        "value": {
+          "due": "80011108",
+          "opened": "1798092079",
+          "principal": "80000000"
+        },
+        "liveUntil": 6534643
+      },
+      "repo_market.PrincipalTimesStart": {
+        "value": "143847366320000000",
+        "liveUntil": 6534643
+      },
+      "repo_market.LastDraw": {
+        "value": "1798092079",
+        "liveUntil": 6534643
+      },
+      "lending_vault.Position": {
+        "value": "80011108",
+        "liveUntil": 6534643
+      },
+      "lending_vault.HolderAccrual": {
+        "value": {
+          "principal": "80000000",
+          "principal_times_start": "143847366320000000"
+        },
+        "liveUntil": 6534643
+      },
+      "lending_vault.Debt": {
+        "value": "80011108",
+        "liveUntil": 6534639
+      },
+      "lending_vault.Cash": {
+        "value": "20000000",
+        "liveUntil": 6534639
+      },
+      "lending_vault.Accrual": {
+        "value": {
+          "principal": "80000000",
+          "principal_times_start": "143847366320000000"
+        },
+        "liveUntil": 6534639
+      },
+      "lending_vault.Balance": {
+        "value": "100000000000000",
+        "liveUntil": 6534642
+      },
+      "lending_vault.TotalSupply": {
+        "value": "100000000000000",
+        "liveUntil": 6932086
+      },
+      "permission_adapter.Approval": {
+        "value": "1798092468",
+        "liveUntil": 6534638
+      },
+      "collateral_vault.Accounting": {
+        "value": {
+          "allocations": [
+            {
+              "amount": "100000000000000",
+              "market": "CD4YXSTDHU36D7QLQ467XTL23VWS2ZJNLXS3YE4A4TEREQQRZ6QYAYLJ"
+            }
+          ],
+          "free": "0",
+          "supply": "100000000000000",
+          "total": "100000000"
+        },
+        "liveUntil": 6534636
+      }
+    }
+  },
+  "postExtension": {
+    "ledger": 6413711,
+    "keys": {
+      "repo_market.Position": {
+        "value": {
+          "due": "80011108",
+          "opened": "1798092079",
+          "principal": "80000000"
+        },
+        "liveUntil": 6913690
+      },
+      "repo_market.PrincipalTimesStart": {
+        "value": "143847366320000000",
+        "liveUntil": 6913691
+      },
+      "repo_market.LastDraw": {
+        "value": "1798092079",
+        "liveUntil": 6913692
+      },
+      "lending_vault.Position": {
+        "value": "80011108",
+        "liveUntil": 6913695
+      },
+      "lending_vault.HolderAccrual": {
+        "value": {
+          "principal": "80000000",
+          "principal_times_start": "143847366320000000"
+        },
+        "liveUntil": 6913696
+      },
+      "lending_vault.Debt": {
+        "value": "80011108",
+        "liveUntil": 6913706
+      },
+      "lending_vault.Cash": {
+        "value": "20000000",
+        "liveUntil": 6913707
+      },
+      "lending_vault.Accrual": {
+        "value": {
+          "principal": "80000000",
+          "principal_times_start": "143847366320000000"
+        },
+        "liveUntil": 6913708
+      },
+      "lending_vault.Balance": {
+        "value": "100000000000000",
+        "liveUntil": 6932087
+      },
+      "lending_vault.TotalSupply": {
+        "value": "100000000000000",
+        "liveUntil": 6932086
+      },
+      "permission_adapter.Approval": {
+        "value": "1798092468",
+        "liveUntil": 6913698
+      },
+      "collateral_vault.Accounting": {
+        "value": {
+          "allocations": [
+            {
+              "amount": "100000000000000",
+              "market": "CD4YXSTDHU36D7QLQ467XTL23VWS2ZJNLXS3YE4A4TEREQQRZ6QYAYLJ"
+            }
+          ],
+          "free": "0",
+          "supply": "100000000000000",
+          "total": "100000000"
+        },
+        "liveUntil": 6913711
+      }
+    }
+  },
+  "legacySimulation": {
+    "network": "testnet",
+    "market": "CDIJEZ6TODBBJKB3UXWM45CXWQWLBSMXT62MKVK4LH6BKB5EKT25GQYL",
+    "lv": "CAESTNULMT5JCHRNAYETUH3QTUD7LSENYA46D4RUKYBG4LJ6FN3OPG3E",
+    "cv": "CCZ77XDBGW34QEA73OUDMYJZK3RCV7V52WOYFYVPEK32CZDXOIU6AGJ4",
+    "ledger": 6413666,
+    "snapshot": {
+      "position": {
+        "cure_until": null,
+        "default_at": "1794217482",
+        "due": "800001587",
+        "opened": "1794216637",
+        "principal": "800000000"
+      },
+      "due": "800001587",
+      "accrued": "800001587",
+      "cash": "200000000",
+      "debt": "800001587",
+      "holderDebt": "800001587",
+      "supply": "1000000000",
+      "decimals": 7,
+      "assets": "1000001587",
+      "lenderShares": "100000000",
+      "successorShares": "599999497",
+      "lockedShares": "300000503",
+      "allocation": "1000000000",
+      "collateral": "1000000000",
+      "cashSac": "200000000",
+      "lenderCash": "95699999579",
+      "borrowerCash": "102199978273",
+      "preview": "1000001586"
+    },
+    "archived": [
+      "AAAABgAAAAHQkmfTcMIUqDul7M50V7QssMmXn7TFVVxZ/BUHpFT10wAAABAAAAABAAAAAgAAAA8AAAAIUG9zaXRpb24AAAASAAAAAAAAAAB65/OuBk138YxdBg1gxd8S2ghox2Vc7jHWGteD2rxzFQAAAAE=",
+      "AAAABgAAAAHQkmfTcMIUqDul7M50V7QssMmXn7TFVVxZ/BUHpFT10wAAABQAAAAB",
+      "AAAABwGqDNMrK7RC/avhbnrDmly3n1/TSYiqHJ3SNDHT1uc9",
+      "AAAABgAAAAEJKbaLZPqRHi0GCTofcJ0H9ciNwDnh8jRWAm4tPit25wAAABQAAAAB",
+      "AAAABgAAAAHwbKHe9GPvy9tsg/Tl/VzZIznncpen35A+npsJSxdzzAAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAQkptotk+pEeLQYJOh9wnQf1yI3AOeHyNFYCbi0+K3bnAAAAAQ==",
+      "AAAABgAAAAHwbKHe9GPvy9tsg/Tl/VzZIznncpen35A+npsJSxdzzAAAABQAAAAB",
+      "AAAAB2by13uH1tUBtySZ1myjb2TnEFmKXQjUvkEN/EjP+vZh",
+      "AAAABgAAAAEJKbaLZPqRHi0GCTofcJ0H9ciNwDnh8jRWAm4tPit25wAAABAAAAABAAAAAQAAAA8AAAAERGVidAAAAAE=",
+      "AAAABgAAAAEJKbaLZPqRHi0GCTofcJ0H9ciNwDnh8jRWAm4tPit25wAAABAAAAABAAAAAgAAAA8AAAAIUG9zaXRpb24AAAASAAAAAAAAAAB65/OuBk138YxdBg1gxd8S2ghox2Vc7jHWGteD2rxzFQAAAAE=",
+      "AAAABgAAAAEJKbaLZPqRHi0GCTofcJ0H9ciNwDnh8jRWAm4tPit25wAAABAAAAABAAAAAQAAAA8AAAALVG90YWxTdXBwbHkAAAAAAQ==",
+      "AAAABgAAAAEJKbaLZPqRHi0GCTofcJ0H9ciNwDnh8jRWAm4tPit25wAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAAAAAAC5cLYZyNmJKUthXTnQG8sqPWNbobAN9pdGkMCpAO7wkQAAAAE=",
+      "AAAABgAAAAEJKbaLZPqRHi0GCTofcJ0H9ciNwDnh8jRWAm4tPit25wAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAAAAAAAuyJv/Zys7FeoWwkH9TPfF1O1TPTgfycw+IdZsMfC61wAAAAE=",
+      "AAAABgAAAAEJKbaLZPqRHi0GCTofcJ0H9ciNwDnh8jRWAm4tPit25wAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAbeCKgMV1BxBk8AgJnaoyz+1+wyN8z58Zs9YVa7OLKlZAAAAAQ==",
+      "AAAABgAAAAGz/9xhNbfIEB/bqDZhOVbiKv691Z2C4q8it6Fkd3Ip4AAAABAAAAABAAAAAQAAAA8AAAAKQWNjb3VudGluZwAAAAAAAQ==",
+      "AAAABgAAAAGz/9xhNbfIEB/bqDZhOVbiKv691Z2C4q8it6Fkd3Ip4AAAABQAAAAB",
+      "AAAAB8ZcwNbLSMcDWmhqaxnPOyxKtf8YoBl5PX3EoLkGN2a3",
+      "AAAABgAAAAFIcioLJIQJ0YNUfEBYIOMgQU6wU5S659NyDLMyXeu2UQAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAbP/3GE1t8gQH9uoNmE5VuIq/r3VnYLiryK3oWR3cingAAAAAQ==",
+      "AAAABgAAAAFIcioLJIQJ0YNUfEBYIOMgQU6wU5S659NyDLMyXeu2UQAAABQAAAAB"
+    ]
+  },
+  "legacyRestored": {
+    "network": "testnet",
+    "market": "CDIJEZ6TODBBJKB3UXWM45CXWQWLBSMXT62MKVK4LH6BKB5EKT25GQYL",
+    "lv": "CAESTNULMT5JCHRNAYETUH3QTUD7LSENYA46D4RUKYBG4LJ6FN3OPG3E",
+    "cv": "CCZ77XDBGW34QEA73OUDMYJZK3RCV7V52WOYFYVPEK32CZDXOIU6AGJ4",
+    "ledger": 6413672,
+    "snapshot": {
+      "position": {
+        "cure_until": null,
+        "default_at": "1794217482",
+        "due": "800001587",
+        "opened": "1794216637",
+        "principal": "800000000"
+      },
+      "due": "800001587",
+      "accrued": "800001587",
+      "cash": "200000000",
+      "debt": "800001587",
+      "holderDebt": "800001587",
+      "supply": "1000000000",
+      "decimals": 7,
+      "assets": "1000001587",
+      "lenderShares": "100000000",
+      "successorShares": "599999497",
+      "lockedShares": "300000503",
+      "allocation": "1000000000",
+      "collateral": "1000000000",
+      "cashSac": "200000000",
+      "lenderCash": "95699999579",
+      "borrowerCash": "102199978273",
+      "preview": "1000001586"
+    },
+    "archived": [],
+    "liveUntil": [
+      6534630,
+      6534630,
+      6534630,
+      6534630,
+      6534630,
+      6534630,
+      6534630,
+      6534630,
+      6534630,
+      6534630,
+      6534630,
+      6534630,
+      6534630,
+      6534630,
+      6534630,
+      6534630,
+      6534630,
+      6534630
+    ]
+  },
+  "maintenanceReceipts": [
+    {
+      "ledger": 6413671,
+      "hash": "1498a9a3734aaadd0fd5979cfb53046e0de812835cb0101ebf813fff100e91a8",
+      "op": "restoreFootprint",
+      "successful": true,
+      "fee": "41310860",
+      "keys": [
+        "AAAABgAAAAEJKbaLZPqRHi0GCTofcJ0H9ciNwDnh8jRWAm4tPit25wAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAAAAAAAuyJv/Zys7FeoWwkH9TPfF1O1TPTgfycw+IdZsMfC61wAAAAE=",
+        "AAAABgAAAAEJKbaLZPqRHi0GCTofcJ0H9ciNwDnh8jRWAm4tPit25wAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAAAAAAC5cLYZyNmJKUthXTnQG8sqPWNbobAN9pdGkMCpAO7wkQAAAAE=",
+        "AAAABgAAAAEJKbaLZPqRHi0GCTofcJ0H9ciNwDnh8jRWAm4tPit25wAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAbeCKgMV1BxBk8AgJnaoyz+1+wyN8z58Zs9YVa7OLKlZAAAAAQ==",
+        "AAAABgAAAAEJKbaLZPqRHi0GCTofcJ0H9ciNwDnh8jRWAm4tPit25wAAABAAAAABAAAAAQAAAA8AAAAERGVidAAAAAE=",
+        "AAAABgAAAAEJKbaLZPqRHi0GCTofcJ0H9ciNwDnh8jRWAm4tPit25wAAABAAAAABAAAAAgAAAA8AAAAIUG9zaXRpb24AAAASAAAAAAAAAAB65/OuBk138YxdBg1gxd8S2ghox2Vc7jHWGteD2rxzFQAAAAE=",
+        "AAAABgAAAAEJKbaLZPqRHi0GCTofcJ0H9ciNwDnh8jRWAm4tPit25wAAABAAAAABAAAAAQAAAA8AAAALVG90YWxTdXBwbHkAAAAAAQ==",
+        "AAAABgAAAAEJKbaLZPqRHi0GCTofcJ0H9ciNwDnh8jRWAm4tPit25wAAABQAAAAB",
+        "AAAABgAAAAFIcioLJIQJ0YNUfEBYIOMgQU6wU5S659NyDLMyXeu2UQAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAbP/3GE1t8gQH9uoNmE5VuIq/r3VnYLiryK3oWR3cingAAAAAQ==",
+        "AAAABgAAAAFIcioLJIQJ0YNUfEBYIOMgQU6wU5S659NyDLMyXeu2UQAAABQAAAAB",
+        "AAAABgAAAAGz/9xhNbfIEB/bqDZhOVbiKv691Z2C4q8it6Fkd3Ip4AAAABAAAAABAAAAAQAAAA8AAAAKQWNjb3VudGluZwAAAAAAAQ==",
+        "AAAABgAAAAGz/9xhNbfIEB/bqDZhOVbiKv691Z2C4q8it6Fkd3Ip4AAAABQAAAAB",
+        "AAAABgAAAAHQkmfTcMIUqDul7M50V7QssMmXn7TFVVxZ/BUHpFT10wAAABAAAAABAAAAAgAAAA8AAAAIUG9zaXRpb24AAAASAAAAAAAAAAB65/OuBk138YxdBg1gxd8S2ghox2Vc7jHWGteD2rxzFQAAAAE=",
+        "AAAABgAAAAHQkmfTcMIUqDul7M50V7QssMmXn7TFVVxZ/BUHpFT10wAAABQAAAAB",
+        "AAAABgAAAAHwbKHe9GPvy9tsg/Tl/VzZIznncpen35A+npsJSxdzzAAAABAAAAABAAAAAgAAAA8AAAAHQmFsYW5jZQAAAAASAAAAAQkptotk+pEeLQYJOh9wnQf1yI3AOeHyNFYCbi0+K3bnAAAAAQ==",
+        "AAAABgAAAAHwbKHe9GPvy9tsg/Tl/VzZIznncpen35A+npsJSxdzzAAAABQAAAAB",
+        "AAAABwGqDNMrK7RC/avhbnrDmly3n1/TSYiqHJ3SNDHT1uc9",
+        "AAAAB2by13uH1tUBtySZ1myjb2TnEFmKXQjUvkEN/EjP+vZh",
+        "AAAAB8ZcwNbLSMcDWmhqaxnPOyxKtf8YoBl5PX3EoLkGN2a3"
+      ]
+    },
+    {
+      "ledger": 6413688,
+      "hash": "294b120347218c15edf22c1892211271ba811a148916e5f39d0ab9b372470285",
+      "op": "extendFootprintTtl",
+      "successful": true,
+      "fee": "66230197",
+      "keys": [
+        "AAAABzkyBZbc3hmcS7z/v/04Ra/xYFlMpGTibBYgl6nGUtQo"
+      ]
+    },
+    {
+      "ledger": 6413689,
+      "hash": "f669bef0a033195aba6f226def13a434785caa6ba60e5041c64fe0aaae430301",
+      "op": "extendFootprintTtl",
+      "successful": true,
+      "fee": "458266",
+      "keys": [
+        "AAAABgAAAAH5i8pjPTfh/guHPfvNet1tLWUtXeW8E4DkyRJCEc+hgAAAABQAAAAB"
+      ]
+    },
+    {
+      "ledger": 6413690,
+      "hash": "91e148277e24adbba9c29e71aebd642cb0bb023ff06e3118feb09be3fb607a50",
+      "op": "extendFootprintTtl",
+      "successful": true,
+      "fee": "75757",
+      "keys": [
+        "AAAABgAAAAH5i8pjPTfh/guHPfvNet1tLWUtXeW8E4DkyRJCEc+hgAAAABAAAAABAAAAAgAAAA8AAAAIUG9zaXRpb24AAAASAAAAAAAAAABi8QGKnx8vw43R1nMmQTrushe3ojkeswR3hiWascSrywAAAAE="
+      ]
+    },
+    {
+      "ledger": 6413691,
+      "hash": "69ddbd065c5c273139ccb8bbcb839e80995e01d91543d8bd70c26af18ae6fde3",
+      "op": "extendFootprintTtl",
+      "successful": true,
+      "fee": "56285",
+      "keys": [
+        "AAAABgAAAAH5i8pjPTfh/guHPfvNet1tLWUtXeW8E4DkyRJCEc+hgAAAABAAAAABAAAAAgAAAA8AAAATUHJpbmNpcGFsVGltZXNTdGFydAAAAAASAAAAAAAAAABi8QGKnx8vw43R1nMmQTrushe3ojkeswR3hiWascSrywAAAAE="
+      ]
+    },
+    {
+      "ledger": 6413692,
+      "hash": "890252291f0280469d98b405da4b3a185b6cdd03cd03f56699103d2b69d2eb8a",
+      "op": "extendFootprintTtl",
+      "successful": true,
+      "fee": "45291",
+      "keys": [
+        "AAAABgAAAAH5i8pjPTfh/guHPfvNet1tLWUtXeW8E4DkyRJCEc+hgAAAABAAAAABAAAAAgAAAA8AAAAITGFzdERyYXcAAAASAAAAAAAAAABi8QGKnx8vw43R1nMmQTrushe3ojkeswR3hiWascSrywAAAAE="
+      ]
+    },
+    {
+      "ledger": 6413693,
+      "hash": "4e7c1b6a9aaa9adcb6b50804ea08daeabc0fe3570e8a01deed05d845a34bac4e",
+      "op": "extendFootprintTtl",
+      "successful": true,
+      "fee": "70743847",
+      "keys": [
+        "AAAAB8E5OH4ojr8KSJFM3vKMDB0kEBBfgA76OgJgOfJyauvK"
+      ]
+    },
+    {
+      "ledger": 6413694,
+      "hash": "c42081d0b45b984152fe24bbda0a614ca79779f5b4f312f5211d4ecda0702de9",
+      "op": "extendFootprintTtl",
+      "successful": true,
+      "fee": "265722",
+      "keys": [
+        "AAAABgAAAAFarpHLbiZFk9r+EC6XdY5QAKStklcC+ZjNAw6ZAm3wOAAAABQAAAAB"
+      ]
+    },
+    {
+      "ledger": 6413695,
+      "hash": "ef9a3ede02291cb5bf0820eaa83249949ce947747cb8acb4e1c2c425e97bebd0",
+      "op": "extendFootprintTtl",
+      "successful": true,
+      "fee": "47729",
+      "keys": [
+        "AAAABgAAAAFarpHLbiZFk9r+EC6XdY5QAKStklcC+ZjNAw6ZAm3wOAAAABAAAAABAAAAAgAAAA8AAAAIUG9zaXRpb24AAAASAAAAAAAAAABi8QGKnx8vw43R1nMmQTrushe3ojkeswR3hiWascSrywAAAAE="
+      ]
+    },
+    {
+      "ledger": 6413696,
+      "hash": "31626610f23469a0bcb38eac757bbf79e21d23db52cb40476560fc6239318a79",
+      "op": "extendFootprintTtl",
+      "successful": true,
+      "fee": "80650",
+      "keys": [
+        "AAAABgAAAAFarpHLbiZFk9r+EC6XdY5QAKStklcC+ZjNAw6ZAm3wOAAAABAAAAABAAAAAgAAAA8AAAANSG9sZGVyQWNjcnVhbAAAAAAAABIAAAAAAAAAAGLxAYqfHy/DjdHWcyZBOu6yF7eiOR6zBHeGJZqxxKvLAAAAAQ=="
+      ]
+    },
+    {
+      "ledger": 6413697,
+      "hash": "4fbfe6db284699fd5533fe73b2e1d9111a31214137a041406dd02dd2ac660c9c",
+      "op": "extendFootprintTtl",
+      "successful": true,
+      "fee": "57334",
+      "keys": [
+        "AAAABgAAAAGBdYt76n0POlussXnVS22PnLyXmS+h0qftKRhh5cMoLAAAABQAAAAB"
+      ]
+    },
+    {
+      "ledger": 6413698,
+      "hash": "3280b42b51eb25dc32c7c3bde0998ecc876a092999535abdd9b8e704b4dad785",
+      "op": "extendFootprintTtl",
+      "successful": true,
+      "fee": "57565",
+      "keys": [
+        "AAAABgAAAAGBdYt76n0POlussXnVS22PnLyXmS+h0qftKRhh5cMoLAAAABAAAAABAAAAAwAAAA8AAAAIQXBwcm92YWwAAAASAAAAAAAAAABi8QGKnx8vw43R1nMmQTrushe3ojkeswR3hiWascSrywAAABIAAAABiAH9V8GSXv769iUFInBIQnMPdBCo083pb608jsrYmjcAAAAB"
+      ]
+    },
+    {
+      "ledger": 6413706,
+      "hash": "a7ee9890a8e48020277e32fee9e125986e3522092ae6155eb1264bbd01ad7bf8",
+      "op": "extendFootprintTtl",
+      "successful": true,
+      "fee": "33001",
+      "keys": [
+        "AAAABgAAAAFarpHLbiZFk9r+EC6XdY5QAKStklcC+ZjNAw6ZAm3wOAAAABAAAAABAAAAAQAAAA8AAAAERGVidAAAAAE="
+      ]
+    },
+    {
+      "ledger": 6413707,
+      "hash": "fba5cf59e04622a591a7bbb7599a0f45339bfcf3a78527bcbe497d28460ae9a1",
+      "op": "extendFootprintTtl",
+      "successful": true,
+      "fee": "33001",
+      "keys": [
+        "AAAABgAAAAFarpHLbiZFk9r+EC6XdY5QAKStklcC+ZjNAw6ZAm3wOAAAABAAAAABAAAAAQAAAA8AAAAEQ2FzaAAAAAE="
+      ]
+    },
+    {
+      "ledger": 6413708,
+      "hash": "91ddbd4f064de2748a61d8a06c1591d4ce3f0104319e40fff7bda96dec8d6e9c",
+      "op": "extendFootprintTtl",
+      "successful": true,
+      "fee": "64697",
+      "keys": [
+        "AAAABgAAAAFarpHLbiZFk9r+EC6XdY5QAKStklcC+ZjNAw6ZAm3wOAAAABAAAAABAAAAAQAAAA8AAAAHQWNjcnVhbAAAAAAB"
+      ]
+    },
+    {
+      "ledger": 6413709,
+      "hash": "8b3310486185ff8f1951e07d8a76afe76777be846e55377b670e52b31a508303",
+      "op": "extendFootprintTtl",
+      "successful": true,
+      "fee": "45532200",
+      "keys": [
+        "AAAAByZTvdFu04gf1aMWF4TwYao3ATyyx7eYMmH7NDYP2ONQ"
+      ]
+    },
+    {
+      "ledger": 6413710,
+      "hash": "1b795f7247d929a41e052551d68a72ba3c0ad12eaf41dbbf1e89ac88afb5afd4",
+      "op": "extendFootprintTtl",
+      "successful": true,
+      "fee": "173112",
+      "keys": [
+        "AAAABgAAAAFKFmaVoNz0gpiEGwdNe/y90Ht/UuYishRexbSsIUY2JgAAABQAAAAB"
+      ]
+    },
+    {
+      "ledger": 6413711,
+      "hash": "94c221c8768eebdd6891a7171e797bf5b4d6bfd4e7e8ec83be6d95c8ff56bc46",
+      "op": "extendFootprintTtl",
+      "successful": true,
+      "fee": "106144",
+      "keys": [
+        "AAAABgAAAAFKFmaVoNz0gpiEGwdNe/y90Ht/UuYishRexbSsIUY2JgAAABAAAAABAAAAAQAAAA8AAAAKQWNjb3VudGluZwAAAAAAAQ=="
+      ]
+    }
+  ],
+  "launchd": [
+    {
+      "checked_at": "2026-12-24T06:03:16.971648Z",
+      "ok": true,
+      "attempt": 1,
+      "balance": 9982.0504495,
+      "discovery": {
+        "collateral_vaults": 1,
+        "end_exclusive": 6413707,
+        "lending_vaults": 1,
+        "market_events": 0,
+        "markets": 1,
+        "open_positions": 1,
+        "optional_missing": 2,
+        "review_missing": [],
+        "start_ledger": 6413697,
+        "targets": 53
+      },
+      "maintained": []
+    },
+    {
+      "checked_at": "2026-12-24T06:05:12.704526Z",
+      "ok": true,
+      "attempt": 1,
+      "balance": 9977.4628342,
+      "discovery": {
+        "collateral_vaults": 1,
+        "end_exclusive": 6413730,
+        "lending_vaults": 1,
+        "market_events": 0,
+        "markets": 1,
+        "open_positions": 1,
+        "optional_missing": 2,
+        "review_missing": [],
+        "start_ledger": 6413707,
+        "targets": 53
+      },
+      "maintained": []
+    }
+  ],
+  "approval": [
+    {
+      "ledger": 6413716,
+      "approved": true,
+      "at": 1798092239,
+      "until": 1798092468
+    },
+    {
+      "ledger": 6413764,
+      "approved": false,
+      "at": 1798092479,
+      "until": 1798092468
+    }
+  ]
+}

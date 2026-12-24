@@ -721,6 +721,9 @@ impl LendingVault {
         let _ = cash(&e);
         let _ = accrual(&e, &Key::Accrual);
         let _ = deferred_fee(&e);
+        // 지분 수량과 총공급량은 OpenZeppelin의 영속 키임. 기한이 있는 위임 한도는 제외함
+        let _ = TotalSupply::total_supply(&e);
+        let _ = Base::balance(&e, &holder);
         if Self::position_due(e.clone(), holder.clone()) > 0 {
             let _ = accrual(&e, &Key::HolderAccrual(holder));
         }

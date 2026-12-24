@@ -86,6 +86,13 @@ impl Backend for Network<'_> {
             &t.key,
         )
     }
+    fn scan(&self, targets: &[Target]) -> Result<Vec<Result<Option<i64>>>> {
+        let found = super::discovery::entries(self, targets)?;
+        Ok(targets
+            .iter()
+            .map(|t| Ok(found.get(&t.key).map(|(ttl, _)| *ttl)))
+            .collect())
+    }
     fn submit(&self, action: Action, t: &Target) -> Result<()> {
         let source = self
             .source
@@ -134,5 +141,12 @@ impl Backend for Network<'_> {
             }
             sleep(Duration::from_millis(100));
         }
+    }
+}
+
+// 한 번에 최대 200개까지 조회하고 응답 순서와 무관하게 LedgerKey로 대조함
+impl super::discovery::Reader for Network<'_> {
+    fn call(&self, method: &str, params: Value) -> Result<Value> {
+        self.rpc(method, params)
     }
 }
