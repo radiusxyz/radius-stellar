@@ -288,15 +288,48 @@ fn max_term_creation_boundary_and_snapshot() {
     assert_eq!(f.market().config(), old);
 }
 
+// 최초 마켓과 동일한 조건에서 LTV만 바꾸고 마켓과 지분의 양방향 등록을 확인함
+fn assert_created_borrow_ltv(ltv: u32) {
+    let f = F::wasm();
+    let factory = MarketFactoryClient::new(&f.e, &f.factory);
+    let policy = radius_protocol_config::ProtocolConfigClient::new(&f.e, &f.protocol_config);
+    assert_eq!(policy.borrow_ltv(&f.coll, &1), Some(9200));
+    let mut request = radius_repo_types::MarketRequest::from(&f.market().config().params);
+    request.borrow_ltv = ltv;
+    let (market, vault) = factory.create_market(&request);
+    let config = radius_repo_market::RepoMarketClient::new(&f.e, &market).config();
+    assert_eq!(config.params.borrow_ltv, ltv);
+    assert_eq!(config.lending_vault, vault);
+    assert_eq!(factory.market_info(&market).unwrap().lending_vault, vault);
+    assert_eq!(factory.share_market(&vault), Some(market));
+}
+
+#[test]
+fn borrow_ltv_accepts_one_basis_point() {
+    assert_created_borrow_ltv(1);
+}
+
+#[test]
+fn borrow_ltv_accepts_one_basis_point_below_cap() {
+    assert_created_borrow_ltv(9199);
+}
+
 // [유형: 실제 WASM 생성 정책] 선택 LTV는 상한 이하, 첫 차입 비율은 1~10,000만 허용한다.
 #[test]
 fn selected_ltv_and_first_draw_creation_boundaries() {
     let f = F::wasm();
     let factory = MarketFactoryClient::new(&f.e, &f.factory);
     let mut request = radius_repo_types::MarketRequest::from(&f.market().config().params);
-    for ltv in [0, 9201, 10001] {
+    let registry =
+        radius_market_registry::MarketRegistryClient::new(&f.e, &factory.market_registry());
+    let before = registry.market_count();
+    for ltv in [0, 9201, 9500, 10001] {
         request.borrow_ltv = ltv;
-        assert!(factory.try_create_market(&request).is_err());
+        assert_eq!(
+            factory.try_create_market(&request),
+            Err(Ok(radius_repo_types::Error::InvalidConfig.into()))
+        );
+        assert_eq!(registry.market_count(), before);
     }
     request.borrow_ltv = 8000;
     for bps in [0, 10001] {
