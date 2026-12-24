@@ -1,5 +1,7 @@
 #![no_std]
 
+pub mod upgrade;
+
 // 여러 컨트랙트가 공유하는 설정·포지션·오류와 호출 인터페이스를 정의한다.
 // contractclient trait는 상대 컨트랙트 호출용이며 그 함수의 실제 구현은 각 컨트랙트에 있다.
 // 금액은 토큰 최소 단위, 비율은 10,000분율(bps), 시각·기간은 초를 사용한다.
@@ -313,6 +315,10 @@ pub enum Error {
     /// 기초 담보 NAV 조회 실패 또는 하한 미달로 신규 진입을 거부한다.
     NavUnavailable = 126,
     PriceUnavailable = 127,
+    UpgradePending = 128,
+    NoUpgrade = 129,
+    UpgradeNotReady = 130,
+    UpgradeMismatch = 131,
 }
 // 조건이 거짓이면 지정된 프로토콜 오류로 호출을 중단한다.
 pub fn require(e: &Env, ok: bool, err: Error) {

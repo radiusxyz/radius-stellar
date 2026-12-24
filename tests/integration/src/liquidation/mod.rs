@@ -599,3 +599,5 @@ fn zero_lower_cash_transfers_only_pledged_shares() {
     assert_eq!(lower.total_supply(), shares);
     assert_eq!(lower.outstanding(), 9090);
 }
+
+mod nav_shock;

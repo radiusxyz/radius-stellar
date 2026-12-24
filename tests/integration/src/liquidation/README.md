@@ -49,6 +49,29 @@ RepoRouter.liquidate(market, request)
 - 담보가 0이면 청산자가 `min_seized = 0`을 명시하고 전액을 부담해야 함. 납부자가 없으면 채무가 남음. 별도 상각은 지원하지 않음
 - 3단계는 손실 전파와 회복을 확인한 뒤 최상위 마켓을 청산하고 하위 두 마켓의 P2가 유지되며 각각 상환되는지 확인함. 청산은 독립된 Router 호출이며 기존 차입 배치에는 포함하지 않음
 
+## NAV 하락과 담보 평가
+
+[nav_shock.rs](nav_shock.rs)에서 만기 전 동일한 채무 8.0011109 USDC와 담보 10 WTGXX를 사용함. 모의 USDC 가격은 1달러임
+
+| 모의 NAV | 현금 예치와 차입의 NAV 검사 | 고정 환산 시 평가액 | 동적 환산 시 평가액 | 담보 부족 청산 |
+| ---: | --- | ---: | ---: | --- |
+| 1.00달러 | 통과 | 10 USDC | 10 USDC | 불가 |
+| 0.95달러 | 통과 | 10 USDC | 9.5 USDC | 불가 |
+| 0.90달러 | 차단 | 10 USDC | 9 USDC | 불가 |
+| 0.83달러 | 차단 | 10 USDC | 8.3 USDC | 동적 환산에서만 가능 |
+
+- NAV 하한은 0.95달러임. 담보 부족 청산은 P2가 담보 평가액의 95%를 초과할 때 별도 거래로 실행함
+- 동적 환산 테스트는 NAV와 담보 평가용 피드에 같은 관측값을 입력함. 0.83달러에서 청산자가 8.0011109 USDC를 내고 9.8366251 WTGXX를 받는지 확인함
+- 장애 테스트에서는 NAV만 누락되면 독립된 담보 가격으로 청산 견적을 조회함. 담보 가격까지 누락되면 청산 견적과 실행이 거절됨. 담보 보충, 만기 상환과 상환 후 인출은 성공함
+
+저장소 루트에서 `make protocol-build` 실행 후 아래 명령으로 기본 Standalone의 [LocalNav](../../../../mocks/local_nav/src/lib.rs)까지 검증할 수 있음. `LOCAL_NAV_TEST_WASM`을 생략하면 고정 환산 테스트의 추가 `set_price` 검증만 생략됨
+
+```sh
+mkdir -p out/nav-constraints
+CARGO_TARGET_DIR="$PWD/target/protocol" stellar contract build --manifest-path mocks/local_nav/Cargo.toml --out-dir "$PWD/out/nav-constraints"
+LOCAL_NAV_TEST_WASM="$PWD/out/nav-constraints/local_nav.wasm" cargo test --offline --locked -p radius-integration-tests --lib test::liquidation::nav_shock
+```
+
 ## 재현
 
 저장소 루트에서 다음 명령을 실행함

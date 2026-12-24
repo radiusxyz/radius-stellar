@@ -22,6 +22,16 @@ test('Testnet asset identity includes network, code and issuer',()=>{
   assert.throws(()=>assetIds({...book,collateral:{...book.collateral,sac_address:ids.cash}}));
 });
 
+test('USDC–WTGXX pilot configures one cash SAC without a USDM1 policy',()=>{
+  const pair={...addresses,cash:ids.cash,collateral:ids.collateral};
+  const config=constructorConfigs({issuer:book.cash.issuer},pair,hashes,{policy});
+  const actions=assetPolicyCalls(pair,policy);
+  assert.deepEqual(config.market_factory.base_assets,[ids.collateral,ids.cash]);
+  assert.deepEqual(config.fixed_price_adapter.config.assets,[ids.collateral,ids.cash]);
+  assert.deepEqual(actions.filter(x=>x[2]==='set_lending_asset').map(x=>x[3].asset),[ids.cash]);
+  assert.deepEqual(actions.filter(x=>x[2]==='set_collateral').map(x=>x[3].asset),[ids.collateral]);
+});
+
 test('Factory and fixed adapter use the same three SACs and only cash can be lent',async()=>{
   assert.deepEqual(configs.market_factory.base_assets,[ids.collateral,ids.cash,ids.usdm1]);
   assert.deepEqual(configs.fixed_price_adapter.config.assets,configs.market_factory.base_assets);

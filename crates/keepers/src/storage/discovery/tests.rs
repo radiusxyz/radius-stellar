@@ -258,3 +258,50 @@ fn approval_revocation_drops_candidate_and_forged_market_event_stops_discovery()
     assert!(discover(&r, &d, &mut h, &mut vec![]).is_err());
     assert_eq!(h.next, 0);
 }
+
+#[test]
+fn keeps_active_code_before_first_use_and_old_market_history() {
+    let (mut r, d) = setup();
+    r.instance(
+        8,
+        &[
+            ("Market", addr(7)),
+            ("Lender", addr(9)),
+            ("NavPolicy", map(&[("adapter", addr(22))], false)),
+        ],
+    );
+    let mut nav = map(&[], true);
+    if let ScVal::ContractInstance(ref mut i) = nav {
+        i.executable = ContractExecutable::Wasm(Hash([88; 32]));
+    }
+    r.put(22, ScVal::LedgerKeyContractInstance, nav);
+    let hash = |byte| ScVal::Bytes(vec![byte; 32].try_into().unwrap());
+    let active = map(
+        &[
+            ("market_hash", hash(10)),
+            ("vault_hash", hash(11)),
+            ("version", ScVal::U32(2)),
+        ],
+        false,
+    );
+    r.instance(
+        2,
+        &[
+            ("MarketRegistry", addr(1)),
+            ("VaultFactory", addr(3)),
+            ("Registry", addr(4)),
+            ("ProtocolConfig", addr(6)),
+            ("ActiveCode", active),
+        ],
+    );
+    let mut targets = vec![];
+    discover(&r, &d, &mut History::default(), &mut targets).unwrap();
+    for expected in [
+        Target::code(&name(22), Hash([88; 32])).unwrap(),
+        Target::code(&name(2), Hash([10; 32])).unwrap(),
+        Target::code(&name(2), Hash([11; 32])).unwrap(),
+        data(&name(2), "DeployedCode", &[addr(7)]).unwrap(),
+    ] {
+        assert!(targets.iter().any(|t| t.key == expected.key));
+    }
+}

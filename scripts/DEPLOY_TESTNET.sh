@@ -84,9 +84,10 @@ if [[ ${1:-} == --fund ]]; then
     exit 0
 fi
 
+configure_code_admin
 build_hashes
 # 계약이 바뀌면 새 주소에 배포함. 자산은 발행자에만 묶이므로 재배포해도 잔액이 유지됨.
-build=$(digest "$hashes")
+build=$(digest "$hashes:$code_admin")
 salt_prefix="repo-testnet-v1:$build"
 journal="$dir/steps-${build:0:12}.json"
 predict_contracts

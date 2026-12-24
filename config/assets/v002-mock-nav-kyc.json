@@ -1,0 +1,309 @@
+{
+  "network": "Stellar Testnet",
+  "market": "CAXY3VGYPRCL2SQFAXNHDRDGMNRUWYSWTK6A5K3IQIKUTT3XLY2JGWU5",
+  "lendingVault": "CA4P7BGMW3CEL5UGZK3SZBNBJVRJR67C6Y7WTWMLM3GFOJSHO6KDPXPX",
+  "collateralVault": "CCOBMBGGQ5Y7GMIMFIZEQJWANBKJWMUMR2FVG5C7JC2JG2EX3UJKFF63",
+  "permissionAdapter": "CATC7JETFCEHNPC5IBEUK4F3VPRGWKKDZSIA2GUWEIRXPEVDPO4JZ3YU",
+  "registry": "CC3HZPPU6MACEBNPP4MHJZS4UFSZCSXD5AJL3QIDJJAO5OCSTSXHUL4D",
+  "source": "CDVFSXSLFO6SQFJBLPRKS6J2SXP4GRLAFBJVV7UO2BCWIS4TJS6OBIX7",
+  "oracle": "CCX4YCX5WOVL5INXREL6IKWHNJCXWBURXIMS7VK6YXJWRAB44RJ233XT",
+  "router": "CDCJSURMDTLUPOCD37FTC5AZUA7OTDJJPIFYHDS5XEKDXLQAILHY6MSB",
+  "loan": {
+    "holder": "GBRPCAMKT4PS7Q4N2HLHGJSBHLXLEF5XUI4R5MYEO6DCLGVRYSV4WONI",
+    "market": "CAXY3VGYPRCL2SQFAXNHDRDGMNRUWYSWTK6A5K3IQIKUTT3XLY2JGWU5",
+    "deposit_amount": "1500000",
+    "collateral": "1500000",
+    "principal": "1000000",
+    "maturity": "1798168254"
+  },
+  "validUntil": "1798686695",
+  "rows": [
+    {
+      "name": "baseline",
+      "ledger": 6414332,
+      "price": "10000000",
+      "ratio": [
+        "10000000",
+        "10000000"
+      ],
+      "floor": true,
+      "kyc": true,
+      "eligible": true,
+      "holderSAC": true,
+      "vaultSAC": true,
+      "result": "OK"
+    },
+    {
+      "name": "revoked",
+      "ledger": 6414334,
+      "price": "10000000",
+      "ratio": [
+        "10000000",
+        "10000000"
+      ],
+      "floor": true,
+      "kyc": false,
+      "eligible": false,
+      "holderSAC": true,
+      "vaultSAC": true,
+      "result": "HostError: Error(Contract, #103)"
+    },
+    {
+      "name": "reapproved",
+      "ledger": 6414336,
+      "price": "10000000",
+      "ratio": [
+        "10000000",
+        "10000000"
+      ],
+      "floor": true,
+      "kyc": true,
+      "eligible": true,
+      "holderSAC": true,
+      "vaultSAC": true,
+      "result": "OK"
+    },
+    {
+      "name": "at-floor",
+      "ledger": 6414338,
+      "price": "9500000",
+      "ratio": [
+        "9500000",
+        "10000000"
+      ],
+      "floor": true,
+      "kyc": true,
+      "eligible": true,
+      "holderSAC": true,
+      "vaultSAC": true,
+      "result": "OK"
+    },
+    {
+      "name": "under-floor",
+      "ledger": 6414340,
+      "price": "9499999",
+      "ratio": [
+        "9499999",
+        "10000000"
+      ],
+      "floor": false,
+      "kyc": true,
+      "eligible": true,
+      "holderSAC": true,
+      "vaultSAC": true,
+      "result": "HostError: Error(Contract, #126)"
+    },
+    {
+      "name": "restored",
+      "ledger": 6414342,
+      "price": "10000000",
+      "ratio": [
+        "10000000",
+        "10000000"
+      ],
+      "floor": true,
+      "kyc": true,
+      "eligible": true,
+      "holderSAC": true,
+      "vaultSAC": true,
+      "result": "OK"
+    }
+  ],
+  "before": {
+    "usdc": "820000009",
+    "wtgxx": "1633751",
+    "cashBorrower": "159999989",
+    "shares": "0",
+    "debt": "0",
+    "cash": "1",
+    "vault": "0",
+    "allocation": "0",
+    "nav": "10000000",
+    "kyc": true
+  },
+  "lender": {
+    "kyc": false,
+    "eligible": true
+  },
+  "transactions": [
+    {
+      "label": "supply",
+      "ledger": 6414332,
+      "hash": "20bc7c54283bd63955f928da9a28ebf0dbaade189a035570476f45570cca2b96",
+      "status": "success"
+    },
+    {
+      "label": "revoke",
+      "ledger": 6414334,
+      "hash": "05dbfadff9e5ee687f6ccf04ac0182c0b47e61de846fd8c8cac22444e92f6e08",
+      "status": "success"
+    },
+    {
+      "label": "restore-kyc",
+      "ledger": 6414336,
+      "hash": "9444e0f1a01804767dbc27ae1f146ed2cee26ad772bff2a04e27af4c81fed51e",
+      "status": "success"
+    },
+    {
+      "label": "at-floor",
+      "ledger": 6414338,
+      "hash": "fb23c4624c0d48f1690d5a6a2380379d49a32e10b45a1d3730cfbf9b8386c678",
+      "status": "success"
+    },
+    {
+      "label": "under-floor",
+      "ledger": 6414340,
+      "hash": "99a56f451daca3c0705a3b99b7cbd871ba69c9572a5e463589a6805a7e9ad459",
+      "status": "success"
+    },
+    {
+      "label": "restore-nav",
+      "ledger": 6414342,
+      "hash": "8fccaafb934de33312815dd6be296e450856641dab19ffa057453dbaacb4e2e8",
+      "status": "success"
+    },
+    {
+      "label": "redeem",
+      "ledger": 6414344,
+      "hash": "84f689875b79b3b5a6a0dcf871584d362debd5bba52f62df1dbdf7ffbe48e24d",
+      "status": "success"
+    }
+  ],
+  "after": {
+    "usdc": "820000009",
+    "wtgxx": "1633751",
+    "cashBorrower": "159999989",
+    "shares": "0",
+    "debt": "0",
+    "cash": "1",
+    "vault": "0",
+    "allocation": "0",
+    "nav": "10000000",
+    "kyc": true
+  },
+  "assetType": "mock",
+  "scope": "v0.0.2",
+  "operation": "RepoRouter.open",
+  "mode": "open simulations with separate on-chain setup and cleanup transactions",
+  "verifiedLedger": 6414348,
+  "upgradeCheck": {
+    "ledger": 6414347,
+    "contracts": {
+      "market_registry": {
+        "id": "CDD4BOZIXEEIDGMDVSA3AXLONZPWPJ22LFT4R4VKL4FDUTYFOGGNLVNK",
+        "hash": "f68a0bf398822d78777b67d99a14aa11f905e1711c4c7c02ca5ef138ff3460f0",
+        "updateWasmImport": false,
+        "updateReferenceImport": false
+      },
+      "protocol_config": {
+        "id": "CD3NOMYQFKEXWVKIXUSB3OT2RDREGTDWKZEFTOZH47TCICU5CGH2OFEG",
+        "hash": "3b25680edaf2587d6d99edd06e518d1ecce10eccda9bd67b9d5483867c9ee1de",
+        "updateWasmImport": false,
+        "updateReferenceImport": false
+      },
+      "permission_adapter": {
+        "id": "CATC7JETFCEHNPC5IBEUK4F3VPRGWKKDZSIA2GUWEIRXPEVDPO4JZ3YU",
+        "hash": "f5a970a42a780ea264eb61db8a00e7e08ffad16c650b63928a11a3da156f811f",
+        "updateWasmImport": false,
+        "updateReferenceImport": false
+      },
+      "participant_registry": {
+        "id": "CC3HZPPU6MACEBNPP4MHJZS4UFSZCSXD5AJL3QIDJJAO5OCSTSXHUL4D",
+        "hash": "b2d45571fa8050381f05eccf8801853149e4da3b680655b718fcb26176ecf6b5",
+        "updateWasmImport": false,
+        "updateReferenceImport": false
+      },
+      "repo_router": {
+        "id": "CDCJSURMDTLUPOCD37FTC5AZUA7OTDJJPIFYHDS5XEKDXLQAILHY6MSB",
+        "hash": "8b2f62f9463c6ca5de2836d2d3f22309859a08394e2ee4846bb7dcf0c865a0c3",
+        "updateWasmImport": false,
+        "updateReferenceImport": false
+      },
+      "fixed_price_adapter": {
+        "id": "CAQYLIKJBALKGNPBMF4NFI3OYPX5BIQVNF5XOYVSFYB745WIKIGNIHCI",
+        "hash": "4a0b8a2e69fd08043f83d5b1fc4dbd113cc673c81a8ca31b3bbe343c776cc83c",
+        "updateWasmImport": false,
+        "updateReferenceImport": false
+      },
+      "collateral_vault_factory": {
+        "id": "CDXWDCIRZO5JWTUHUTGAKI3BTV2IJMO2UE5T54QRDXCJL2YVEESOL5T7",
+        "hash": "c6b30c46dc693607917de1ab7193619e80b7b50d980b37657eaebb3d7a6ac8bf",
+        "updateWasmImport": false,
+        "updateReferenceImport": false
+      },
+      "local_nav": {
+        "id": "CDVFSXSLFO6SQFJBLPRKS6J2SXP4GRLAFBJVV7UO2BCWIS4TJS6OBIX7",
+        "hash": "e1325baa14dea285580eb6c7a2eb99ad6e947f8e034df5a49cbb2d045341b558",
+        "updateWasmImport": false,
+        "updateReferenceImport": false
+      },
+      "nav_oracle": {
+        "id": "CCX4YCX5WOVL5INXREL6IKWHNJCXWBURXIMS7VK6YXJWRAB44RJ233XT",
+        "hash": "3527a190ca914b2273b963961eadac19ab9f4a54ad6c8f798b7a04e336afe1ff",
+        "updateWasmImport": false,
+        "updateReferenceImport": false
+      },
+      "market_factory": {
+        "id": "CAJQRGKOXPQMTJOPLWYOON3P7A2LYPNHYN7T4LH3NUG3KHTUNJWFQ2LP",
+        "hash": "f0d4c1617423f99dfec172d72d7f498cb1b2e1410eb5247f085a11c58ee8a259",
+        "updateWasmImport": false,
+        "updateReferenceImport": false
+      },
+      "price_adapter": {
+        "id": "CB7V65VAYKLLPZQ7GEMQYBNE5BPHG3JYKZG33DZNRWCWFNGNVB52JE7D",
+        "hash": "e17f39aca340fa3254d4144965c03ce5c9ebbaabf5a5adea78f610438598ecc8",
+        "updateWasmImport": false,
+        "updateReferenceImport": false
+      },
+      "repo_market": {
+        "id": "CAXY3VGYPRCL2SQFAXNHDRDGMNRUWYSWTK6A5K3IQIKUTT3XLY2JGWU5",
+        "hash": "eb583c3eb8737137e39f96c3058249bf5919c9d0ee7e64ec9d1a360858d6b367",
+        "updateWasmImport": false,
+        "updateReferenceImport": false
+      },
+      "lending_vault": {
+        "id": "CA4P7BGMW3CEL5UGZK3SZBNBJVRJR67C6Y7WTWMLM3GFOJSHO6KDPXPX",
+        "hash": "4520ccb36e75366098bafa0989e89c9dd73a166bdd6bb6204528a9176f095463",
+        "updateWasmImport": false,
+        "updateReferenceImport": false
+      },
+      "collateral_vault": {
+        "id": "CCOBMBGGQ5Y7GMIMFIZEQJWANBKJWMUMR2FVG5C7JC2JG2EX3UJKFF63",
+        "hash": "2653bdd16ed3881fd5a3161784f061aa37013cb2c7b7983261fb34360fd8e350",
+        "updateWasmImport": false,
+        "updateReferenceImport": false
+      }
+    }
+  },
+  "priorOpenReceipts": [
+    {
+      "label": "margin-open",
+      "market": "CAXY3VGYPRCL2SQFAXNHDRDGMNRUWYSWTK6A5K3IQIKUTT3XLY2JGWU5",
+      "hash": "33eec2d0a2dcb452a7d71b57a66ddc74ebdbd64015d323814c8b6b6ebfba86b4",
+      "ledger": 6411646,
+      "principal": "80000000",
+      "deltas": {
+        "USDC": "80000000",
+        "WTGXX": "-100000000"
+      }
+    },
+    {
+      "label": "control-open",
+      "market": "CCRCY55G33OQ5XSBEP2T7GANQ77T3G5CACAYL47PGODFFPNOFPOIMJXZ",
+      "hash": "d64945be52bcd08208acd432fe6251194c73f131c76505ebb8ec69d210cab0e6",
+      "ledger": 6411655,
+      "principal": "50000000",
+      "deltas": {
+        "WTGXX": "-100000000",
+        "USDC": "50000000"
+      }
+    }
+  ],
+  "simulationMethod": "RepoRouter.open",
+  "units": "USDC and WTGXX amounts, and USD prices use 7 decimals",
+  "assets": {
+    "collateral": "CCEAD7KXYGJF57X26YSQKITQJBBHGD3UCCUNHTPJN6WTZDWK3CNDP7JY",
+    "cash": "CDBGPNKC2W323XADF52AKZKC4IRUZNGWCRVINHX6OBOO7IUYYGRIN6N2"
+  },
+  "approvalExpiryAfter": "1798686695"
+}

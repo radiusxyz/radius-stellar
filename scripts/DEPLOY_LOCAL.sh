@@ -56,6 +56,8 @@ issuer=$(stellar keys public-key "$issuer_key")
 lender=$(stellar keys public-key "$lender_key")
 borrower=$(stellar keys public-key "$borrower_key")
 
+configure_code_admin
+[[ $code_admin == "$issuer" ]] || salt_prefix="repo-local-v1:$code_admin"
 predict_contracts
 account_status=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$endpoint/accounts/$issuer")
 if [[ $account_status == 200 && -f $state ]]; then

@@ -298,6 +298,25 @@ pub(super) fn discover(
     same(entry(&roots[1], "MarketRegistry")?, reg)?;
     same(entry(&roots[1], "VaultFactory")?, vf)?;
     same(entry(&roots[2], "MarketFactory")?, mf)?;
+    // 기존 Factory에는 ActiveCode와 마켓별 배포 이력이 없음
+    let active = entry(&roots[1], "ActiveCode").ok();
+    if let Some(code) = active {
+        // 아직 신규 마켓이 없는 버전의 실행 코드도 유지함
+        for field_name in ["market_hash", "vault_hash"] {
+            let ScVal::Bytes(bytes) = field(code, field_name)? else {
+                return Err(format!("Factory WASM 해시 형식 오류 {field_name}"));
+            };
+            let hash = stellar_xdr::Hash(
+                bytes
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| format!("Factory WASM 해시 길이 오류 {field_name}"))?,
+            );
+            let mut target = Target::code(mf, hash)?;
+            target.label = format!("{mf}:{field_name}:code");
+            targets.push(target);
+        }
+    }
     let pr = id(entry(&roots[1], "Registry")?)?;
     let participant = instances(r, targets, &[pr])?;
     let permission = id(entry(&participant[0], "PermissionAdapter")?)?;
@@ -330,6 +349,9 @@ pub(super) fn discover(
         shares.push(data(reg, "Share", args)?);
         targets.push(data(mf, "Asset", args)?);
         targets.push(data(mf, "ShareLender", args)?);
+        if active.is_some() {
+            targets.push(data(mf, "DeployedCode", std::slice::from_ref(market))?);
+        }
         pairs.push((id(market)?, vault));
     }
     let reverse = lookup(r, &shares)?;
@@ -347,6 +369,7 @@ pub(super) fn discover(
     let policy = id(entry(&roots[1], "ProtocolConfig")?)?;
     instances(r, targets, &[permission.clone(), policy.clone()])?;
     let mut base_assets = BTreeSet::new();
+    let mut nav_adapters = BTreeSet::new();
     let debts = pairs
         .iter()
         .map(|(_, lv)| data(lv, "Debt", &[]))
@@ -370,6 +393,10 @@ pub(super) fn discover(
         same(field(cfg, "vault_factory")?, vf)?;
         same(field(cfg, "lending_vault")?, lv)?;
         same(entry(&pair[1], "Market")?, market)?;
+        if active.is_some() {
+            let nav = entry(&pair[1], "NavPolicy")?;
+            nav_adapters.insert(id(field(nav, "adapter")?)?);
+        }
         let params = field(cfg, "params")?;
         let collateral = id(field(params, "collateral")?)?;
         if field(cfg, "depth")? == &ScVal::U32(1) {
@@ -405,6 +432,10 @@ pub(super) fn discover(
                 }
             }
         }
+    }
+    // 같은 Oracle 주소에서 교체된 코드의 해시를 원장으로부터 다시 읽음
+    if !nav_adapters.is_empty() {
+        instances(r, targets, &nav_adapters.into_iter().collect::<Vec<_>>())?;
     }
     for asset in base_assets {
         for tag in ["LltvCap", "Nav"] {

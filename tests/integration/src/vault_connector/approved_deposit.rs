@@ -85,3 +85,56 @@ fn revoked_vault_rejects_deposit_until_restored() {
     assert_eq!(cv.recorded_total(), 300);
     assert_eq!(cv.unencumbered(), 300);
 }
+
+// 신규 보유자의 빈 볼트를 먼저 배포하고 나중에 발행자가 승인하는 경우를 검증함
+// Connect의 지갑 등록은 모의하지 않으며 실제 WTGXX 대신 동일한 발행자 플래그의 로컬 SAC를 사용함
+#[test]
+fn holder_approval_does_not_authorize_a_fresh_vault() {
+    let f = F::wasm();
+    let holder = &f.third;
+    let issuer = token::StellarAssetClient::new(&f.e, &f.coll);
+    let token = token::Client::new(&f.e, &f.coll);
+    let cash = token::Client::new(&f.e, &f.cash);
+    let factory = CollateralVaultFactoryClient::new(&f.e, &f.vf);
+    let router = RepoRouterClient::new(&f.e, &f.router);
+    let market = f.market();
+    let maturity = market.config().params.maturity;
+    let predicted = factory.compute_address(holder, &f.coll);
+    assert!(issuer.authorized(holder));
+    assert!(!issuer.authorized(&predicted));
+    assert_eq!(factory.vault_of(holder, &f.coll), None);
+    issuer.mint(holder, &10_000);
+    assert_eq!(factory.deploy(holder, &f.coll), predicted);
+    let vault = CollateralVaultClient::new(&f.e, &predicted);
+    let before = cash.balance(holder);
+
+    // 소유자 자격과 배포만으로는 예치할 수 없으며 개설 실패 시 현금·담보·채무가 그대로임
+    assert!(!issuer.authorized(&predicted));
+    assert!(vault.try_deposit(&10_000).is_err());
+    assert!(router
+        .try_open(holder, &f.m, &10_000, &10_000, &8_000, &maturity)
+        .is_err());
+    assert_eq!(
+        (token.balance(holder), token.balance(&predicted)),
+        (10_000, 0)
+    );
+    assert_eq!((vault.recorded_total(), vault.allocation(&f.m)), (0, 0));
+    assert_eq!(cash.balance(holder), before);
+    assert!(market.position(holder).is_none());
+    assert_eq!(market.borrower(), None);
+
+    // 발행자가 해당 주소만 승인한 뒤 같은 개설 요청을 재시도함
+    issuer.set_authorized(&predicted, &true);
+    assert!(issuer.authorized(&predicted));
+    router.open(holder, &f.m, &10_000, &10_000, &8_000, &maturity);
+    assert_eq!(
+        (token.balance(holder), token.balance(&predicted)),
+        (0, 10_000)
+    );
+    assert_eq!(
+        (vault.recorded_total(), vault.allocation(&f.m)),
+        (10_000, 10_000)
+    );
+    assert_eq!(cash.balance(holder), before + 8_000);
+    assert_eq!(market.borrower().as_ref(), Some(holder));
+}

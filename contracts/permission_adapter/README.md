@@ -24,6 +24,12 @@ ParticipantRegistry → is_address_whitelisted(participant, 기초 SAC)
 - 기존 `is_approved`도 같은 저장 키와 판정 함수를 사용함. 새 Registry는 새 함수가 없거나 조회에 실패하면 자격을 거절함
 - 새 어댑터 주소로 배포할 경우 이전 주소의 기록은 자동 이전되지 않음. 최신 KYC 상태를 확인해 다시 등록해야 함
 
+## 코드 변경
+
+- 새 배포의 생성자에서 `updater`와 `upgrade_admin`을 지정함
+- [코드 교체](../../docs/contract-upgrades.ko.md)는 `upgrade_admin`의 제안과 최소 24시간 후 실행 승인이 필요함
+- 호환되는 코드로 교체할 때 기존 주소와 KYC 만료 시각이 유지됨
+
 ## 기록 변경
 
 - 배포 시 고정한 `updater`만 [`require_auth`](https://developers.stellar.org/docs/build/smart-contracts/example-contracts/auth)를 거쳐 승인·철회할 수 있음

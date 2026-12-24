@@ -100,12 +100,12 @@ impl F {
         let permission = if vm {
             e.register(
                 include_bytes!("../../../artifacts/radius_permission_adapter.wasm").as_slice(),
-                (admin.clone(),),
+                (admin.clone(), third.clone()),
             )
         } else {
             e.register(
                 radius_permission_adapter::PermissionAdapter,
-                (admin.clone(),),
+                (admin.clone(), third.clone()),
             )
         };
         if vm {
@@ -250,6 +250,7 @@ impl F {
                     mh,
                     lh,
                     base,
+                    admin.clone(),
                 ),
             );
         } else {
@@ -265,6 +266,7 @@ impl F {
                     mh,
                     lh,
                     base,
+                    admin.clone(),
                 ),
             );
         }
@@ -490,5 +492,7 @@ mod market_pricing;
 mod repo_router;
 #[path = "snapshot.rs"]
 mod snapshot;
+#[path = "upgrades.rs"]
+mod upgrades;
 #[path = "vault_connector/mod.rs"]
 mod vault_connector;

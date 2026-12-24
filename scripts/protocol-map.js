@@ -291,12 +291,12 @@ walkthroughs.find(f=>f.id==='configure-protocol').steps.unshift(prepStep('user',
 const deploymentFlow={id:'deploy-protocol',title:'프로토콜 초기 배포 · Registry → Factory 승인',note:'최초 배포 순서입니다. 연결 주소는 미리 계산해 준비하고 실제 계약 배포는 MarketRegistry부터 시작합니다. 아래 배포·승인은 별도 거래이며 전체가 하나의 원자적 거래는 아닙니다. 기존 ABI·저장 구조와 호환되지 않으므로 이번 변경은 새 계약을 배포해야 합니다. 기존 콘솔 bootstrap의 전체 ABI 전환은 Task #10의 잔여 작업입니다.',steps:[
  prepStep('user','market_registry','배포 · __constructor','admin_address, factory_delay: 양수 초','admin_address.require_auth()','Factory 승인과 마켓 기록을 관리할 중앙 Registry를 먼저 배포합니다.','아직 승인된 Factory와 등록된 마켓은 없습니다.',1),
  prepStep('user','protocol_config','배포 · __constructor','admin_address, max_depth','관리자 승인','전역 정책 계약을 배포합니다. max_term·max_apr 초기값은 0입니다.','실제 정책값은 다음 흐름에서 설정합니다.',2),
- prepStep('user','permission_adapter','배포 · __constructor','updater: KYC 기록 담당 주소','updater.require_auth()','고정 updater를 사용하는 자격 기록 계약을 준비합니다.','실제 외부 KYC API 동기화 운영은 별도입니다.',3),
+ prepStep('user','permission_adapter','배포 · __constructor','updater, upgrade_admin','updater.require_auth()','KYC 기록 담당자와 코드 관리자를 지정함','실제 외부 KYC API 동기화 운영은 별도입니다.',3),
  prepStep('user','participant_registry','배포 · __constructor','admin, 예측한 Factory 주소, PermissionAdapter 주소','admin.require_auth()','신규 진입 pause·SAC 승인·KYC 조회 연결을 준비합니다.','MarketRegistry의 Factory 승인과 참여자 자격은 별개입니다.',4),
  prepStep('user','repo_router','배포 · __constructor','예측한 Factory 주소, ParticipantRegistry, 예측한 CVFactory 주소','배포 트랜잭션 서명','대출 개시를 묶어 실행할 Router를 배포합니다.','순환 연결 주소는 배포 전 예측하여 일치시킵니다.',5),
  prepStep('user','collateral_vault_factory','배포 · __constructor','CV WASM 해시, Router, 예측한 MarketFactory 주소','배포 트랜잭션 서명','담보 볼트 배포 계약을 준비합니다.','아직 보유자의 CollateralVault를 만드는 단계는 아닙니다.',6),
  prepStep('user','fixed_price_adapter','배포 · __constructor','예측한 Factory 주소, 허용 SAC 목록','배포 트랜잭션 서명','기초 SAC와 현금의 고정 평가 계약을 준비합니다.','현재는 NAV API가 아닌 고정 평가입니다.',8),
- prepStep('user','market_factory','배포 · __constructor','Router, ParticipantRegistry, CVFactory, ProtocolConfig, MarketRegistry, Market/LV WASM 해시, base_assets','배포 트랜잭션 서명','앞서 배포한 Registry를 고정 연결하여 Factory를 배포합니다.','Factory를 배포한 것만으로 신규 마켓을 생성할 권한이 생기지 않습니다.',9),
+ prepStep('user','market_factory','배포 · __constructor','Router, ParticipantRegistry, CVFactory, ProtocolConfig, MarketRegistry, Market/LV WASM 해시, base_assets, code_admin','배포 트랜잭션 서명','앞서 배포한 Registry를 고정 연결하여 Factory를 배포합니다.','Factory를 배포한 것만으로 신규 마켓을 생성할 권한이 생기지 않습니다.',9),
  prepStep('user','market_registry','bootstrap_factory','factory: 실제 배포된 MarketFactory 주소','admin.require_auth()','최초 1회에 한해 대기 없이 Factory를 승인합니다.','이미 최초 승인을 사용했다면 별도의 Factory 승인 관리 흐름에서 propose → 대기 → accept를 사용합니다.',10)
 ]};
 deploymentFlow.steps.forEach((s,i)=>s.tx=i+1);

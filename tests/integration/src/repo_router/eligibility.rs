@@ -102,3 +102,73 @@ fn lender_borrowing_against_shares_requires_live_base_approval() {
     kyc.set_approval(&f.b, &f.coll, &u64::MAX);
     router.open(&f.b, &m, &0, &0, &100, &p.maturity);
 }
+
+// v0.0.2 모의 자산에서 담보 SAC 승인을 고정하고 KYC와 NAV만 변경함
+// 동일한 개설 요청의 현금 수령 여부와 거절 시 담보·채무 원복을 확인함
+#[test]
+fn wasm_mock_kyc_and_nav_gate_cash_receipt_independently() {
+    let f = F::wasm();
+    let registry = ParticipantRegistryClient::new(&f.e, &f.registry);
+    let kyc = PermissionAdapterClient::new(&f.e, &registry.permission_adapter());
+    let lv = LendingVaultClient::new(&f.e, &f.lv);
+    let policy = lv.nav_policy();
+    let feed = radius_price_feed_adapter::PriceFeedAdapterClient::new(&f.e, &policy.adapter)
+        .config()
+        .feed;
+    let nav = NavFeedMockClient::new(&f.e, &feed);
+    let router = RepoRouterClient::new(&f.e, &f.router);
+    let market = f.market();
+    let maturity = market.config().params.maturity;
+    let cash = token::Client::new(&f.e, &f.cash);
+    let coll = token::Client::new(&f.e, &f.coll);
+    let sac = token::StellarAssetClient::new(&f.e, &f.coll);
+    let cv = CollateralClient::new(&f.e, &f.cv);
+    let snapshot = || {
+        (
+            cash.balance(&f.a),
+            cash.balance(&f.lv),
+            coll.balance(&f.a),
+            coll.balance(&f.cv),
+            cv.allocation(&f.m),
+            market.position(&f.a),
+            lv.outstanding(),
+        )
+    };
+    assert_eq!(policy.floor, 9_500_000);
+    assert!(sac.authorized(&f.a) && sac.authorized(&f.cv));
+    let before = snapshot();
+    let open = || router.try_open(&f.a, &f.m, &10000, &10000, &8000, &maturity);
+    let now = f.e.ledger().timestamp();
+
+    // 정상 가격이어도 모의 KYC가 철회되거나 만료된 차입자에게 지급하지 않음
+    nav.set(&100_000_000, &now, &false);
+    kyc.revoke(&f.a, &f.coll);
+    assert!(market.navAboveFloor());
+    assert!(!registry.is_eligible(&f.a, &f.coll));
+    assert_eq!(open(), Err(Ok(Error::Ineligible.into())));
+    assert_eq!(snapshot(), before);
+    kyc.set_approval(&f.a, &f.coll, &(now + 1));
+    f.e.ledger().set_timestamp(now + 1);
+    assert!(!registry.is_eligible(&f.a, &f.coll));
+    assert_eq!(open(), Err(Ok(Error::Ineligible.into())));
+    assert_eq!(snapshot(), before);
+
+    // 피드 8자리 기준 0.94999990은 하한보다 7자리 기준 1단위 낮음
+    kyc.set_approval(&f.a, &f.coll, &maturity);
+    assert!(registry.is_eligible(&f.a, &f.coll));
+    nav.set(&94_999_990, &(now + 1), &false);
+    assert!(!market.navAboveFloor());
+    assert_eq!(open(), Err(Ok(Error::NavUnavailable.into())));
+    assert_eq!(snapshot(), before);
+
+    // 정확히 하한이면 개설되고 볼트에서 빠진 현금 전액을 차입자가 받음
+    nav.set(&95_000_000, &(now + 1), &false);
+    assert!(market.navAboveFloor());
+    router.open(&f.a, &f.m, &10000, &10000, &8000, &maturity);
+    assert_eq!(cash.balance(&f.a), before.0 + 8000);
+    assert_eq!(cash.balance(&f.lv), before.1 - 8000);
+    assert_eq!(coll.balance(&f.a), before.2 - 10000);
+    assert_eq!(coll.balance(&f.cv), before.3 + 10000);
+    assert_eq!(cv.allocation(&f.m), 10000);
+    assert_eq!(market.position(&f.a).unwrap().principal, 8000);
+}

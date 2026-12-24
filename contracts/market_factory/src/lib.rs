@@ -8,6 +8,9 @@ use soroban_sdk::{
     contract, contractevent, contractimpl, contracttype, xdr::ToXdr, Address, BytesN,
     ContractExecutable, Env, Executable, Vec,
 };
+mod code;
+pub use code::{MarketCode, MarketCodeProposal};
+
 #[contracttype]
 #[derive(Clone)]
 enum Key {
@@ -16,8 +19,10 @@ enum Key {
     VaultFactory,
     ProtocolConfig,
     MarketRegistry,
-    MarketHash,
-    VaultHash,
+    CodeAdmin,
+    ActiveCode,
+    PendingCode,
+    DeployedCode(Address),
     Asset(Address),
     ShareLender(Address),
 }
@@ -51,10 +56,11 @@ impl MarketFactory {
         market_hash: BytesN<32>,
         vault_hash: BytesN<32>,
         base_assets: Vec<Address>,
+        code_admin: Address,
     ) {
         require(
             &e,
-            base_assets.len() > 0 && base_assets.len() <= 16,
+            !base_assets.is_empty() && base_assets.len() <= 16,
             Error::InvalidConfig,
         );
         e.storage().instance().set(&Key::Router, &router);
@@ -68,8 +74,15 @@ impl MarketFactory {
         e.storage()
             .instance()
             .set(&Key::MarketRegistry, &market_registry);
-        e.storage().instance().set(&Key::MarketHash, &market_hash);
-        e.storage().instance().set(&Key::VaultHash, &vault_hash);
+        e.storage().instance().set(&Key::CodeAdmin, &code_admin);
+        code::activate(
+            &e,
+            MarketCode {
+                version: 1,
+                market_hash,
+                vault_hash,
+            },
+        );
         // 사전 계산한 Factory 주소로 배포된 고정 연결은 생성 시 한 번만 검사함
         let links = Self::market_links(e.clone());
         let vf = VaultFactoryClient::new(&e, &links.vault_factory);
@@ -181,6 +194,17 @@ impl MarketFactory {
     // 재담보는 동일 Router·자산·만기·기초 담보 출처와 하위보다 낮은 LTV를 요구한다.
     // SDK가 WASM 명세에서 찾을 수 있도록 별칭 대신 실제 계약 타입을 노출한다.
     pub fn create_market(e: Env, request: MarketParams) -> (Address, Address) {
+        let version = Self::active_code(e.clone()).version;
+        Self::create_market_at_version(e, request, version)
+    }
+    // 대여자가 미리 확인한 버전으로만 신규 배포하도록 서명할 수 있음
+    pub fn create_market_at_version(
+        e: Env,
+        request: MarketParams,
+        version: u32,
+    ) -> (Address, Address) {
+        let code = Self::active_code(e.clone());
+        require(&e, version == code.version, Error::UpgradeMismatch);
         // 고정 대여자가 생성 요청과 하위 호출을 승인해야 한다.
         request.lender.require_auth();
         // 미승인 Factory는 배포 전에 차단하고, Registry 등록 시에도 재검사한다.
@@ -407,8 +431,8 @@ impl MarketFactory {
             registry,
             depth,
         };
-        let mh: BytesN<32> = e.storage().instance().get(&Key::MarketHash).unwrap();
-        let vh: BytesN<32> = e.storage().instance().get(&Key::VaultHash).unwrap();
+        let mh = code.market_hash.clone();
+        let vh = code.vault_hash.clone();
         // 시장은 주소 계산에 사용한 salt 그대로 배포한다.
         let deployed = e
             .deployer()
@@ -435,6 +459,11 @@ impl MarketFactory {
         // 배포된 Market/LV를 Registry가 읽어 등록한다. 실패하면 배포도 원자적으로 취소된다.
         MarketRegistryClient::new(&e, &market_registry)
             .register(&e.current_contract_address(), &market);
+        let deployed_code = Key::DeployedCode(market.clone());
+        e.storage().persistent().set(&deployed_code, &code);
+        e.storage()
+            .persistent()
+            .extend_ttl(&deployed_code, TTL_THRESHOLD, TTL_EXTEND);
         let k = Key::Asset(lv.clone());
         e.storage().persistent().set(
             &k,

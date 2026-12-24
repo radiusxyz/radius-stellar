@@ -96,3 +96,14 @@ cargo test --locked --offline -p radius-integration-tests --lib testnet_terms_re
 - [provider_tests.rs](provider_tests.rs)에서 외부 가격 피드의 응답 형식과 오류 처리를 대역으로 검증함
 - [nav_governance.rs](nav_governance.rs)와 [registry_nav.rs](registry_nav.rs)에서 가격 출처 변경 권한과 마켓 등록 시 NAV 설정을 검증함
 - [redeem_acceptance.rs](redeem_acceptance.rs)에서 환매 권한과 현금 전송 실패 시 복원을 검증함
+
+## USDC–WTGXX 파일럿
+
+- [로컬 WASM 시나리오](usdc_wtgxx.rs)에서 소수점 7자리 테스트 SAC 두 개로 alice의 현금·담보 각 20개와 bob의 현금 40개를 재현함
+- bob이 10 USDC를 공급함. 차입자 KYC와 볼트 승인이 각각 없을 때 개설이 취소되고 잔액·할당·포지션이 유지되는지 검사함
+- 승인 후 10 WTGXX를 담보로 8 USDC를 빌림. 만기 1초 전 상환 거절과 30일 만기 8.08 USDC 상환, 담보 전액 회수, 대여 지분 환매를 확인함
+- 발행자 승인과 서명은 모의 처리함. 실제 Testnet 거래와 WisdomTree 연동은 별도 검증 대상임
+
+```sh
+cargo test --locked -p radius-integration-tests --lib usdc_wtgxx
+```

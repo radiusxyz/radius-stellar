@@ -54,7 +54,7 @@ impl F {
         let factory = e.register(FactoryMock, ());
         let adapter = e.register(
             radius_permission_adapter::PermissionAdapter,
-            (admin.clone(),),
+            (admin.clone(), Address::generate(&e)),
         );
         radius_permission_adapter::PermissionAdapterClient::new(&e, &adapter).set_approval(
             &who,

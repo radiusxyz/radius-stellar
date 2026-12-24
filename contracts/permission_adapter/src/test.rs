@@ -14,7 +14,7 @@ fn setup() -> (Env, Address, Address, Address, Address) {
     let asset = e
         .register_stellar_asset_contract_v2(Address::generate(&e))
         .address();
-    let id = e.register(PermissionAdapter, (updater.clone(),));
+    let id = e.register(PermissionAdapter, (updater.clone(), Address::generate(&e)));
     (e, updater, who, asset, id)
 }
 // 만료 직전까지 허용하고 정확한 만료 시각부터 거절한다. 재승인·철회도 즉시 반영한다.

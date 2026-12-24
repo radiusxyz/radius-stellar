@@ -4,6 +4,13 @@
 
 [구현 구조 HTML](../../docs/protocol-implementation.ko.html) · [전체 검증](../../out/protocol-verification/protocol-validation.json)
 
+## 신규 마켓 코드 관리
+
+- [코드 변경 절차](../../docs/contract-upgrades.ko.md)에 따라 `code_admin`이 신규 마켓과 대여 볼트의 WASM 조합을 제안함
+- 24시간 이후 같은 조합을 활성화함. 기존 마켓과 볼트는 배포 당시 코드를 유지함
+- `active_code()`는 현재 배포용 버전, `market_code(market)`은 생성 당시 버전을 반환함
+- `create_market_at_version(request, version)`은 대여자가 지정한 버전과 활성 버전이 다르면 거절함
+
 ## 공개 인터페이스
 
 - `create_market(request: MarketParams) → (market, lending_vault)`
@@ -25,7 +32,7 @@ make protocol-test
 공통 오류 코드는 [repo_types](../../crates/repo_types/src/lib.rs)를 참고하세요.
 
 고정 설정은 instance storage, 포지션·등록 항목·대리인은 persistent storage를 사용합니다.
-각 공개 조회·변경 경로는 접근 항목 TTL을 연장합니다. 업그레이드 함수는 없습니다.
+각 공개 조회·변경 경로는 접근 항목 TTL을 연장합니다. Factory 자체의 코드는 고정됨
 
 ProtocolConfig에서 가격 어댑터·차입 LTV·이자 기준 일수(360/365)·최소 채무를 읽어 시장 생성 시 고정합니다. [설정·연동 범위](../protocol_config/README.md)를 참고하세요.
 

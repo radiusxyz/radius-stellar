@@ -10,6 +10,8 @@
 
 ## Storage 설정
 
+- [신규 Factory](../../docs/contract-upgrades.ko.md)에서 자동 탐색은 첫 사용 전의 활성 WASM 두 개, 마켓별 배포 기록, 대여 볼트가 참조하는 NAV 어댑터의 현재 코드을 포함함. 제안 승인이나 코드 교체는 실행하지 않음
+
 - [자동 탐색 코드](src/storage/discovery.rs)가 매 점검마다 Registry와 신규 이벤트를 대조하고 점검 대상을 갱신함. `discovery`를 생략하면 명시한 목록만 사용함
 - [2026-12-24 모의 Testnet 조회 기록](../../config/maintenance/storage-testnet.ko.md)에서 마켓 6개, 대여 볼트 6개, 담보 볼트 1개를 확인함
 

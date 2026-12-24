@@ -173,6 +173,8 @@ An exhausted allocation still requires full payment. The legacy market entry poi
 
 The standard build produces 13 protocol WASMs and a separate [legacy price adapter](contracts/price_adapter/) for regression tests. The [local NAV contract](mocks/local_nav/) is built separately for standalone deployments.
 
+New deployments support [restricted upgrades](docs/contract-upgrades.ko.md). Only `PermissionAdapter` and `NavOracle` can replace their code after at least 24 hours. Changes to shared adapters can affect existing markets. `MarketFactory` selects a versioned code pair for new markets. Existing markets and vaults keep their code.
+
 ## Keepers
 
 Build [the Rust keeper binary](crates/keepers/README.md) with `cargo build --locked -p radius-keepers`. Run one of three commands per process. All start in read-only mode. Use `--execute` to allow Stellar CLI submissions and `--watch SECONDS` to repeat a scan.

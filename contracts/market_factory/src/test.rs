@@ -154,6 +154,7 @@ impl F {
                 mh,
                 vh,
                 soroban_sdk::vec![&e, collateral.clone()],
+                Address::generate(&e),
             ),
         );
         radius_market_registry::MarketRegistryClient::new(&e, &mr).bootstrap_factory(&factory);

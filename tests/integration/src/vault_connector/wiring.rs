@@ -58,6 +58,7 @@ impl Deployment {
                 e.deployer().upload_contract_wasm(MARKET),
                 e.deployer().upload_contract_wasm(LV),
                 soroban_sdk::vec![e, f.coll.clone(), f.cash.clone()],
+                f.admin.clone(),
             ),
         );
         MarketRegistryClient::new(e, &markets).bootstrap_factory(&factory);

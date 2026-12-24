@@ -3,7 +3,9 @@
 //! PriceFeedAdapter → NavOracle 배포 후 ProtocolConfig의 NavPolicy.adapter에 Oracle을 지정한다.
 //! 이후 생성된 Market/LV는 같은 Oracle 주소로 활성 가격원을 조회한다.
 //! 기존 Adapter 직접 참조 마켓은 소급 변경되지 않으므로 새 배포가 필요하다.
+use radius_repo_types::upgrade::{self, UpgradePlan};
 use radius_repo_types::{bump, NavClient, TTL_EXTEND, TTL_THRESHOLD};
+use soroban_sdk::BytesN;
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, Address,
     Env, Executable,
@@ -12,7 +14,7 @@ use soroban_sdk::{
 #[contracterror]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
-pub enum Error {
+pub enum NavOracleError {
     InvalidSource = 1,
     InvalidDelay = 2,
     InvalidPrice = 3,
@@ -26,6 +28,7 @@ pub enum Error {
     NoPendingOwner = 11,
     Overflow = 12,
 }
+pub type Error = NavOracleError;
 #[contracttype]
 #[derive(Clone)]
 enum Key {
@@ -149,6 +152,23 @@ impl NavOracle {
         }
         .publish(&e);
     }
+    pub fn pending_upgrade(e: Env) -> Option<UpgradePlan> {
+        upgrade::pending(&e)
+    }
+    pub fn propose_upgrade(e: Env, wasm_hash: BytesN<32>) {
+        upgrade::propose(
+            &e,
+            Self::owner(e.clone()),
+            wasm_hash,
+            Self::source_delay(e.clone()),
+        );
+    }
+    pub fn cancel_upgrade(e: Env) {
+        upgrade::cancel(&e, Self::owner(e.clone()));
+    }
+    pub fn execute_upgrade(e: Env, wasm_hash: BytesN<32>) {
+        upgrade::execute(&e, Self::owner(e.clone()), wasm_hash);
+    }
     pub fn owner(e: Env) -> Address {
         bump(&e);
         e.storage().instance().get(&Key::Owner).unwrap()
@@ -264,7 +284,12 @@ impl NavOracle {
     pub fn accept_ownership(e: Env) {
         let next = Self::pending_owner(e.clone())
             .unwrap_or_else(|| panic_with_error!(&e, Error::NoPendingOwner));
-        next.require_auth();
+        // 새 소유자는 이전 소유자의 코드 제안을 승계하지 않음
+        if upgrade::pending(&e).is_some() {
+            upgrade::cancel(&e, next.clone());
+        } else {
+            next.require_auth();
+        }
         let previous_owner = Self::owner(e.clone());
         e.storage().instance().set(&Key::Owner, &next);
         e.storage().instance().remove(&Key::PendingOwner);

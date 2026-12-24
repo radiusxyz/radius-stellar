@@ -24,7 +24,7 @@ export function predictAddress(deployer,salt) {
   return S.StrKey.encodeContract(S.hash(preimage.toXDR()));
 }
 export class Engine {
-  constructor({directory=DIR,deploymentNamespace=process.env.CONSOLE_DEPLOYMENT_NAMESPACE || 'radius-console-current-v3',bootstrapConfig}={}) { this.directory=directory;this.deploymentNamespace=deploymentNamespace;this.bootstrapConfig=bootstrapConfig; }
+  constructor({directory=DIR,deploymentNamespace=process.env.CONSOLE_DEPLOYMENT_NAMESPACE || 'radius-console-current-v5',bootstrapConfig}={}) { this.directory=directory;this.deploymentNamespace=deploymentNamespace;this.bootstrapConfig=bootstrapConfig; }
   rpc = server;
   state = { version:DEPLOYMENT_VERSION, network:'testnet', rpcUrl:RPC, accounts:{}, contracts:{}, hashes:{}, markets:[], vaults:[], transactions:[], steps:{}, ready:false };
   keys = {};
@@ -210,7 +210,7 @@ export class Engine {
     await this.save();
   }
   async createMarket(input) {
-    if(this.state.version!==DEPLOYMENT_VERSION)throw Error('이전 배포 ABI입니다. 현재 버전으로 새로 배포하세요.');
+    if(![4,DEPLOYMENT_VERSION].includes(this.state.version))throw Error('이전 배포 ABI입니다. 현재 버전으로 새로 배포하세요.');
     const c=this.state.contracts;
     if(!c.protocol_config||!c.market_registry)throw Error('현재 ProtocolConfig·MarketRegistry 배포가 필요합니다.');
     const lender=input.lender || 'lender',holder=input.holder || 'borrower';
@@ -248,8 +248,11 @@ export class Engine {
     if(input.designatedBorrower){designated=this.state.accounts[input.designatedBorrower]||input.designatedBorrower;if(!S.StrKey.isValidEd25519PublicKey(designated)&&!S.StrKey.isValidContract(designated))throw Error('지정 차입자 주소를 확인하세요.');if(designated===this.state.accounts[lender])throw Error('대여자와 지정 차입자는 달라야 합니다.');}
     const collateral=lower?.lendingVault||c.collateral;
     const request={lender:this.state.accounts[lender],collateral,asset:c.cash,maturity:BigInt(maturity),apr,borrow_ltv:borrowLtv,liquidation_ltv:lower?0:liquidationLtv,min_first_draw_bps:minFirstDrawBps,collateral_market:lower?.id,designated_borrower:designated,grace_period:lower?0n:BigInt(gracePeriod)};
-    const [id,lendingVault]=await this.invoke(c.market_factory,'create_market',{request},lender,'시장 + LendingVault 생성');
-    const m={id,lendingVault,lender,holder,collateral,maturity,yearBasisDays:Number(lending.day_count_basis),apr,borrowLtv,liquidationLtv,minFirstDrawBps,gracePeriod,label:String(input.label||`Repo ${this.state.markets.length+1}`).slice(0,60),lowerMarket:lower?.id||null};
+    const versioned=this.state.version===DEPLOYMENT_VERSION;
+    const version=versioned?Number((await this.read(c.market_factory,'active_code')).version):undefined;
+    if(versioned&&(!Number.isSafeInteger(version)||version<1||version>0xffffffff))throw Error('Factory 코드 버전을 확인하세요.');
+    const [id,lendingVault]=await this.invoke(c.market_factory,versioned?'create_market_at_version':'create_market',versioned?{request,version}:{request},lender,'시장 + LendingVault 생성');
+    const m={id,lendingVault,codeVersion:version,lender,holder,collateral,maturity,yearBasisDays:Number(lending.day_count_basis),apr,borrowLtv,liquidationLtv,minFirstDrawBps,gracePeriod,label:String(input.label||`Repo ${this.state.markets.length+1}`).slice(0,60),lowerMarket:lower?.id||null};
     this.state.markets.push(m);await this.save();
     await this.finishMarketSetup(m);return m;
   }

@@ -1,12 +1,15 @@
 #![no_std]
 
+use radius_repo_types::upgrade::{self, UpgradePlan};
 use radius_repo_types::{bump, require, Error, TTL_EXTEND, TTL_THRESHOLD};
+use soroban_sdk::BytesN;
 use soroban_sdk::{contract, contractevent, contractimpl, contracttype, Address, Env, Executable};
 
 #[contracttype]
 #[derive(Clone)]
 enum Key {
     Updater,
+    UpgradeAdmin,
     Approval(Address, Address),
 }
 #[contractevent]
@@ -21,10 +24,35 @@ pub struct PermissionAdapter;
 #[contractimpl]
 impl PermissionAdapter {
     // 동기화 주체는 배포 시 고정한다. SAC 발행자·Registry 관리자와 별도 역할이다.
-    pub fn __constructor(e: Env, updater: Address) {
+    pub fn __constructor(e: Env, updater: Address, upgrade_admin: Address) {
+        e.storage()
+            .instance()
+            .set(&Key::UpgradeAdmin, &upgrade_admin);
         updater.require_auth();
         e.storage().instance().set(&Key::Updater, &updater);
         bump(&e);
+    }
+    // KYC 동기화 계정과 코드 변경 권한을 별도로 지정할 수 있음
+    pub fn upgrade_admin(e: Env) -> Address {
+        bump(&e);
+        e.storage().instance().get(&Key::UpgradeAdmin).unwrap()
+    }
+    pub fn pending_upgrade(e: Env) -> Option<UpgradePlan> {
+        upgrade::pending(&e)
+    }
+    pub fn propose_upgrade(e: Env, wasm_hash: BytesN<32>) {
+        upgrade::propose(
+            &e,
+            Self::upgrade_admin(e.clone()),
+            wasm_hash,
+            upgrade::CODE_DELAY,
+        );
+    }
+    pub fn cancel_upgrade(e: Env) {
+        upgrade::cancel(&e, Self::upgrade_admin(e.clone()));
+    }
+    pub fn execute_upgrade(e: Env, wasm_hash: BytesN<32>) {
+        upgrade::execute(&e, Self::upgrade_admin(e.clone()), wasm_hash);
     }
     pub fn updater(e: Env) -> Address {
         bump(&e);

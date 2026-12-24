@@ -52,12 +52,12 @@ test('현금 7자리와 지분 13자리 입력·표시 및 i128 경계를 보존
 function marketEngine(){
  const e=new Engine();e.state.accounts=accounts;e.state.contracts=contracts;e.save=async()=>{};
  e.rpc={getLatestLedger:async()=>({closeTime:1000})};
- e.read=async(id,fn)=>({policy:{max_rehypothecation_depth:3,max_term:10000,max_apr:2000,min_grace_period:600,max_grace_period:2592000},lending_policy:{day_count_basis:365},borrow_ltv:9200,depth_of:1,config:{params:{maturity:5000n,borrow_ltv:9000,liquidation_ltv:9400,grace_period:7200n}}})[fn];
+ e.read=async(id,fn)=>({active_code:{version:2},policy:{max_rehypothecation_depth:3,max_term:10000,max_apr:2000,min_grace_period:600,max_grace_period:2592000},lending_policy:{day_count_basis:365},borrow_ltv:9200,depth_of:1,config:{params:{maturity:5000n,borrow_ltv:9000,liquidation_ltv:9400,grace_period:7200n}}})[fn];
  e.finishMarketSetup=async()=>{};return e;
 }
 test('마켓 생성은 11필드 request와 선택 주소를 전달하고 기준 일수는 정책에서 가져온다',async()=>{
  const e=marketEngine();let call;e.invoke=async(id,fn,args,actor)=>{specs.market_factory.funcArgsToScVals(fn,args);call={args,actor};return[address(80),address(81)];};
- const m=await e.createMarket({duration:3600});const r=call.args.request;
+ const m=await e.createMarket({duration:3600});const r=call.args.request;assert.equal(call.args.version,2);assert.equal(m.codeVersion,2);
  assert.equal(Object.keys(r).length,11);assert.equal(r.grace_period,86400n);assert.equal(r.liquidation_ltv,9500);assert.equal(r.asset,contracts.cash);assert.equal(r.collateral_market,undefined);assert.equal(r.designated_borrower,undefined);assert.equal(r.maturity,4600n);assert.equal(m.yearBasisDays,365);
  await assert.rejects(e.createMarket({yearBasisDays:360}),/ProtocolConfig/);
  const upper=await e.createMarket({lowerMarket:m.id,lender:'liquidator',holder:'lender',duration:60,designatedBorrower:'lender'});
@@ -100,13 +100,13 @@ test('기본 마켓은 할인율을 반영한 LLTV를 전달하고 불가능한 
   let writes=0,request;
   e.rpc={getAccount:async()=>({}),getLatestLedger:async()=>({closeTime:1000})};
   e.read=async(_,fn)=>({
-   policy:{max_rehypothecation_depth:3,max_term:86400,max_apr:1200,min_grace_period:600,max_grace_period:2592000},
+   active_code:{version:1},policy:{max_rehypothecation_depth:3,max_term:86400,max_apr:1200,min_grace_period:600,max_grace_period:2592000},
    lending_policy:{day_count_basis:360},borrow_ltv:ltv,
   })[fn];
   e.transact=async()=>{writes++;};
   e.invoke=async(_,fn,args)=>{
    writes++;
-   if(fn==='create_market'){
+   if(fn==='create_market_at_version'){
     specs.market_factory.funcArgsToScVals(fn,args);
     request=args.request;
     return [address(80),address(81)];
@@ -131,11 +131,11 @@ test('v3부터 동기화는 Router에 보유자와 담보를 전달하고 v2는 
  e.state.markets=[m];
  const calls=[];
  e.invoke=async(id,fn,args)=>{calls.push([id,fn,args]);(fn==='sync_and_assess'?specs.repo_router:specs.collateral_vault).funcArgsToScVals(fn,args);};
- for(const version of [4,3,2]) {
+ for(const version of [5,4,3,2]) {
    e.state.version=version;
    await e.action({market:'M',action:'sync'},{captureSnapshots:false});
  }
- assert.deepEqual(calls,[...[4,3].map(()=>[contracts.repo_router,'sync_and_assess',{holder:accounts.borrower,collateral:m.collateral}]),[m.collateralVault,'sync_balance',{}]]);
+ assert.deepEqual(calls,[...[5,4,3].map(()=>[contracts.repo_router,'sync_and_assess',{holder:accounts.borrower,collateral:m.collateral}]),[m.collateralVault,'sync_balance',{}]]);
 });
 
 test('고정 주소를 조회하는 계약을 MarketFactory보다 먼저 배포하고 연결을 일치시킴',()=>{
@@ -154,4 +154,42 @@ test('고정 주소를 조회하는 계약을 MarketFactory보다 먼저 배포�
  assert.equal(router.registry,mf.registry);
  assert.equal(router.vault_factory,mf.vault_factory);
  for(const id of [vf.market_factory,router.factory,c.participant_registry.factory])assert.equal(id,contracts.market_factory);
+});
+
+test('배포 시 코드 관리자 주소를 KYC 동기화 계정과 분리할 수 있음',()=>{
+ const configs=opts=>constructorConfigs(accounts,contracts,Object.fromEntries(modules.map(n=>[n,'01'.repeat(32)])),bootstrapSettings({...input,...opts}));
+ assert.equal(configs({}).permission_adapter.upgrade_admin,accounts.issuer);
+ for(const codeAdmin of [accounts.liquidator,address(90)]){
+  const c=configs({codeAdmin});
+  assert.equal(c.permission_adapter.updater,accounts.issuer);
+  assert.equal(c.permission_adapter.upgrade_admin,codeAdmin);
+  assert.equal(c.nav_oracle.owner,codeAdmin);
+  assert.equal(c.market_factory.code_admin,codeAdmin);
+  for(const name of ['permission_adapter','nav_oracle','market_factory'])specs[name].funcArgsToScVals('__constructor',c[name]);
+ }
+ for(const codeAdmin of [null,'','Ginvalid',42])assert.throws(()=>configs({codeAdmin}),/codeAdmin/);
+});
+
+test('코드 교체 호스트 함수는 두 어댑터에만 포함됨',async()=>{
+ for(const name of modules){
+  const wasm=new WebAssembly.Module(await readFile(`${ROOT}artifacts/radius_${name}.wasm`));
+  // Soroban 환경 29의 update_current_contract_wasm 및 update_current_contract_executable_ref
+  const canUpgrade=WebAssembly.Module.imports(wasm).some(i=>i.module==='l'&&['6','j'].includes(i.name));
+  const allowed=['permission_adapter','nav_oracle'].includes(name);
+  assert.equal(canUpgrade,allowed,name);
+  assert.equal(WebAssembly.Module.exports(wasm).some(e=>e.name==='execute_upgrade'),allowed,name);
+ }
+});
+
+test('v4 마켓 생성에는 기존 ABI를 유지하고 v5는 유효한 버전이 필요함',async()=>{
+ const e=marketEngine(),read=e.read;
+ e.read=async(id,fn,args)=>fn==='active_code'?{version:0}:read(id,fn,args);
+ e.invoke=()=>assert.fail('버전 누락 시 배포 금지');
+ await assert.rejects(e.createMarket({duration:3600}),/코드 버전/);
+ e.state.version=4;
+ e.invoke=async(_,fn,args)=>{
+  assert.equal(fn,'create_market');assert.deepEqual(Object.keys(args),['request']);
+  return [address(80),address(81)];
+ };
+ await e.createMarket({duration:3600});
 });

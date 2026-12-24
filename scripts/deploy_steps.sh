@@ -46,6 +46,12 @@ rpc() {
 
 sha256() { shasum -a 256 | cut -d' ' -f1; }
 digest() { printf '%s' "$1" | sha256; }
+configure_code_admin() {
+    code_admin=${STELLAR_CODE_ADMIN-$issuer}
+    [[ $code_admin =~ ^[GC][A-Z2-7]{55}$ ]] && stellar strkey decode "$code_admin" >/dev/null ||
+        fail "STELLAR_CODE_ADMIN must be a Stellar G or C address"
+}
+
 salt() { digest "$salt_prefix:$1"; }
 
 # 발행자와 salt로 정해지는 주소를 배포 전에 계산함. 기존 v2 주소록의 순서를 보존함.
@@ -148,16 +154,16 @@ deploy_protocol() {
     assets=$(jq -cn --arg w "$collateral" --arg c "$cash" --arg u "$usdm1" '[$w,$c,$u]')
     deploy market_registry --admin_address "$issuer" --factory_delay 60
     deploy protocol_config --admin_address "$issuer" --max_depth 3
-    deploy permission_adapter --updater "$issuer"
+    deploy permission_adapter --updater "$issuer" --upgrade_admin "$code_admin"
     deploy participant_registry --admin "$issuer" --factory "$factory" --permission_adapter "$(contract_id permission_adapter)"
     deploy repo_router --factory "$factory" --registry "$participants" --vault_factory "$vault"
     deploy fixed_price_adapter --config "$(jq -cn --arg factory "$factory" --argjson assets "$assets" '{$factory,$assets}')"
     deploy collateral_vault_factory --wasm_hash "$(wasm_hash collateral_vault)" --router "$router" --market_factory "$factory"
     deploy local_nav --admin "$issuer" --collateral "$collateral"
-    deploy nav_oracle --owner "$issuer" --collateral "$collateral" --initial_source "$(contract_id local_nav)" --source_delay 60
+    deploy nav_oracle --owner "$code_admin" --collateral "$collateral" --initial_source "$(contract_id local_nav)" --source_delay 60
     deploy market_factory --router "$router" --registry "$participants" --vault_factory "$vault" \
         --protocol_config "$(contract_id protocol_config)" --market_registry "$(contract_id market_registry)" \
-        --market_hash "$(wasm_hash repo_market)" --vault_hash "$(wasm_hash lending_vault)" --base_assets "$assets"
+        --market_hash "$(wasm_hash repo_market)" --vault_hash "$(wasm_hash lending_vault)" --base_assets "$assets" --code_admin "$code_admin"
 
     invoke policy-max-term protocol_config set_max_term --max_term 31536000
     invoke policy-max-apr protocol_config set_max_apr --max_apr 10000
