@@ -1,0 +1,212 @@
+{
+  "network": "Stellar Testnet",
+  "assets": "Mock USDC and WTGXX",
+  "statusAtBaseline": "waiting",
+  "contracts": {
+    "A": {
+      "name": "A",
+      "id": "CDNBEA4REHFCFXCKIMSMUJCTQFSEW6YAFK4UG45KGPPXZ5N2JJSYO4SM",
+      "vault": "CCSQ27OJKE2KKZX2D2WQHKNW7YZNWHDOE4LOXIHPL7OTAS7GKB4R5L3M",
+      "maturity": 1798093109,
+      "due": "80000041",
+      "fee": "4"
+    },
+    "B": {
+      "name": "B",
+      "id": "CD5ES6EY62GMJ6ZCWPDDRR263NPUBEKPAZTZTVQ7GUWLO7AFDXFYMEZG",
+      "vault": "CCJ5SEFXD7V3PJRPA4L67DGKIVLMGFDIGCAONZYFNZFPWGXY77OWDGZK",
+      "maturity": 1798093058,
+      "due": "80000031",
+      "fee": "3"
+    },
+    "accounts": {
+      "lender": "GB4VRYYZHOWJAA4LKLIZDQ47CPRRP24SVWQMJYQ4V6DF7TE42EREPE55",
+      "borrower": "GCZGYAFZNOZC3FYFICHW5S32QZMK4EPUY5EV7QQYROD5I3HBNKQHJERL",
+      "recipient": "GC2E62M7N22D52FIVBCW3MXDIVGIQNECXV3NHOZDAUQU6I2Z7RKV6LGB"
+    },
+    "issuer": "GCXWGYWHT3QFERTVCLXH7EWOJDYYHFFL5TTTEAIXNTYPKCXCSFTVHTJV",
+    "cash": "CD3T7JTMD4KQ4O5CGWYZ3M3NWVHMCQ3ILHTKELJ3JCVT63NY3MRYKHP5",
+    "collateral": "CCWIIYC3BHC2YO5HSODYKKVJ4WBH25PWKMWH2GP7JGFMD2Z3R2UUDYNJ",
+    "cv": "CD3FFQAUSPW6M4JQ3CWGYDSRFFVB3IZ4IATWQDHHUJVMUEZFRYI66ZDE",
+    "router": "CDDMQD3UHPF5DL5OFM5KPSFW3UO6UWL7WQSM4ZYAVYXSAJ3ASVGQNO37",
+    "registry": "CDIJYUL7KQ4IZ43MW4YYJXU27WC53VSYWJ6VBN6CLDAYOMUQJC5VAFOL",
+    "deadline": 1801981109
+  },
+  "wasm": {
+    "lending_vault": "c139387e288ebf0a48914cdef28c0c1d2410105f800efa3a026039f2726aebca",
+    "repo_market": "39320596dcde199c4bbcffbffd3845aff160594ca464e26c162097a9c652d428"
+  },
+  "receipts": {
+    "transactions": [
+      {
+        "label": "A-create",
+        "ledger": 6413861,
+        "hash": "a82e969f226ae3018bc682be1954e92f33ec361c0515738a2274c4026546fa85",
+        "status": "SUCCESS",
+        "time": "2026-12-24T06:16:04.000Z"
+      },
+      {
+        "label": "B-create",
+        "ledger": 6413857,
+        "hash": "15e15ea07d761683b7b867c7c525ff53c5f2f1f7809b2690e1873ac46a72baf6",
+        "status": "SUCCESS",
+        "time": "2026-12-24T06:15:44.000Z"
+      },
+      {
+        "label": "A-deposit",
+        "ledger": 6413863,
+        "hash": "c9812c5a8b6c2e538993c108829a12b94c94e008bfa41a8cbbe5be6d8b7ba62c",
+        "status": "SUCCESS",
+        "time": "2026-12-24T06:16:14.000Z",
+        "value": "100000000000000"
+      },
+      {
+        "label": "B-deposit",
+        "ledger": 6413859,
+        "hash": "7be2a2c90a7eecd7af316e66e1e0d0d825b8f12730e8cea879a4f01e5846d757",
+        "status": "SUCCESS",
+        "time": "2026-12-24T06:15:54.000Z",
+        "value": "100000000000000"
+      },
+      {
+        "label": "A-open",
+        "ledger": 6413864,
+        "hash": "0c10314989a5c9ec92ca08ae7c70e57d336a430b50eef5defd1199edf8b05c2e",
+        "status": "SUCCESS",
+        "time": "2026-12-24T06:16:19.000Z"
+      },
+      {
+        "label": "B-open",
+        "ledger": 6413860,
+        "hash": "3b013c8a275dfa98187b0042ac786c377de0588d6205365d06c732c2b00679a8",
+        "status": "SUCCESS",
+        "time": "2026-12-24T06:15:59.000Z"
+      },
+      {
+        "label": "B-repay",
+        "ledger": 6413881,
+        "hash": "253a767e307198940d8574882382b8fe0c829718b1f64136f4b5020640b9cb95",
+        "status": "SUCCESS",
+        "time": "2026-12-24T06:17:44.000Z",
+        "value": "80000031"
+      }
+    ],
+    "ledger": 6413919,
+    "inventory": [
+      {
+        "contract": "CDNBEA4REHFCFXCKIMSMUJCTQFSEW6YAFK4UG45KGPPXZ5N2JJSYO4SM",
+        "key": [
+          "Position",
+          "GCZGYAFZNOZC3FYFICHW5S32QZMK4EPUY5EV7QQYROD5I3HBNKQHJERL"
+        ],
+        "liveUntil": 6534823
+      },
+      {
+        "contract": "CCSQ27OJKE2KKZX2D2WQHKNW7YZNWHDOE4LOXIHPL7OTAS7GKB4R5L3M",
+        "key": [
+          "Position",
+          "GCZGYAFZNOZC3FYFICHW5S32QZMK4EPUY5EV7QQYROD5I3HBNKQHJERL"
+        ],
+        "liveUntil": 6534823
+      },
+      {
+        "contract": "CCSQ27OJKE2KKZX2D2WQHKNW7YZNWHDOE4LOXIHPL7OTAS7GKB4R5L3M",
+        "key": [
+          "Debt"
+        ],
+        "liveUntil": 6534820
+      },
+      {
+        "contract": "CCJ5SEFXD7V3PJRPA4L67DGKIVLMGFDIGCAONZYFNZFPWGXY77OWDGZK",
+        "key": [
+          "DeferredFee"
+        ],
+        "liveUntil": 6534840
+      },
+      {
+        "contract": "CCJ5SEFXD7V3PJRPA4L67DGKIVLMGFDIGCAONZYFNZFPWGXY77OWDGZK",
+        "key": [
+          "Balance",
+          "GB4VRYYZHOWJAA4LKLIZDQ47CPRRP24SVWQMJYQ4V6DF7TE42EREPE55"
+        ],
+        "liveUntil": 6534818
+      },
+      {
+        "contract": "CD3FFQAUSPW6M4JQ3CWGYDSRFFVB3IZ4IATWQDHHUJVMUEZFRYI66ZDE",
+        "key": [
+          "Accounting"
+        ],
+        "liveUntil": 6534815
+      }
+    ]
+  },
+  "snapshot": {
+    "ledger": 6413902,
+    "book": {
+      "A": {
+        "borrows": "80000040",
+        "credit": "80000041",
+        "debt": "80000041",
+        "accrued": "4",
+        "decimals": 13,
+        "cash": "20000000",
+        "shares": "100000000000000",
+        "supply": "100000000000000",
+        "raw": "20000000",
+        "preview": "100000035",
+        "allocation": "100000000",
+        "fee": "0",
+        "position": {
+          "due": "80000041",
+          "opened": "1798092979",
+          "principal": "80000000"
+        },
+        "p2": "80000041"
+      },
+      "B": {
+        "debt": "0",
+        "credit": "0",
+        "borrows": "0",
+        "accrued": "0",
+        "cash": "100000028",
+        "shares": "100000000000000",
+        "decimals": 13,
+        "supply": "100000000000000",
+        "allocation": "0",
+        "raw": "100000031",
+        "preview": "100000027",
+        "fee": "3",
+        "position": null,
+        "p2": "0"
+      },
+      "collateral": "200000000"
+    }
+  },
+  "firstCheck": 6534841,
+  "simulations": [
+    {
+      "id": "CDNBEA4REHFCFXCKIMSMUJCTQFSEW6YAFK4UG45KGPPXZ5N2JJSYO4SM",
+      "f": "repay",
+      "ledger": 6413904,
+      "result": "80000041"
+    },
+    {
+      "id": "CCJ5SEFXD7V3PJRPA4L67DGKIVLMGFDIGCAONZYFNZFPWGXY77OWDGZK",
+      "f": "redeem",
+      "ledger": 6413905,
+      "result": "100000027"
+    },
+    {
+      "id": "CD5ES6EY62GMJ6ZCWPDDRR263NPUBEKPAZTZTVQ7GUWLO7AFDXFYMEZG",
+      "f": "collect_fees",
+      "ledger": 6413905,
+      "result": "HostError: Error(Contract, #13)"
+    },
+    {
+      "id": "CDDMQD3UHPF5DL5OFM5KPSFW3UO6UWL7WQSM4ZYAVYXSAJ3ASVGQNO37",
+      "f": "withdraw",
+      "ledger": 6413905,
+      "result": "null"
+    }
+  ]
+}

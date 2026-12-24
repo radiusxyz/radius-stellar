@@ -41,14 +41,14 @@
 
 기존 디폴트 시각과 보유자별 지분도 일치함. 해당 포지션에서 상환·청산·환매를 제출하지 않음. 수수료가 없는 구버전으로 최신 계약의 보류 수수료를 검증할 수 없음
 
-## 최신 WASM · 수수료 및 실제 정산 경로
+## ✓ 로컬 WASM · 복원 후 상환·환매 작동 확인 완료
 
 [통합 테스트](../../tests/integration/src/keepers.rs)의 `archived_maturity_and_deferred_fee_match_live_redemption`에서 정상 경로와 두 번의 장기 미사용 경로를 비교함. SDK 원장 번호를 모든 키의 TTL 이후로 이동하고 호스트가 영속 항목을 복원하도록 함
 
 - 만기 채무 9,090, 장부상 현금 11,000, 기부금 7을 포함한 실제 잔액 11,007과 수수료 9를 대조함
 - 수령자 동결 상태에서 상환하고 보류 수수료 9가 생긴 뒤 다시 TTL을 경과시킴
 - 담보 전액 인출, 수수료 단일 수령, 지분 전액 환매 및 최종 잔액 일치를 확인함
-- [#16](https://github.com/radiusxyz/repo-market-stellar/issues/16)에 최신 Testnet 계약의 13자리 지분 및 보류 수수료가 있는 상태에서 실제 보관 후 정산 검증을 남김
+- [#16](https://github.com/radiusxyz/repo-market-stellar/issues/16)의 [최신 Testnet 복원 검증](archive-testnet.ko.md)에서 13자리 지분과 보류 수수료를 실제로 생성함. 보관 후 복원·정산을 기다리는 중임
 
 ## 운영 결과
 
